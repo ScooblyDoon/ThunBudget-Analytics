@@ -202,16 +202,23 @@ internal object BudgetWidgetSummaryFactory {
         val daysRemaining = if (end.isBefore(today)) 0L else
             ChronoUnit.DAYS.between(maxOf(today, start), end) + 1L
 
-        val recurring = unpaidRecurringPayments(
+        val recurring = RecurringPaymentCalculator.unpaidInPeriod(
             store.loadRecurringPayments(),
             periodExpenses,
             start,
             end,
             today
-        )
+        ).map { pending ->
+            BudgetWidgetUpcomingPayment(
+                title = pending.payment.title,
+                amount = pending.payment.amount,
+                dueDate = pending.dueDate,
+                isOverdue = pending.isOverdue
+            )
+        }
         val reserved = recurring.sumOf { it.amount.coerceAtLeast(0.0) }
         val safeRemaining = remaining - reserved
-        val dailySafeAmount = if (daysRemaining > 0L) safeRemaining / daysRemaining.toDouble() else 0.0
+        val dailySafeAmount = if (daysRemaining > 0L) safeRemaining.coerceAtLeast(0.0) / daysRemaining.toDouble() else 0.0
 
         val categories = store.loadCategories()
         val manualSnapshot = store.loadManualAllocationSnapshot() ?: categories
@@ -323,46 +330,6 @@ internal object BudgetWidgetSummaryFactory {
             hideAmounts = preferences.getBoolean("widget_hide_amounts", false),
             updatedAt = today
         )
-    }
-
-    private fun unpaidRecurringPayments(
-        payments: List<RecurringPayment>,
-        expenses: List<Expense>,
-        periodStart: LocalDate,
-        periodEnd: LocalDate,
-        today: LocalDate
-    ): List<BudgetWidgetUpcomingPayment> {
-        if (periodEnd.isBefore(periodStart)) return emptyList()
-        val result = mutableListOf<BudgetWidgetUpcomingPayment>()
-        var month = YearMonth.from(periodStart)
-        val lastMonth = YearMonth.from(periodEnd)
-
-        while (!month.isAfter(lastMonth)) {
-            payments.filter { it.active && !it.isCompleted(month) }.forEach { payment ->
-                val dueDate = payment.dueDate(month)
-                if (dueDate.isBefore(periodStart) || dueDate.isAfter(periodEnd)) return@forEach
-
-                // Confirming a recurring payment creates the matching expense and marks
-                // the month complete. This extra match also protects manually entered
-                // future expenses from being reserved a second time.
-                val alreadyRecorded = expenses.any { expense ->
-                    expense.date == dueDate.toString() &&
-                        expense.title.equals(payment.title, ignoreCase = true) &&
-                        expense.category.equals(payment.category, ignoreCase = true) &&
-                        kotlin.math.abs(expense.amount - payment.amount) < 0.01
-                }
-                if (!alreadyRecorded) {
-                    result += BudgetWidgetUpcomingPayment(
-                        title = payment.title,
-                        amount = payment.amount,
-                        dueDate = dueDate,
-                        isOverdue = dueDate.isBefore(today)
-                    )
-                }
-            }
-            month = month.plusMonths(1)
-        }
-        return result.sortedBy { it.dueDate }
     }
 
     fun formatMoney(value: Double): String =
