@@ -226,6 +226,8 @@ internal object BudgetWidgetRenderer {
                 BudgetWidgetLayout.COMPACT_VERTICAL -> {
                     text(R.id.widget_daily_label, "₽ / ДЕНЬ", secondary)
                     text(R.id.widget_daily, "—")
+                    text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
+                    text(R.id.widget_remaining, "—")
                     text(R.id.widget_period, "Откройте приложение", secondary)
                 }
                 BudgetWidgetLayout.VERTICAL_TALL -> {
@@ -268,18 +270,20 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_brand, "ThunBudget")
                 text(R.id.widget_period, periodLabel(summary), secondary)
                 text(R.id.widget_daily_label, dailyLabel, secondary)
-                text(R.id.widget_daily, dailyText)
+                text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
-                text(R.id.widget_remaining, money(summary.remaining))
+                text(R.id.widget_remaining, compactMoney(summary.remaining))
                 views.setProgressBar(R.id.widget_progress, 100, summary.progressPercent, false)
             }
             BudgetWidgetLayout.COMPACT_VERTICAL -> {
                 text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "₽ / ДЕНЬ", secondary)
                 text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
+                text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
+                text(R.id.widget_remaining, compactMoney(summary.remaining))
                 text(R.id.widget_period, periodLabel(summary), secondary)
             }
             BudgetWidgetLayout.COMPACT_DETAILS -> {
-                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
+                applyCommonMetrics(views, summary, ::compactMoney, ::text, ::periodLabel, ::safeDailyLabel)
                 text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета учтено", secondary)
                 text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
             }
