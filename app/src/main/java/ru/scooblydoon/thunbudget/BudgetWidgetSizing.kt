@@ -60,12 +60,68 @@ internal data class BudgetWidgetCategoryRisk(
     val remainingPercent: Double
 )
 
+internal data class BudgetWidgetForecast(
+    val actualSpent: Double,
+    val expectedSpent: Double?,
+    val expectedRemaining: Double?
+)
+
+internal object BudgetWidgetForecastCalculator {
+    fun calculate(
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        today: LocalDate,
+        expenses: List<Pair<LocalDate, Double>>,
+        reservedRecurring: Double,
+        plannedBudget: Double
+    ): BudgetWidgetForecast {
+        val inPeriod = expenses.filter { (date, _) ->
+            !date.isBefore(periodStart) && !date.isAfter(periodEnd)
+        }
+        val actualSpent = inPeriod.asSequence()
+            .filter { (date, _) -> !date.isAfter(today) }
+            .sumOf { (_, amount) -> amount.coerceAtLeast(0.0) }
+        val futureEntered = inPeriod.asSequence()
+            .filter { (date, _) -> date.isAfter(today) }
+            .sumOf { (_, amount) -> amount.coerceAtLeast(0.0) }
+
+        val elapsedDays = if (today.isBefore(periodStart)) {
+            0L
+        } else {
+            ChronoUnit.DAYS.between(periodStart, minOf(today, periodEnd)) + 1L
+        }
+        val daysAfterToday = when {
+            today.isBefore(periodStart) -> ChronoUnit.DAYS.between(periodStart, periodEnd) + 1L
+            !today.isBefore(periodEnd) -> 0L
+            else -> ChronoUnit.DAYS.between(today, periodEnd)
+        }
+
+        // Without any actual spending history, a daily run-rate forecast would be misleading.
+        val expectedSpent = if (actualSpent > 0.0 && elapsedDays > 0L) {
+            val averageActualPerDay = actualSpent / elapsedDays.toDouble()
+            actualSpent + futureEntered +
+                reservedRecurring.coerceAtLeast(0.0) +
+                averageActualPerDay * daysAfterToday.coerceAtLeast(0L)
+        } else {
+            null
+        }
+        return BudgetWidgetForecast(
+            actualSpent = actualSpent,
+            expectedSpent = expectedSpent,
+            expectedRemaining = expectedSpent?.let { plannedBudget - it }
+        )
+    }
+}
+
 internal data class BudgetWidgetSummary(
     val periodStart: LocalDate,
     val periodEnd: LocalDate,
     val periodIncome: Double,
     val plannedBudget: Double,
     val spent: Double,
+    val actualSpent: Double,
+    val forecastTotal: Double?,
+    val forecastRemaining: Double?,
     val remaining: Double,
     val reservedRecurring: Double,
     val safeRemaining: Double,
@@ -213,8 +269,19 @@ internal object BudgetWidgetSummaryFactory {
             .take(3)
             .toList()
 
+        val datedExpenses = periodExpenses.mapNotNull { expense ->
+            runCatching { LocalDate.parse(expense.date) to expense.amount }.getOrNull()
+        }
+        val forecast = BudgetWidgetForecastCalculator.calculate(
+            periodStart = start,
+            periodEnd = end,
+            today = today,
+            expenses = datedExpenses,
+            reservedRecurring = reserved,
+            plannedBudget = planned
+        )
         val progress = if (planned > 0.0) {
-            (spent / planned * 100.0).toInt().coerceIn(0, 100)
+            (forecast.actualSpent / planned * 100.0).toInt().coerceIn(0, 100)
         } else {
             0
         }
@@ -226,6 +293,9 @@ internal object BudgetWidgetSummaryFactory {
             periodIncome = effectiveIncome,
             plannedBudget = planned,
             spent = spent,
+            actualSpent = forecast.actualSpent,
+            forecastTotal = forecast.expectedSpent,
+            forecastRemaining = forecast.expectedRemaining,
             remaining = remaining,
             reservedRecurring = reserved,
             safeRemaining = safeRemaining,
