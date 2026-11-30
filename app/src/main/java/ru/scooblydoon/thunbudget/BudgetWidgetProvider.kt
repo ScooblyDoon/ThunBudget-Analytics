@@ -224,7 +224,7 @@ internal object BudgetWidgetRenderer {
         fun periodLabel(data: BudgetWidgetSummary): String =
             "${data.periodStart.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}–${data.periodEnd.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}"
         fun safeDailyLabel(data: BudgetWidgetSummary): String =
-            if (data.safeRemaining < 0.0) "ДЕФИЦИТ" else "МОЖНО В ДЕНЬ"
+            if (data.remaining < 0.0) "ДЕФИЦИТ" else "МОЖНО В ДЕНЬ"
 
         if (summary == null) {
             when (mode) {
