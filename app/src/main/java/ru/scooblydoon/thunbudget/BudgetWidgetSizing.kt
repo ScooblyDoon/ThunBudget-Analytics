@@ -199,9 +199,6 @@ internal object BudgetWidgetSummaryFactory {
         }
         val spent = periodExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
         val remaining = planned - spent
-        val daysRemaining = if (end.isBefore(today)) 0L else
-            ChronoUnit.DAYS.between(maxOf(today, start), end) + 1L
-
         val recurring = RecurringPaymentCalculator.unpaidInPeriod(
             store.loadRecurringPayments(),
             periodExpenses,
@@ -218,7 +215,10 @@ internal object BudgetWidgetSummaryFactory {
         }
         val reserved = recurring.sumOf { it.amount.coerceAtLeast(0.0) }
         val safeRemaining = remaining - reserved
-        val dailySafeAmount = if (daysRemaining > 0L) safeRemaining.coerceAtLeast(0.0) / daysRemaining.toDouble() else 0.0
+        // Both Overview and the widget use the same inclusive day-count and daily-limit formula.
+        val dailyLimit = calculateDailyLimit(safeRemaining, start, end, today)
+        val daysRemaining = dailyLimit.daysRemaining
+        val dailySafeAmount = dailyLimit.amountPerDay
 
         val categories = store.loadCategories()
         val manualSnapshot = store.loadManualAllocationSnapshot() ?: categories
