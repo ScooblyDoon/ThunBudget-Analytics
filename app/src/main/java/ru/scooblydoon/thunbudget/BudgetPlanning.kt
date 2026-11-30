@@ -29,3 +29,37 @@ fun calculateDailyLimit(
         daysRemaining = days
     )
 }
+
+
+/**
+ * Values shown as immediately available budget.
+ * Pending recurring payments remain informational obligations and are not deducted
+ * from the balance or daily allowance; forecasting can still include them separately.
+ */
+internal data class BudgetAvailabilitySummary(
+    val remainingBudget: Double,
+    val upcomingPaymentsAmount: Double,
+    val amountPerDay: Double,
+    val daysRemaining: Long
+)
+
+internal fun calculateBudgetAvailability(
+    remainingBudget: Double,
+    upcomingPaymentsAmount: Double,
+    periodStart: LocalDate,
+    periodEnd: LocalDate,
+    today: LocalDate
+): BudgetAvailabilitySummary {
+    val dailyLimit = calculateDailyLimit(
+        remainingBudget = remainingBudget,
+        periodStart = periodStart,
+        periodEnd = periodEnd,
+        today = today
+    )
+    return BudgetAvailabilitySummary(
+        remainingBudget = remainingBudget,
+        upcomingPaymentsAmount = upcomingPaymentsAmount.coerceAtLeast(0.0),
+        amountPerDay = dailyLimit.amountPerDay,
+        daysRemaining = dailyLimit.daysRemaining
+    )
+}
