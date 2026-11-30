@@ -59,10 +59,10 @@ class BudgetWidgetSizingTest {
             periodEnd = java.time.LocalDate.parse("2026-11-06"),
             today = java.time.LocalDate.parse("2026-11-03"),
             expenses = listOf(
-                java.time.LocalDate.parse("2026-11-01") to 1_000.0,
-                java.time.LocalDate.parse("2026-11-03") to 2_000.0,
-                java.time.LocalDate.parse("2026-11-04") to 500.0,
-                java.time.LocalDate.parse("2026-11-07") to 700.0
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-01"), 1_000.0, "Продукты"),
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-03"), 2_000.0, "Продукты"),
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-04"), 500.0, "Продукты"),
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-07"), 700.0, "Продукты")
             ),
             reservedRecurring = 300.0,
             plannedBudget = 20_000.0
@@ -78,7 +78,7 @@ class BudgetWidgetSizingTest {
             periodStart = java.time.LocalDate.parse("2026-11-01"),
             periodEnd = java.time.LocalDate.parse("2026-11-06"),
             today = java.time.LocalDate.parse("2026-11-03"),
-            expenses = listOf(java.time.LocalDate.parse("2026-11-04") to 500.0),
+            expenses = listOf(BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-04"), 500.0, "Продукты")),
             reservedRecurring = 300.0,
             plannedBudget = 20_000.0
         )
@@ -88,14 +88,33 @@ class BudgetWidgetSizingTest {
         org.junit.Assert.assertNull(forecast.expectedRemaining)
     }
 
+    @Test fun carryoverTransferDoesNotInflateDailyRunRate() {
+        val forecast = BudgetWidgetForecastCalculator.calculate(
+            periodStart = java.time.LocalDate.parse("2026-11-01"),
+            periodEnd = java.time.LocalDate.parse("2026-11-04"),
+            today = java.time.LocalDate.parse("2026-11-02"),
+            expenses = listOf(
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-01"), 1_000.0, "Продукты"),
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-02"), 9_000.0, "Перенос средств")
+            ),
+            reservedRecurring = 0.0,
+            plannedBudget = 30_000.0
+        )
+
+        assertEquals(10_000.0, forecast.actualSpent, 0.001)
+        // The transfer is part of the actual total, but only 1,000 ₽ / 2 days
+        // is used for the daily run rate across the two remaining days.
+        assertEquals(11_000.0, forecast.expectedSpent!!, 0.001)
+    }
+
     @Test fun forecastOnLastDayDoesNotAddAnyRemainingDailyRunRate() {
         val forecast = BudgetWidgetForecastCalculator.calculate(
             periodStart = java.time.LocalDate.parse("2026-11-01"),
             periodEnd = java.time.LocalDate.parse("2026-11-03"),
             today = java.time.LocalDate.parse("2026-11-03"),
             expenses = listOf(
-                java.time.LocalDate.parse("2026-11-01") to 1_000.0,
-                java.time.LocalDate.parse("2026-11-03") to 2_000.0
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-01"), 1_000.0, "Продукты"),
+                BudgetWidgetForecastExpense(java.time.LocalDate.parse("2026-11-03"), 2_000.0, "Продукты")
             ),
             reservedRecurring = 300.0,
             plannedBudget = 20_000.0
