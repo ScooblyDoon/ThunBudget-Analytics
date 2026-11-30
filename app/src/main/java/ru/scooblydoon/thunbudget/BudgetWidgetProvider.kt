@@ -135,17 +135,17 @@ internal object BudgetWidgetRenderer {
         applyProgressTheme(views, mode, dark)
         if (mode in setOf(
             BudgetWidgetLayout.COMPACT_DETAILS,
-            BudgetWidgetLayout.VERTICAL_TALL,
             BudgetWidgetLayout.MEDIUM,
             BudgetWidgetLayout.TALL,
             BudgetWidgetLayout.LARGE
         )) {
             applyActionTheme(views, dark)
         }
+        applyAssistantTheme(views, dark)
         attachRootAction(context, views, widgetId)
+        attachAssistantAction(context, views, widgetId)
         if (mode in setOf(
             BudgetWidgetLayout.COMPACT_DETAILS,
-            BudgetWidgetLayout.VERTICAL_TALL,
             BudgetWidgetLayout.MEDIUM,
             BudgetWidgetLayout.TALL,
             BudgetWidgetLayout.LARGE
@@ -157,7 +157,10 @@ internal object BudgetWidgetRenderer {
     }
 
     private fun applyProgressTheme(views: RemoteViews, mode: BudgetWidgetLayout, dark: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || mode == BudgetWidgetLayout.COMPACT_VERTICAL) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            mode == BudgetWidgetLayout.COMPACT_VERTICAL ||
+            mode == BudgetWidgetLayout.VERTICAL_TALL
+        ) return
         val progressColor = if (dark) 0xFF55466D.toInt() else 0xFFEEF2F7.toInt()
         val trackColor = if (dark) 0xFF9A84D4.toInt() else 0xFF718399.toInt()
         views.setColorStateList(
@@ -170,6 +173,17 @@ internal object BudgetWidgetRenderer {
             "setProgressBackgroundTintList",
             ColorStateList.valueOf(trackColor)
         )
+    }
+
+    private fun applyAssistantTheme(views: RemoteViews, dark: Boolean) {
+        val tint = if (dark) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
+        val background = if (dark) {
+            R.drawable.widget_budget_action_background_dark
+        } else {
+            R.drawable.widget_budget_action_background
+        }
+        views.setInt(R.id.widget_assistant, "setBackgroundResource", background)
+        views.setInt(R.id.widget_assistant, "setColorFilter", tint)
     }
 
     private fun applyActionTheme(views: RemoteViews, dark: Boolean) {
@@ -197,7 +211,7 @@ internal object BudgetWidgetRenderer {
     ) {
         val dark = summary?.isDarkTheme ?: false
         val content = if (dark) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
-        val secondary = if (dark) 0xFF665879.toInt() else 0xFFC6D0DC.toInt()
+        val secondary = if (dark) 0xFF473454.toInt() else 0xFFC6D0DC.toInt()
 
         fun text(id: Int, value: String, color: Int = content) {
             views.setTextViewText(id, value)
@@ -223,26 +237,13 @@ internal object BudgetWidgetRenderer {
                     text(R.id.widget_remaining, "—")
                     views.setProgressBar(R.id.widget_progress, 100, 0, false)
                 }
-                BudgetWidgetLayout.COMPACT_VERTICAL -> {
-                    text(R.id.widget_daily_label, "₽ / ДЕНЬ", secondary)
-                    text(R.id.widget_daily, "—")
-                    text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
-                    text(R.id.widget_remaining, "—")
-                    text(R.id.widget_period, "Откройте приложение", secondary)
-                }
+                BudgetWidgetLayout.COMPACT_VERTICAL,
                 BudgetWidgetLayout.VERTICAL_TALL -> {
-                    text(R.id.widget_daily_label, "₽ / ДЕНЬ", secondary)
+                    text(R.id.widget_daily_label, "В ДЕНЬ", secondary)
                     text(R.id.widget_daily, "—")
-                    text(R.id.widget_period, "Откройте приложение", secondary)
                     text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                     text(R.id.widget_remaining, "—")
-                    text(R.id.widget_spent_label, "ПОТРАЧЕНО", secondary)
-                    text(R.id.widget_spent, "—")
-                    text(R.id.widget_days, "")
-                    views.setProgressBar(R.id.widget_progress, 100, 0, false)
-                    text(R.id.widget_progress_text, "Откройте приложение", secondary)
-                    text(R.id.widget_payment_1_label, "Платежи", secondary)
-                    text(R.id.widget_payment_1_value, "—")
+                    text(R.id.widget_period, "Откройте приложение", secondary)
                 }
                 else -> {
                     text(R.id.widget_brand, "ThunBudget")
@@ -275,8 +276,9 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
                 views.setProgressBar(R.id.widget_progress, 100, summary.progressPercent, false)
             }
-            BudgetWidgetLayout.COMPACT_VERTICAL -> {
-                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "₽ / ДЕНЬ", secondary)
+            BudgetWidgetLayout.COMPACT_VERTICAL,
+            BudgetWidgetLayout.VERTICAL_TALL -> {
+                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "В ДЕНЬ", secondary)
                 text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
@@ -288,23 +290,11 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
             }
             BudgetWidgetLayout.VERTICAL_TALL -> {
-                text(R.id.widget_daily_label, safeDailyLabel(summary), secondary)
+                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "В ДЕНЬ", secondary)
                 text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
                 text(R.id.widget_period, periodLabel(summary), secondary)
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
-                text(R.id.widget_spent_label, "ФАКТ", secondary)
-                text(R.id.widget_spent, compactMoney(summary.actualSpent))
-                text(R.id.widget_days, "${summary.daysRemaining} дн.", secondary)
-                views.setProgressBar(R.id.widget_progress, 100, summary.progressPercent, false)
-                text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета", secondary)
-                val next = summary.upcomingPayments.firstOrNull()
-                text(R.id.widget_payment_1_label, next?.let { if (it.isOverdue) "Просрочен" else "Следующий платёж" } ?: "Платежи", secondary)
-                text(
-                    R.id.widget_payment_1_value,
-                    next?.let { "${it.title} · ${it.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · ${compactMoney(it.amount)}" } ?: "Нет платежей",
-                    secondary
-                )
             }
             BudgetWidgetLayout.MEDIUM -> {
                 applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
@@ -331,6 +321,8 @@ internal object BudgetWidgetRenderer {
                 applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
                 applyForecastMetrics(views, summary, ::money, ::compactMoney, ::text, compact = false)
                 text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
+                text(R.id.widget_category_heading, "Категории, требующие внимания", content)
+                text(R.id.widget_payment_heading, "Предстоящие платежи", content)
                 applyCategoryRiskRows(views, summary, ::money, ::text, secondary)
                 applyPaymentRows(views, summary, ::money, ::text, secondary)
                 text(R.id.widget_updated, "Обновлено ${java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}", secondary)
@@ -347,7 +339,7 @@ internal object BudgetWidgetRenderer {
         compact: Boolean
     ) {
         val content = if (summary.isDarkTheme) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
-        val secondary = if (summary.isDarkTheme) 0xFF665879.toInt() else 0xFFC6D0DC.toInt()
+        val secondary = if (summary.isDarkTheme) 0xFF473454.toInt() else 0xFFC6D0DC.toInt()
         text(R.id.widget_spent_label, "ФАКТ", secondary)
         text(R.id.widget_spent, money(summary.actualSpent), content)
         text(R.id.widget_income_label, "ПРОГНОЗ", secondary)
@@ -374,7 +366,7 @@ internal object BudgetWidgetRenderer {
         dailyLabel: (BudgetWidgetSummary) -> String
     ) {
         val content = if (summary.isDarkTheme) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
-        val secondary = if (summary.isDarkTheme) 0xFF665879.toInt() else 0xFFC6D0DC.toInt()
+        val secondary = if (summary.isDarkTheme) 0xFF473454.toInt() else 0xFFC6D0DC.toInt()
         text(R.id.widget_brand, "ThunBudget", content)
         text(R.id.widget_period, periodLabel(summary), secondary)
         text(R.id.widget_daily_label, dailyLabel(summary), secondary)
@@ -471,6 +463,20 @@ internal object BudgetWidgetRenderer {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         views.setOnClickPendingIntent(R.id.widget_root, pending)
+    }
+
+    private fun attachAssistantAction(context: Context, views: RemoteViews, widgetId: Int) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            putExtra("widget_open_assistant", true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            widgetId * 100 + 4,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        views.setOnClickPendingIntent(R.id.widget_assistant, pending)
     }
 
     private fun attachQuickActions(context: Context, views: RemoteViews, widgetId: Int) {
