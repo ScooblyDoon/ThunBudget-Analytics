@@ -28,4 +28,5 @@
         <TextView android:id="@+id/widget_remaining" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="—" android:textColor="#EEF2F7" android:textSize="14sp" android:textStyle="bold" android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end" android:gravity="end"/>
         <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="3dp" android:indeterminate="false" android:max="100" android:progress="0" android:progressTint="#EEF2F7" android:progressBackgroundTint="#718399"/>
     </LinearLayout>
+    <ImageView android:id="@+id/widget_assistant" android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="3dp" android:padding="5dp" android:background="@drawable/widget_budget_action_background_dark" android:src="@drawable/ic_widget_assistant" android:contentDescription="Открыть помощника"/>
 </LinearLayout>
