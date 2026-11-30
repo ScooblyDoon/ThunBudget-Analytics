@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
 import android.widget.RemoteViews
+import java.util.Locale
 
 open class BaseBudgetWidgetProvider : AppWidgetProvider() {
     protected open val widgetAxis: BudgetWidgetAxis = BudgetWidgetAxis.HORIZONTAL
