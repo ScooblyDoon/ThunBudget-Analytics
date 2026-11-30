@@ -804,6 +804,7 @@ private fun ThunBudgetApp() {
     var savingsGoal by remember { mutableDoubleStateOf(store.loadSavingsGoal()) }
     var categories by remember { mutableStateOf(store.loadCategories()) }
     var expenses by remember { mutableStateOf(store.loadExpenses()) }
+    var canUndo by remember { mutableStateOf(store.hasUndoSnapshot()) }
     var recurringPayments by remember { mutableStateOf(store.loadRecurringPayments()) }
     var periodIncomes by remember { mutableStateOf(store.loadPeriodIncomes()) }
     var incomeEntries by remember { mutableStateOf(store.loadIncomeEntries()) }
@@ -866,7 +867,6 @@ private fun ThunBudgetApp() {
     DisposableEffect(speechOutput) {
         onDispose { speechOutput.stop(); speechOutput.shutdown() }
     }
-    var canUndo by remember { mutableStateOf(store.hasUndoSnapshot()) }
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
