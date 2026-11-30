@@ -18,10 +18,17 @@ class BudgetWidgetSizingTest {
         )
     }
 
-    @Test fun narrowVerticalWidgetRemainsCompactAfterGrowingDownward() {
+    @Test fun horizontalTwoByTwoRevealsAdditionalMetrics() {
         assertEquals(
-            BudgetWidgetLayout.COMPACT_VERTICAL,
-            BudgetWidgetLayoutSelector.select(BudgetWidgetAxis.VERTICAL, 86f, 260f)
+            BudgetWidgetLayout.COMPACT_DETAILS,
+            BudgetWidgetLayoutSelector.select(BudgetWidgetAxis.HORIZONTAL, 130f, 117f)
+        )
+    }
+
+    @Test fun narrowVerticalWidgetRevealsMoreInformationWhenExpandedDownward() {
+        assertEquals(
+            BudgetWidgetLayout.VERTICAL_TALL,
+            BudgetWidgetLayoutSelector.select(BudgetWidgetAxis.VERTICAL, 57f, 190f)
         )
     }
 
