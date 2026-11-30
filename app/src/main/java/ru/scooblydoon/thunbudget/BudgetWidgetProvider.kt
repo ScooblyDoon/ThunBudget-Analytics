@@ -112,6 +112,8 @@ internal object BudgetWidgetRenderer {
         val layout = when (mode) {
             BudgetWidgetLayout.COMPACT_HORIZONTAL -> R.layout.widget_budget
             BudgetWidgetLayout.COMPACT_VERTICAL -> R.layout.widget_budget_vertical
+            BudgetWidgetLayout.COMPACT_DETAILS -> R.layout.widget_budget_details
+            BudgetWidgetLayout.VERTICAL_TALL -> R.layout.widget_budget_vertical_tall
             BudgetWidgetLayout.MEDIUM -> R.layout.widget_budget_medium
             BudgetWidgetLayout.TALL -> R.layout.widget_budget_tall
             BudgetWidgetLayout.LARGE -> R.layout.widget_budget_large
@@ -128,11 +130,23 @@ internal object BudgetWidgetRenderer {
             if (dark) R.drawable.widget_budget_background_dark else R.drawable.widget_budget_background
         )
         applyData(views, summary, mode, hideAmounts)
-        if (mode in setOf(BudgetWidgetLayout.MEDIUM, BudgetWidgetLayout.TALL, BudgetWidgetLayout.LARGE)) {
+        if (mode in setOf(
+            BudgetWidgetLayout.COMPACT_DETAILS,
+            BudgetWidgetLayout.VERTICAL_TALL,
+            BudgetWidgetLayout.MEDIUM,
+            BudgetWidgetLayout.TALL,
+            BudgetWidgetLayout.LARGE
+        )) {
             applyActionTheme(views, dark)
         }
         attachRootAction(context, views, widgetId)
-        if (mode in setOf(BudgetWidgetLayout.MEDIUM, BudgetWidgetLayout.TALL, BudgetWidgetLayout.LARGE)) {
+        if (mode in setOf(
+            BudgetWidgetLayout.COMPACT_DETAILS,
+            BudgetWidgetLayout.VERTICAL_TALL,
+            BudgetWidgetLayout.MEDIUM,
+            BudgetWidgetLayout.TALL,
+            BudgetWidgetLayout.LARGE
+        )) {
             attachQuickActions(context, views, widgetId)
             attachPrivacyToggle(context, views, widgetId, hideAmounts)
         }
@@ -195,6 +209,20 @@ internal object BudgetWidgetRenderer {
                     text(R.id.widget_daily, "—")
                     text(R.id.widget_period, "Откройте приложение", secondary)
                 }
+                BudgetWidgetLayout.VERTICAL_TALL -> {
+                    text(R.id.widget_daily_label, "₽ / ДЕНЬ", secondary)
+                    text(R.id.widget_daily, "—")
+                    text(R.id.widget_period, "Откройте приложение", secondary)
+                    text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
+                    text(R.id.widget_remaining, "—")
+                    text(R.id.widget_spent_label, "ПОТРАЧЕНО", secondary)
+                    text(R.id.widget_spent, "—")
+                    text(R.id.widget_days, "")
+                    views.setProgressBar(R.id.widget_progress, 100, 0, false)
+                    text(R.id.widget_progress_text, "Откройте приложение", secondary)
+                    text(R.id.widget_payment_1_label, "Платежи", secondary)
+                    text(R.id.widget_payment_1_value, "—")
+                }
                 else -> {
                     text(R.id.widget_brand, "ThunBudget")
                     text(R.id.widget_period, "Откройте приложение", secondary)
@@ -230,6 +258,30 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "₽ / ДЕНЬ", secondary)
                 text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
                 text(R.id.widget_period, periodLabel(summary), secondary)
+            }
+            BudgetWidgetLayout.COMPACT_DETAILS -> {
+                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
+                text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета учтено", secondary)
+                text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
+            }
+            BudgetWidgetLayout.VERTICAL_TALL -> {
+                text(R.id.widget_daily_label, safeDailyLabel(summary), secondary)
+                text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
+                text(R.id.widget_period, periodLabel(summary), secondary)
+                text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
+                text(R.id.widget_remaining, compactMoney(summary.remaining))
+                text(R.id.widget_spent_label, "ПОТРАЧЕНО", secondary)
+                text(R.id.widget_spent, compactMoney(summary.spent))
+                text(R.id.widget_days, "${summary.daysRemaining} дн.", secondary)
+                views.setProgressBar(R.id.widget_progress, 100, summary.progressPercent, false)
+                text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета", secondary)
+                val next = summary.upcomingPayments.firstOrNull()
+                text(R.id.widget_payment_1_label, next?.let { if (it.isOverdue) "Просрочен" else "Следующий платёж" } ?: "Платежи", secondary)
+                text(
+                    R.id.widget_payment_1_value,
+                    next?.let { "${it.title} · ${it.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · ${compactMoney(it.amount)}" } ?: "Нет платежей",
+                    secondary
+                )
             }
             BudgetWidgetLayout.MEDIUM -> {
                 applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
