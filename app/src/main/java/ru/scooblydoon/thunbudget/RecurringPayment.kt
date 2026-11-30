@@ -31,6 +31,57 @@ data class RecurringPayment(
         active && !dueDate(month).isAfter(today) && !isCompleted(month)
 }
 
+internal data class UnpaidRecurringPayment(
+    val payment: RecurringPayment,
+    val dueDate: LocalDate,
+    val isOverdue: Boolean
+)
+
+/**
+ * The single source of truth for recurring commitments reserved from a reporting-period balance.
+ * A manually entered expense that exactly matches the recurring payment is treated as already
+ * accounted for, so it is never reserved twice.
+ */
+internal object RecurringPaymentCalculator {
+    fun unpaidInPeriod(
+        payments: List<RecurringPayment>,
+        expenses: List<Expense>,
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        today: LocalDate
+    ): List<UnpaidRecurringPayment> {
+        if (periodEnd.isBefore(periodStart)) return emptyList()
+        val result = mutableListOf<UnpaidRecurringPayment>()
+        var month = YearMonth.from(periodStart)
+        val lastMonth = YearMonth.from(periodEnd)
+
+        while (!month.isAfter(lastMonth)) {
+            payments.asSequence()
+                .filter { it.active && !it.isCompleted(month) }
+                .forEach { payment ->
+                    val dueDate = payment.dueDate(month)
+                    if (dueDate.isBefore(periodStart) || dueDate.isAfter(periodEnd)) return@forEach
+
+                    val alreadyRecorded = expenses.any { expense ->
+                        expense.date == dueDate.toString() &&
+                            expense.title.equals(payment.title, ignoreCase = true) &&
+                            expense.category.equals(payment.category, ignoreCase = true) &&
+                            kotlin.math.abs(expense.amount - payment.amount) < 0.01
+                    }
+                    if (!alreadyRecorded) {
+                        result += UnpaidRecurringPayment(
+                            payment = payment,
+                            dueDate = dueDate,
+                            isOverdue = dueDate.isBefore(today)
+                        )
+                    }
+                }
+            month = month.plusMonths(1)
+        }
+        return result.sortedBy { it.dueDate }
+    }
+}
+
 internal fun renameRecurringPaymentCategories(
     payments: List<RecurringPayment>,
     renameMap: Map<String, String>
