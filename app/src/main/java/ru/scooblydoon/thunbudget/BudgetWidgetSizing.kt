@@ -60,6 +60,12 @@ internal data class BudgetWidgetCategoryRisk(
     val remainingPercent: Double
 )
 
+internal data class BudgetWidgetForecastExpense(
+    val date: LocalDate,
+    val amount: Double,
+    val category: String
+)
+
 internal data class BudgetWidgetForecast(
     val actualSpent: Double,
     val expectedSpent: Double?,
@@ -71,19 +77,22 @@ internal object BudgetWidgetForecastCalculator {
         periodStart: LocalDate,
         periodEnd: LocalDate,
         today: LocalDate,
-        expenses: List<Pair<LocalDate, Double>>,
+        expenses: List<BudgetWidgetForecastExpense>,
         reservedRecurring: Double,
         plannedBudget: Double
     ): BudgetWidgetForecast {
-        val inPeriod = expenses.filter { (date, _) ->
-            !date.isBefore(periodStart) && !date.isAfter(periodEnd)
+        val inPeriod = expenses.filter { expense ->
+            !expense.date.isBefore(periodStart) && !expense.date.isAfter(periodEnd)
         }
-        val actualSpent = inPeriod.asSequence()
-            .filter { (date, _) -> !date.isAfter(today) }
-            .sumOf { (_, amount) -> amount.coerceAtLeast(0.0) }
+        val actualItems = inPeriod.filter { !it.date.isAfter(today) }
+        val actualSpent = actualItems.sumOf { it.amount.coerceAtLeast(0.0) }
+        // Carryover is an internal budget transfer, not a repeatable day-to-day purchase.
+        val runRateSpent = actualItems.asSequence()
+            .filterNot { it.category.equals("Перенос средств", ignoreCase = true) }
+            .sumOf { it.amount.coerceAtLeast(0.0) }
         val futureEntered = inPeriod.asSequence()
-            .filter { (date, _) -> date.isAfter(today) }
-            .sumOf { (_, amount) -> amount.coerceAtLeast(0.0) }
+            .filter { it.date.isAfter(today) }
+            .sumOf { it.amount.coerceAtLeast(0.0) }
 
         val elapsedDays = if (today.isBefore(periodStart)) {
             0L
@@ -96,9 +105,9 @@ internal object BudgetWidgetForecastCalculator {
             else -> ChronoUnit.DAYS.between(today, periodEnd)
         }
 
-        // Without any actual spending history, a daily run-rate forecast would be misleading.
-        val expectedSpent = if (actualSpent > 0.0 && elapsedDays > 0L) {
-            val averageActualPerDay = actualSpent / elapsedDays.toDouble()
+        // Without any ordinary spending history, a daily run-rate forecast would be misleading.
+        val expectedSpent = if (runRateSpent > 0.0 && elapsedDays > 0L) {
+            val averageActualPerDay = runRateSpent / elapsedDays.toDouble()
             actualSpent + futureEntered +
                 reservedRecurring.coerceAtLeast(0.0) +
                 averageActualPerDay * daysAfterToday.coerceAtLeast(0L)
@@ -270,7 +279,13 @@ internal object BudgetWidgetSummaryFactory {
             .toList()
 
         val datedExpenses = periodExpenses.mapNotNull { expense ->
-            runCatching { LocalDate.parse(expense.date) to expense.amount }.getOrNull()
+            runCatching {
+                BudgetWidgetForecastExpense(
+                    date = LocalDate.parse(expense.date),
+                    amount = expense.amount,
+                    category = expense.category
+                )
+            }.getOrNull()
         }
         val forecast = BudgetWidgetForecastCalculator.calculate(
             periodStart = start,
