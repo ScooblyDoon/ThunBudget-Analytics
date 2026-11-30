@@ -466,9 +466,8 @@ internal object BudgetWidgetRenderer {
     }
 
     private fun attachAssistantAction(context: Context, views: RemoteViews, widgetId: Int) {
-        val intent = Intent(context, MainActivity::class.java).apply {
-            putExtra("widget_open_assistant", true)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val intent = Intent(context, WidgetQuickEntryActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val pending = PendingIntent.getActivity(
             context,
