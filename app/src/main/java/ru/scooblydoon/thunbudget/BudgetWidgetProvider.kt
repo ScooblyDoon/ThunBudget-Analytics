@@ -212,12 +212,12 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_period, periodLabel(summary), secondary)
             }
             BudgetWidgetLayout.MEDIUM -> {
-                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::dailyLabel)
+                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
                 text(R.id.widget_progress_text, "\${summary.progressPercent}% бюджета учтено", secondary)
                 text(R.id.widget_days, "\${summary.daysRemaining} дн. осталось", secondary)
             }
             BudgetWidgetLayout.TALL -> {
-                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::dailyLabel)
+                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
                 text(R.id.widget_progress_text, "\${summary.progressPercent}% бюджета учтено", secondary)
                 text(R.id.widget_days, "\${summary.daysRemaining} дн. осталось", secondary)
                 val next = summary.upcomingPayments.firstOrNull()
@@ -233,7 +233,7 @@ internal object BudgetWidgetRenderer {
                 )
             }
             BudgetWidgetLayout.LARGE -> {
-                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::dailyLabel)
+                applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
                 text(R.id.widget_progress_text, "\${summary.progressPercent}% бюджета учтено", secondary)
                 text(R.id.widget_days, "\${summary.daysRemaining} дн. осталось", secondary)
                 applyCategoryRiskRows(views, summary, ::money, ::text, secondary)
