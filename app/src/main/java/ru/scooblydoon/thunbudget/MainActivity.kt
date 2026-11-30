@@ -91,7 +91,10 @@ internal class BudgetStore(context: Context) {
     fun validatedBackupSnapshot(): String? = exportBackup().takeIf(::isBackupSnapshotValid)
 
     fun loadDarkTheme(): Boolean = prefs.getBoolean("dark_theme", false)
-    fun saveDarkTheme(enabled: Boolean) { prefs.edit().putBoolean("dark_theme", enabled).apply() }
+    fun saveDarkTheme(enabled: Boolean) {
+        prefs.edit().putBoolean("dark_theme", enabled).apply()
+        BudgetWidgetProvider.refreshAll(appContext)
+    }
     fun loadDashboardOrder(): List<String> {
         val defaults = listOf("period", "budget", "income", "categories")
         val saved = runCatching {
@@ -803,7 +806,12 @@ private fun ThunBudgetApp() {
     var incomeEntries by remember { mutableStateOf(store.loadIncomeEntries()) }
     var flexiblePeriods by remember { mutableStateOf(store.loadFlexiblePeriods()) }
     var selectedIncomeEntry by remember { mutableStateOf<IncomeEntry?>(null) }
-    var showAdd by remember { mutableStateOf(false) }
+    val widgetActivity = context as? Activity
+    val widgetOpenAddExpense = widgetActivity?.intent?.getBooleanExtra("widget_open_add_expense", false) == true
+    val widgetOpenAddIncome = widgetActivity?.intent?.getBooleanExtra("widget_open_add_income", false) == true
+    if (widgetOpenAddExpense) widgetActivity?.intent?.removeExtra("widget_open_add_expense")
+    if (widgetOpenAddIncome) widgetActivity?.intent?.removeExtra("widget_open_add_income")
+    var showAdd by remember { mutableStateOf(widgetOpenAddExpense) }
     var voiceDraft by remember { mutableStateOf<VoiceExpenseDraft?>(null) }
     var voiceAmount by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf<String?>(null) }
@@ -861,7 +869,7 @@ private fun ThunBudgetApp() {
     }
     var showPeriodEditor by remember { mutableStateOf(false) }
     var showPeriodIncomeEditor by remember { mutableStateOf(false) }
-    var showAdditionalIncomeEditor by remember { mutableStateOf(false) }
+    var showAdditionalIncomeEditor by remember { mutableStateOf(widgetOpenAddIncome) }
     var showCarryoverConfirmation by remember { mutableStateOf(false) }
     var carryoverAmount by remember { mutableDoubleStateOf(0.0) }
     var showCategoryManager by remember { mutableStateOf(false) }
