@@ -2,32 +2,33 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="10dp" android:background="@drawable/widget_budget_background">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
         <TextView android:id="@+id/widget_brand" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="ThunBudget" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
-        <TextView android:id="@+id/widget_period" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="09.11–23.11" android:textColor="#E8EAF0" android:textSize="9sp" android:maxLines="1"/>
+        <TextView android:id="@+id/widget_period" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="09.11–23.11" android:textColor="#E8EAF0" android:textSize="11sp" android:maxLines="1"/>
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="5dp" android:orientation="horizontal" android:gravity="center_vertical">
         <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="vertical">
-            <TextView android:id="@+id/widget_daily_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="МОЖНО В ДЕНЬ" android:textColor="#E8EAF0" android:textSize="8sp"/>
-            <TextView android:id="@+id/widget_daily" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+            <TextView android:id="@+id/widget_daily_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="МОЖНО В ДЕНЬ" android:textColor="#E8EAF0" android:textSize="10sp"/>
+            <TextView android:id="@+id/widget_daily" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
         </LinearLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:gravity="center_vertical" android:orientation="vertical">
-            <TextView android:id="@+id/widget_remaining_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="ОСТАТОК БЮДЖЕТА" android:textColor="#E8EAF0" android:textSize="8sp"/>
-            <TextView android:id="@+id/widget_remaining" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
-            <TextView android:id="@+id/widget_days" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="— дн. осталось" android:textColor="#E8EAF0" android:textSize="8sp"/>
+            <TextView android:id="@+id/widget_remaining_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="ОСТАТОК БЮДЖЕТА" android:textColor="#E8EAF0" android:textSize="10sp"/>
+            <TextView android:id="@+id/widget_remaining" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+            <TextView android:id="@+id/widget_days" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="— дн. осталось" android:textColor="#E8EAF0" android:textSize="10sp"/>
         </LinearLayout>
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <TextView android:id="@+id/widget_spent_label" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Учтённые расходы" android:textColor="#E8EAF0" android:textSize="8sp"/>
-        <TextView android:id="@+id/widget_spent" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="9sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/widget_spent_label" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Учтённые расходы" android:textColor="#E8EAF0" android:textSize="10sp"/>
+        <TextView android:id="@+id/widget_spent" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
     </LinearLayout>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <TextView android:id="@+id/widget_income_label" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Доход периода" android:textColor="#E8EAF0" android:textSize="8sp"/>
-        <TextView android:id="@+id/widget_income" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="9sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/widget_income_label" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Доход периода" android:textColor="#E8EAF0" android:textSize="10sp"/>
+        <TextView android:id="@+id/widget_income" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold"/>
     </LinearLayout>
     <ProgressBar android:id="@+id/widget_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="5dp" android:layout_marginTop="4dp" android:indeterminate="false" android:max="100" android:progress="0" android:progressTint="#FFFFFF" android:progressBackgroundTint="#8290A0"/>
-    <TextView android:id="@+id/widget_progress_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0% бюджета учтено" android:textColor="#E8EAF0" android:textSize="8sp"/>
+    <TextView android:id="@+id/widget_progress_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="0% бюджета учтено" android:textColor="#E8EAF0" android:textSize="10sp"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal" android:gravity="center_vertical">
-        <TextView android:id="@+id/widget_add_expense" android:layout_width="0dp" android:layout_height="30dp" android:layout_weight="1" android:gravity="center" android:text="− Расход" android:textColor="#FFFFFF" android:textSize="9sp" android:background="@drawable/widget_budget_action_background"/>
-        <TextView android:id="@+id/widget_add_income" android:layout_width="0dp" android:layout_height="30dp" android:layout_marginStart="6dp" android:layout_weight="1" android:gravity="center" android:text="+ Доход" android:textColor="#FFFFFF" android:textSize="9sp" android:background="@drawable/widget_budget_action_background"/>
-        <TextView android:id="@+id/widget_privacy" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="5dp" android:gravity="center" android:paddingHorizontal="6dp" android:text="Скрыть" android:textColor="#FFFFFF" android:textSize="8sp"/>
+        <TextView android:id="@+id/widget_add_expense" android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1" android:gravity="center" android:text="− Расход" android:textColor="#FFFFFF" android:textSize="11sp" android:background="@drawable/widget_budget_action_background"/>
+        <TextView android:id="@+id/widget_add_income" android:layout_width="0dp" android:layout_height="30dp" android:layout_marginStart="6dp" android:layout_weight="1" android:gravity="center" android:text="+ Доход" android:textColor="#FFFFFF" android:textSize="11sp" android:background="@drawable/widget_budget_action_background"/>
+        <TextView android:id="@+id/widget_privacy" android:layout_width="wrap_content" android:layout_height="30dp" android:layout_marginStart="5dp" android:gravity="center" android:paddingHorizontal="6dp" android:text="Скрыть" android:textColor="#FFFFFF" android:textSize="10sp"/>
     </LinearLayout>
+    <ImageView android:id="@+id/widget_assistant" android:layout_width="28dp" android:layout_height="28dp" android:layout_marginStart="3dp" android:padding="5dp" android:background="@drawable/widget_budget_action_background_dark" android:src="@drawable/ic_widget_assistant" android:contentDescription="Открыть помощника"/>
 </LinearLayout>
