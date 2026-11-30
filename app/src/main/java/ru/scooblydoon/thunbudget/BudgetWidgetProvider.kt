@@ -128,12 +128,32 @@ internal object BudgetWidgetRenderer {
             if (dark) R.drawable.widget_budget_background_dark else R.drawable.widget_budget_background
         )
         applyData(views, summary, mode, hideAmounts)
+        if (mode in setOf(BudgetWidgetLayout.MEDIUM, BudgetWidgetLayout.TALL, BudgetWidgetLayout.LARGE)) {
+            applyActionTheme(views, dark)
+        }
         attachRootAction(context, views, widgetId)
         if (mode in setOf(BudgetWidgetLayout.MEDIUM, BudgetWidgetLayout.TALL, BudgetWidgetLayout.LARGE)) {
             attachQuickActions(context, views, widgetId)
             attachPrivacyToggle(context, views, widgetId, hideAmounts)
         }
         return views
+    }
+
+    private fun applyActionTheme(views: RemoteViews, dark: Boolean) {
+        val textColor = if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
+        val background = if (dark) {
+            R.drawable.widget_budget_action_background_dark
+        } else {
+            R.drawable.widget_budget_action_background
+        }
+        listOf(R.id.widget_add_expense, R.id.widget_add_income).forEach { id ->
+            views.setTextColor(id, textColor)
+            views.setInt(id, "setBackgroundResource", background)
+        }
+        views.setTextColor(
+            R.id.widget_privacy,
+            if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
+        )
     }
 
     private fun applyData(
@@ -155,7 +175,7 @@ internal object BudgetWidgetRenderer {
         fun compactMoney(value: Double): String =
             if (hideAmounts) "••••" else BudgetWidgetSummaryFactory.formatCompactMoney(value)
         fun periodLabel(data: BudgetWidgetSummary): String =
-            "\${data.periodStart.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}–\${data.periodEnd.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}"
+            "${data.periodStart.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}–${data.periodEnd.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}"
         fun safeDailyLabel(data: BudgetWidgetSummary): String =
             if (data.safeRemaining < 0.0) "НЕ ХВАТАЕТ В ДЕНЬ" else "МОЖНО В ДЕНЬ"
 
@@ -213,13 +233,13 @@ internal object BudgetWidgetRenderer {
             }
             BudgetWidgetLayout.MEDIUM -> {
                 applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
-                text(R.id.widget_progress_text, "\${summary.progressPercent}% бюджета учтено", secondary)
-                text(R.id.widget_days, "\${summary.daysRemaining} дн. осталось", secondary)
+                text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета учтено", secondary)
+                text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
             }
             BudgetWidgetLayout.TALL -> {
                 applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
-                text(R.id.widget_progress_text, "\${summary.progressPercent}% бюджета учтено", secondary)
-                text(R.id.widget_days, "\${summary.daysRemaining} дн. осталось", secondary)
+                text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета учтено", secondary)
+                text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
                 val next = summary.upcomingPayments.firstOrNull()
                 text(
                     R.id.widget_payment_1_label,
@@ -228,17 +248,17 @@ internal object BudgetWidgetRenderer {
                 )
                 text(
                     R.id.widget_payment_1_value,
-                    next?.let { "\${it.title} · \${it.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · \${money(it.amount)}" }
+                    next?.let { "${it.title} · ${it.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · ${money(it.amount)}" }
                         ?: "Нет платежей до конца периода"
                 )
             }
             BudgetWidgetLayout.LARGE -> {
                 applyCommonMetrics(views, summary, ::money, ::text, ::periodLabel, ::safeDailyLabel)
-                text(R.id.widget_progress_text, "\${summary.progressPercent}% бюджета учтено", secondary)
-                text(R.id.widget_days, "\${summary.daysRemaining} дн. осталось", secondary)
+                text(R.id.widget_progress_text, "${summary.progressPercent}% бюджета учтено", secondary)
+                text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
                 applyCategoryRiskRows(views, summary, ::money, ::text, secondary)
                 applyPaymentRows(views, summary, ::money, ::text, secondary)
-                text(R.id.widget_updated, "Обновлено \${java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}", secondary)
+                text(R.id.widget_updated, "Обновлено ${java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))}", secondary)
             }
         }
     }
@@ -294,7 +314,7 @@ internal object BudgetWidgetRenderer {
                 views.setViewVisibility(row, android.view.View.VISIBLE)
                 text(name, risk.name, secondary)
                 val remaining = String.format(Locale("ru", "RU"), "%.0f%% осталось", risk.remainingPercent)
-                text(value, "\${money(risk.spent)} · $remaining", secondary)
+                text(value, "${money(risk.spent)} · $remaining", secondary)
             }
         }
     }
@@ -316,7 +336,7 @@ internal object BudgetWidgetRenderer {
         text(
             R.id.widget_payment_1_value,
             first?.let {
-                "\${it.title} · \${it.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · \${money(it.amount)}"
+                "${it.title} · ${it.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · ${money(it.amount)}"
             } ?: "Нет неоплаченных платежей",
             secondary
         )
@@ -332,7 +352,7 @@ internal object BudgetWidgetRenderer {
             )
             text(
                 R.id.widget_payment_2_value,
-                "\${second.title} · \${second.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · \${money(second.amount)}",
+                "${second.title} · ${second.dueDate.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))} · ${money(second.amount)}",
                 secondary
             )
         }
