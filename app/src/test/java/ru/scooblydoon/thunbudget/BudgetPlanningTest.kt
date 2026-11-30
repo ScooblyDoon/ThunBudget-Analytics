@@ -51,4 +51,20 @@ class BudgetPlanningTest {
         )
         assertEquals(0.0, result.amountPerDay, 0.001)
     }
+    @Test
+    fun upcomingPaymentsAreDisplayedSeparatelyAndDoNotReduceDailyAllowance() {
+        val result = calculateBudgetAvailability(
+            remainingBudget = 11_961.0,
+            upcomingPaymentsAmount = 1_500.0,
+            periodStart = LocalDate.parse("2026-11-30"),
+            periodEnd = LocalDate.parse("2026-12-08"),
+            today = LocalDate.parse("2026-11-30")
+        )
+
+        assertEquals(11_961.0, result.remainingBudget, 0.001)
+        assertEquals(1_500.0, result.upcomingPaymentsAmount, 0.001)
+        assertEquals(9L, result.daysRemaining)
+        assertEquals(1_329.0, result.amountPerDay, 0.001)
+    }
+
 }

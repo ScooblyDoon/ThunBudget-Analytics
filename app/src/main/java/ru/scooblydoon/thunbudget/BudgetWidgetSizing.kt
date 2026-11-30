@@ -132,9 +132,8 @@ internal data class BudgetWidgetSummary(
     val forecastTotal: Double?,
     val forecastRemaining: Double?,
     val remaining: Double,
-    val reservedRecurring: Double,
-    val safeRemaining: Double,
-    val dailySafeAmount: Double,
+    val upcomingPaymentsAmount: Double,
+    val dailyAvailableAmount: Double,
     val daysRemaining: Long,
     val progressPercent: Int,
     val categoryRisks: List<BudgetWidgetCategoryRisk>,
@@ -213,12 +212,17 @@ internal object BudgetWidgetSummaryFactory {
                 isOverdue = pending.isOverdue
             )
         }
-        val reserved = recurring.sumOf { it.amount.coerceAtLeast(0.0) }
-        val safeRemaining = remaining - reserved
-        // Both Overview and the widget use the same inclusive day-count and daily-limit formula.
-        val dailyLimit = calculateDailyLimit(safeRemaining, start, end, today)
-        val daysRemaining = dailyLimit.daysRemaining
-        val dailySafeAmount = dailyLimit.amountPerDay
+        val upcomingPaymentsAmount = recurring.sumOf { it.amount.coerceAtLeast(0.0) }
+        // Overview and every widget size share one calculation. Pending payments remain separate.
+        val availability = calculateBudgetAvailability(
+            remainingBudget = remaining,
+            upcomingPaymentsAmount = upcomingPaymentsAmount,
+            periodStart = start,
+            periodEnd = end,
+            today = today
+        )
+        val daysRemaining = availability.daysRemaining
+        val dailyAvailableAmount = availability.amountPerDay
 
         val categories = store.loadCategories()
         val manualSnapshot = store.loadManualAllocationSnapshot() ?: categories
@@ -299,7 +303,7 @@ internal object BudgetWidgetSummaryFactory {
             periodEnd = end,
             today = today,
             expenses = datedExpenses,
-            reservedRecurring = reserved,
+            reservedRecurring = upcomingPaymentsAmount,
             plannedBudget = planned
         )
         val progress = if (planned > 0.0) {
@@ -319,9 +323,8 @@ internal object BudgetWidgetSummaryFactory {
             forecastTotal = forecast.expectedSpent,
             forecastRemaining = forecast.expectedRemaining,
             remaining = remaining,
-            reservedRecurring = reserved,
-            safeRemaining = safeRemaining,
-            dailySafeAmount = dailySafeAmount,
+            upcomingPaymentsAmount = availability.upcomingPaymentsAmount,
+            dailyAvailableAmount = dailyAvailableAmount,
             daysRemaining = daysRemaining,
             progressPercent = progress,
             categoryRisks = categoryRisks,

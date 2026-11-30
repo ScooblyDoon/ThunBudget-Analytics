@@ -1112,14 +1112,15 @@ private fun ThunBudgetApp() {
         today
     )
     val reservedRecurringAmount = unpaidRecurringPayments.sumOf { it.payment.amount.coerceAtLeast(0.0) }
-    val dailyLimit = calculateDailyLimit(
-        remaining - reservedRecurringAmount,
-        overviewPeriodStart,
-        overviewPeriodEnd,
-        today
+    val budgetAvailability = calculateBudgetAvailability(
+        remainingBudget = remaining,
+        upcomingPaymentsAmount = reservedRecurringAmount,
+        periodStart = overviewPeriodStart,
+        periodEnd = overviewPeriodEnd,
+        today = today
     )
-    val dailyDaysRemaining = dailyLimit.daysRemaining
-    val dailySpendingLimit = dailyLimit.amountPerDay
+    val dailyDaysRemaining = budgetAvailability.daysRemaining
+    val dailySpendingLimit = budgetAvailability.amountPerDay
     val spentToday = expenses.filter { it.date == today.toString() }.sumOf { it.amount }
     val monthExpenses = AnalyticsBudgetCalculator.reportingCycleCashExpenses(
         expenses, YearMonth.from(today), today, firstPeriodStartDay, firstPeriodEndDay
@@ -2074,20 +2075,45 @@ private fun ThunBudgetApp() {
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
                                         Text(
-                                            if (remaining - reservedRecurringAmount > 0.0) {
-                                                "Можно потратить в день: ${money(dailySpendingLimit)}"
+                                            if (remaining > 0.0) {
+                                                "Средний возможный расход в день: ${money(dailySpendingLimit)}"
                                             } else {
-                                                "После регулярных платежей свободного бюджета не остаётся"
+                                                "Бюджет периода исчерпан"
                                             },
                                             color=visualPalette.budgetCardContent.copy(alpha=.92f),
                                             style=MaterialTheme.typography.bodyMedium
                                         )
-                                        if (reservedRecurringAmount > 0.0) {
-                                            Text(
-                                                "Зарезервировано на неоплаченные регулярные платежи: ${money(reservedRecurringAmount)}",
-                                                color=visualPalette.budgetCardContent.copy(alpha=.78f),
-                                                style=MaterialTheme.typography.bodySmall
-                                            )
+                                        if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
+                                            Divider(color=visualPalette.budgetCardContent.copy(alpha=.14f))
+                                            Row(
+                                                modifier=Modifier.fillMaxWidth(),
+                                                verticalAlignment=Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier=Modifier.weight(1f),
+                                                    verticalArrangement=Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        "Предстоящие платежи",
+                                                        color=visualPalette.budgetCardContent.copy(alpha=.92f),
+                                                        style=MaterialTheme.typography.bodyMedium,
+                                                        fontWeight=FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        unpaidRecurringPayments.take(2).joinToString(" · ") {
+                                                            "${it.payment.title} — ${money(it.payment.amount)}"
+                                                        },
+                                                        color=visualPalette.budgetCardContent.copy(alpha=.72f),
+                                                        style=MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                TextButton(onClick={tab=5}) {
+                                                    Text(
+                                                        money(budgetAvailability.upcomingPaymentsAmount),
+                                                        fontWeight=FontWeight.Bold
+                                                    )
+                                                }
+                                            }
                                         }
                                         LinearProgressIndicator(progress={if(planned>0)(totalSpent/planned).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(top=4.dp),color=visualPalette.budgetCardProgress,trackColor=visualPalette.budgetCardProgressTrack)
                                     }
