@@ -1085,7 +1085,22 @@ private fun ThunBudgetApp() {
         periodIncomeIsDefined = periodIncomeRow != null || carryoverIncome != 0.0
     )
     val remaining=planned-totalSpent
-    val dailyLimit = calculateDailyLimit(remaining, LocalDate.parse(periodStart), LocalDate.parse(periodEnd), today)
+    val overviewPeriodStart = LocalDate.parse(periodStart)
+    val overviewPeriodEnd = LocalDate.parse(periodEnd)
+    val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
+        recurringPayments,
+        expenses,
+        overviewPeriodStart,
+        overviewPeriodEnd,
+        today
+    )
+    val reservedRecurringAmount = unpaidRecurringPayments.sumOf { it.payment.amount.coerceAtLeast(0.0) }
+    val dailyLimit = calculateDailyLimit(
+        remaining - reservedRecurringAmount,
+        overviewPeriodStart,
+        overviewPeriodEnd,
+        today
+    )
     val dailyDaysRemaining = dailyLimit.daysRemaining
     val dailySpendingLimit = dailyLimit.amountPerDay
     val spentToday = expenses.filter { it.date == today.toString() }.sumOf { it.amount }
@@ -2041,10 +2056,22 @@ private fun ThunBudgetApp() {
                                         Text("Доступно в бюджете",color=visualPalette.budgetCardContent.copy(alpha=.78f),style=MaterialTheme.typography.labelLarge)
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
-                                        val periodEndDate=LocalDate.parse(periodEnd)
-                                        val remainingDays=if(today.isAfter(periodEndDate)) 0L else java.time.temporal.ChronoUnit.DAYS.between(maxOf(today,LocalDate.parse(periodStart)),periodEndDate)+1
-                                        val averageRemainingPerDay=if(remainingDays>0) remaining.coerceAtLeast(0.0)/remainingDays else 0.0
-                                        Text("Средний остаток на день: ${money(averageRemainingPerDay)}",color=visualPalette.budgetCardContent.copy(alpha=.92f),style=MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            if (remaining - reservedRecurringAmount > 0.0) {
+                                                "Можно потратить в день: ${money(dailySpendingLimit)}"
+                                            } else {
+                                                "После регулярных платежей свободного бюджета не остаётся"
+                                            },
+                                            color=visualPalette.budgetCardContent.copy(alpha=.92f),
+                                            style=MaterialTheme.typography.bodyMedium
+                                        )
+                                        if (reservedRecurringAmount > 0.0) {
+                                            Text(
+                                                "Зарезервировано на неоплаченные регулярные платежи: ${money(reservedRecurringAmount)}",
+                                                color=visualPalette.budgetCardContent.copy(alpha=.78f),
+                                                style=MaterialTheme.typography.bodySmall
+                                            )
+                                        }
                                         LinearProgressIndicator(progress={if(planned>0)(totalSpent/planned).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(top=4.dp),color=visualPalette.budgetCardProgress,trackColor=visualPalette.budgetCardProgressTrack)
                                     }
                                 }
