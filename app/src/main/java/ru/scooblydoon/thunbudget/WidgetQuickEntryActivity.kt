@@ -47,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -112,7 +113,7 @@ class WidgetQuickEntryActivity : ComponentActivity() {
                     outline = palette.outline
                 )
             }
-            ThunBudgetTheme(colorScheme = colors, shapes = MaterialTheme.shapes) {
+            ThunBudgetTheme(colorScheme = colors, shapes = Shapes()) {
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalThunBudgetDialogFields provides true
                 ) {
