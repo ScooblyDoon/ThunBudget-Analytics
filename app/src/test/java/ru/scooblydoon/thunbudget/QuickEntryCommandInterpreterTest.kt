@@ -72,7 +72,7 @@ class QuickEntryCommandInterpreterTest {
             phrase = "Добавь расход 700 рублей в кофейне",
             availableCategories = categories,
             today = today,
-            userCategoryAliases = mapOf("кофейня" to "Кафе и развлечения")
+            userCategoryAliases = mapOf("кофейне" to "Кафе и развлечения")
         )
 
         assertTrue(result is QuickEntryInterpretation.Ready)
