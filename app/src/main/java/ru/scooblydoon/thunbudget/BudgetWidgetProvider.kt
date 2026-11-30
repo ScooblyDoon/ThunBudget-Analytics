@@ -265,21 +265,21 @@ internal object BudgetWidgetRenderer {
         }
 
         val dailyLabel = safeDailyLabel(summary)
-        val dailyText = money(summary.dailySafeAmount)
+        val dailyText = money(summary.dailyAvailableAmount)
         when (mode) {
             BudgetWidgetLayout.COMPACT_HORIZONTAL -> {
                 text(R.id.widget_brand, "ThunBudget")
                 text(R.id.widget_period, periodLabel(summary), secondary)
                 text(R.id.widget_daily_label, dailyLabel, secondary)
-                text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
+                text(R.id.widget_daily, compactMoney(summary.dailyAvailableAmount))
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
                 views.setProgressBar(R.id.widget_progress, 100, summary.progressPercent, false)
             }
             BudgetWidgetLayout.COMPACT_VERTICAL,
             BudgetWidgetLayout.VERTICAL_TALL -> {
-                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ" else "В ДЕНЬ", secondary)
-                text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
+                text(R.id.widget_daily_label, if (summary.remaining < 0.0) "ДЕФИЦИТ" else "В ДЕНЬ", secondary)
+                text(R.id.widget_daily, compactMoney(summary.dailyAvailableAmount))
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
                 text(R.id.widget_period, periodLabel(summary), secondary)
@@ -290,8 +290,8 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
             }
             BudgetWidgetLayout.VERTICAL_TALL -> {
-                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ" else "В ДЕНЬ", secondary)
-                text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
+                text(R.id.widget_daily_label, if (summary.remaining < 0.0) "ДЕФИЦИТ" else "В ДЕНЬ", secondary)
+                text(R.id.widget_daily, compactMoney(summary.dailyAvailableAmount))
                 text(R.id.widget_period, periodLabel(summary), secondary)
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
@@ -340,10 +340,10 @@ internal object BudgetWidgetRenderer {
     ) {
         val content = if (summary.isDarkTheme) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
         val secondary = if (summary.isDarkTheme) 0xFF473454.toInt() else 0xFFC6D0DC.toInt()
-        text(R.id.widget_spent_label, "ФАКТ", secondary)
+        text(R.id.widget_spent_label, "РАСХОДЫ", secondary)
         text(R.id.widget_spent, money(summary.actualSpent), content)
-        text(R.id.widget_income_label, "ПРОГНОЗ", secondary)
-        text(R.id.widget_income, summary.forecastTotal?.let(money) ?: "Мало данных", content)
+        text(R.id.widget_income_label, "ПРЕДСТОЯЩИЕ ПЛАТЕЖИ", secondary)
+        text(R.id.widget_income, money(summary.upcomingPaymentsAmount), content)
 
         val forecastHint = summary.forecastRemaining?.let { remaining ->
             val label = if (remaining < 0.0) "дефицит по прогнозу" else "остаток по прогнозу"
@@ -370,7 +370,7 @@ internal object BudgetWidgetRenderer {
         text(R.id.widget_brand, "ThunBudget", content)
         text(R.id.widget_period, periodLabel(summary), secondary)
         text(R.id.widget_daily_label, dailyLabel(summary), secondary)
-        text(R.id.widget_daily, money(summary.dailySafeAmount), content)
+        text(R.id.widget_daily, money(summary.dailyAvailableAmount), content)
         text(R.id.widget_remaining_label, "ОСТАТОК БЮДЖЕТА", secondary)
         text(R.id.widget_remaining, money(summary.remaining), content)
         text(R.id.widget_spent_label, "Факт сейчас", secondary)
