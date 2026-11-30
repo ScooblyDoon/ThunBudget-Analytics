@@ -224,7 +224,7 @@ internal object BudgetWidgetRenderer {
         fun periodLabel(data: BudgetWidgetSummary): String =
             "${data.periodStart.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}–${data.periodEnd.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))}"
         fun safeDailyLabel(data: BudgetWidgetSummary): String =
-            if (data.safeRemaining < 0.0) "НЕ ХВАТАЕТ В ДЕНЬ" else "МОЖНО В ДЕНЬ"
+            if (data.safeRemaining < 0.0) "ДЕФИЦИТ" else "МОЖНО В ДЕНЬ"
 
         if (summary == null) {
             when (mode) {
@@ -278,7 +278,7 @@ internal object BudgetWidgetRenderer {
             }
             BudgetWidgetLayout.COMPACT_VERTICAL,
             BudgetWidgetLayout.VERTICAL_TALL -> {
-                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "В ДЕНЬ", secondary)
+                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ" else "В ДЕНЬ", secondary)
                 text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
@@ -290,7 +290,7 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_days, "${summary.daysRemaining} дн. осталось", secondary)
             }
             BudgetWidgetLayout.VERTICAL_TALL -> {
-                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ / ДЕНЬ" else "В ДЕНЬ", secondary)
+                text(R.id.widget_daily_label, if (summary.safeRemaining < 0.0) "ДЕФИЦИТ" else "В ДЕНЬ", secondary)
                 text(R.id.widget_daily, compactMoney(summary.dailySafeAmount))
                 text(R.id.widget_period, periodLabel(summary), secondary)
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
