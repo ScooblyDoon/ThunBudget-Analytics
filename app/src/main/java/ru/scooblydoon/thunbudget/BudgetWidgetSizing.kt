@@ -10,6 +10,8 @@ enum class BudgetWidgetAxis { HORIZONTAL, VERTICAL }
 enum class BudgetWidgetLayout {
     COMPACT_HORIZONTAL,
     COMPACT_VERTICAL,
+    COMPACT_DETAILS,
+    VERTICAL_TALL,
     MEDIUM,
     TALL,
     LARGE
@@ -24,12 +26,17 @@ internal object BudgetWidgetLayoutSelector {
         val width = widthDp.coerceAtLeast(0f)
         val height = heightDp.coerceAtLeast(0f)
 
-        // A one-cell-wide widget stays deliberately compact even though its
-        // two-cell height is large. Wider/taller versions progressively reveal more data.
-        if (width < 100f) return BudgetWidgetLayout.COMPACT_VERTICAL
+        // A 1-cell-wide vertical widget gets its own narrow tall layout.
+        // Every additional row/column reveals more detail instead of leaving
+        // the original compact card unchanged.
+        if (width < 100f) {
+            return if (height >= 180f) BudgetWidgetLayout.VERTICAL_TALL
+            else BudgetWidgetLayout.COMPACT_VERTICAL
+        }
         if (width >= 210f && height >= 180f) return BudgetWidgetLayout.LARGE
-        if (width >= 210f) return BudgetWidgetLayout.MEDIUM
-        if (height >= 200f) return BudgetWidgetLayout.TALL
+        if (width >= 210f && height >= 100f) return BudgetWidgetLayout.MEDIUM
+        if (height >= 180f) return BudgetWidgetLayout.TALL
+        if (height >= 100f) return BudgetWidgetLayout.COMPACT_DETAILS
 
         return if (axis == BudgetWidgetAxis.VERTICAL) {
             BudgetWidgetLayout.COMPACT_VERTICAL
