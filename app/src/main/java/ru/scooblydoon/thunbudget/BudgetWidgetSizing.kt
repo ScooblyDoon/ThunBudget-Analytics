@@ -1,0 +1,285 @@
+package ru.scooblydoon.thunbudget
+
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+internal enum class BudgetWidgetAxis { HORIZONTAL, VERTICAL }
+
+internal enum class BudgetWidgetLayout {
+    COMPACT_HORIZONTAL,
+    COMPACT_VERTICAL,
+    MEDIUM,
+    TALL,
+    LARGE
+}
+
+internal object BudgetWidgetLayoutSelector {
+    fun select(
+        axis: BudgetWidgetAxis,
+        widthDp: Float,
+        heightDp: Float
+    ): BudgetWidgetLayout {
+        val width = widthDp.coerceAtLeast(0f)
+        val height = heightDp.coerceAtLeast(0f)
+
+        // A one-cell-wide widget stays deliberately compact even though its
+        // two-cell height is large. Wider/taller versions progressively reveal more data.
+        if (width < 100f) return BudgetWidgetLayout.COMPACT_VERTICAL
+        if (width >= 210f && height >= 180f) return BudgetWidgetLayout.LARGE
+        if (width >= 210f) return BudgetWidgetLayout.MEDIUM
+        if (height >= 200f) return BudgetWidgetLayout.TALL
+
+        return if (axis == BudgetWidgetAxis.VERTICAL) {
+            BudgetWidgetLayout.COMPACT_VERTICAL
+        } else {
+            BudgetWidgetLayout.COMPACT_HORIZONTAL
+        }
+    }
+}
+
+internal data class BudgetWidgetUpcomingPayment(
+    val title: String,
+    val amount: Double,
+    val dueDate: LocalDate,
+    val isOverdue: Boolean
+)
+
+internal data class BudgetWidgetCategoryRisk(
+    val name: String,
+    val spent: Double,
+    val planned: Double,
+    val remainingPercent: Double
+)
+
+internal data class BudgetWidgetSummary(
+    val periodStart: LocalDate,
+    val periodEnd: LocalDate,
+    val periodIncome: Double,
+    val plannedBudget: Double,
+    val spent: Double,
+    val remaining: Double,
+    val reservedRecurring: Double,
+    val safeRemaining: Double,
+    val dailySafeAmount: Double,
+    val daysRemaining: Long,
+    val progressPercent: Int,
+    val categoryRisks: List<BudgetWidgetCategoryRisk>,
+    val upcomingPayments: List<BudgetWidgetUpcomingPayment>,
+    val isDarkTheme: Boolean,
+    val hideAmounts: Boolean,
+    val updatedAt: LocalDate
+)
+
+internal object BudgetWidgetSummaryFactory {
+    private const val CATEGORY_RISK_THRESHOLD_PERCENT = 25.0
+
+    fun create(
+        context: android.content.Context,
+        today: LocalDate = LocalDate.now()
+    ): BudgetWidgetSummary {
+        val store = BudgetStore(context.applicationContext)
+        val firstStartDay = store.loadFirstPeriodStartDay()
+        val firstEndDay = store.loadFirstPeriodEndDay()
+        val range = ReportingPeriodCalculator.periodFor(today, firstStartDay, firstEndDay)
+        val start = range.start
+        val end = range.end
+
+        val periodIncomes = store.loadPeriodIncomes()
+        val incomeEntries = store.loadIncomeEntries()
+        val expenses = store.loadExpenses()
+        val periodIncomeRow = periodIncomes.firstOrNull {
+            it.start == start.toString() && it.end == end.toString()
+        }
+        val periodIncome = periodIncomeRow?.amount ?: 0.0
+        val carryover = AnalyticsBudgetCalculator.carryoverBefore(
+            start.toString(),
+            periodIncomes,
+            expenses,
+            firstStartDay,
+            firstEndDay
+        )
+        val effectiveIncome = periodIncome + carryover
+        val reportingCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
+            periodIncomes,
+            YearMonth.from(today),
+            firstStartDay,
+            firstEndDay
+        ).totalIncome
+        val monthlyFallback = reportingCycleIncome.takeIf { it > 0.0 } ?: store.loadIncome()
+        val periodIncomeIsDefined = periodIncomeRow != null || carryover != 0.0
+
+        val planned = AnalyticsBudgetCalculator.periodCategoryBudget(
+            periodIncome = effectiveIncome,
+            monthlyIncomeFallback = monthlyFallback,
+            categoryPercent = 100.0,
+            start = start,
+            end = end,
+            periodIncomeIsDefined = periodIncomeIsDefined
+        )
+
+        val periodExpenses = expenses.filter { expense ->
+            runCatching {
+                val date = LocalDate.parse(expense.date)
+                !date.isBefore(start) && !date.isAfter(end)
+            }.getOrDefault(false)
+        }
+        val spent = periodExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
+        val remaining = planned - spent
+        val daysRemaining = if (end.isBefore(today)) 0L else
+            ChronoUnit.DAYS.between(maxOf(today, start), end) + 1L
+
+        val recurring = unpaidRecurringPayments(
+            store.loadRecurringPayments(),
+            periodExpenses,
+            start,
+            end,
+            today
+        )
+        val reserved = recurring.sumOf { it.amount.coerceAtLeast(0.0) }
+        val safeRemaining = remaining - reserved
+        val dailySafeAmount = if (daysRemaining > 0L) safeRemaining / daysRemaining.toDouble() else 0.0
+
+        val categories = store.loadCategories()
+        val manualSnapshot = store.loadManualAllocationSnapshot() ?: categories
+        val useManualSnapshot = store.loadAutoAllocationEnabled()
+        val currentShares = categories.map { category ->
+            val manualShare = manualSnapshot.firstOrNull {
+                it.name.equals(category.name, ignoreCase = true)
+            }?.percent
+            category.name to if (useManualSnapshot && manualShare != null) {
+                manualShare
+            } else {
+                category.percent
+            }
+        }
+        val savedPlans = store.loadReportingPeriodCategoryPlans()
+        val sharesForPeriod = ReportingPeriodCategoryPlanCalculator.periodPlan(
+            currentShares,
+            savedPlans,
+            start,
+            end
+        )
+        val adjustments = BudgetRedistributionCalculator.netAdjustments(
+            start,
+            end,
+            store.loadBudgetRedistributionLedger()
+        )
+        val categoryRisks = categories.asSequence()
+            .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+            .mapNotNull { category ->
+                val percent = sharesForPeriod.entries.firstOrNull {
+                    it.key.equals(category.name, ignoreCase = true)
+                }?.value ?: 0.0
+                val categoryPlan = AnalyticsBudgetCalculator.periodCategoryBudget(
+                    periodIncome = effectiveIncome,
+                    monthlyIncomeFallback = monthlyFallback,
+                    categoryPercent = percent,
+                    start = start,
+                    end = end,
+                    periodIncomeIsDefined = periodIncomeIsDefined
+                ) + (adjustments[category.name] ?: 0.0)
+                val categorySpent = periodExpenses.asSequence()
+                    .filter { it.category.equals(category.name, ignoreCase = true) }
+                    .sumOf { it.amount.coerceAtLeast(0.0) }
+                val remainingPercent = AnalyticsBudgetCalculator.metrics(
+                    categoryPlan.coerceAtLeast(0.0),
+                    categorySpent
+                ).remainingPercent ?: return@mapNotNull null
+                if (remainingPercent <= CATEGORY_RISK_THRESHOLD_PERCENT) {
+                    BudgetWidgetCategoryRisk(
+                        name = category.name,
+                        spent = categorySpent,
+                        planned = categoryPlan.coerceAtLeast(0.0),
+                        remainingPercent = remainingPercent
+                    )
+                } else {
+                    null
+                }
+            }
+            .sortedBy { it.remainingPercent }
+            .take(3)
+            .toList()
+
+        val progress = if (planned > 0.0) {
+            (spent / planned * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+        val preferences = context.getSharedPreferences("thunbudget", android.content.Context.MODE_PRIVATE)
+
+        return BudgetWidgetSummary(
+            periodStart = start,
+            periodEnd = end,
+            periodIncome = effectiveIncome,
+            plannedBudget = planned,
+            spent = spent,
+            remaining = remaining,
+            reservedRecurring = reserved,
+            safeRemaining = safeRemaining,
+            dailySafeAmount = dailySafeAmount,
+            daysRemaining = daysRemaining,
+            progressPercent = progress,
+            categoryRisks = categoryRisks,
+            upcomingPayments = recurring.sortedBy { it.dueDate }.take(2),
+            isDarkTheme = store.loadDarkTheme(),
+            hideAmounts = preferences.getBoolean("widget_hide_amounts", false),
+            updatedAt = today
+        )
+    }
+
+    private fun unpaidRecurringPayments(
+        payments: List<RecurringPayment>,
+        expenses: List<Expense>,
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        today: LocalDate
+    ): List<BudgetWidgetUpcomingPayment> {
+        if (periodEnd.isBefore(periodStart)) return emptyList()
+        val result = mutableListOf<BudgetWidgetUpcomingPayment>()
+        var month = YearMonth.from(periodStart)
+        val lastMonth = YearMonth.from(periodEnd)
+
+        while (!month.isAfter(lastMonth)) {
+            payments.filter { it.active && !it.isCompleted(month) }.forEach { payment ->
+                val dueDate = payment.dueDate(month)
+                if (dueDate.isBefore(periodStart) || dueDate.isAfter(periodEnd)) return@forEach
+
+                // Confirming a recurring payment creates the matching expense and marks
+                // the month complete. This extra match also protects manually entered
+                // future expenses from being reserved a second time.
+                val alreadyRecorded = expenses.any { expense ->
+                    expense.date == dueDate.toString() &&
+                        expense.title.equals(payment.title, ignoreCase = true) &&
+                        expense.category.equals(payment.category, ignoreCase = true) &&
+                        kotlin.math.abs(expense.amount - payment.amount) < 0.01
+                }
+                if (!alreadyRecorded) {
+                    result += BudgetWidgetUpcomingPayment(
+                        title = payment.title,
+                        amount = payment.amount,
+                        dueDate = dueDate,
+                        isOverdue = dueDate.isBefore(today)
+                    )
+                }
+            }
+            month = month.plusMonths(1)
+        }
+        return result.sortedBy { it.dueDate }
+    }
+
+    fun formatMoney(value: Double): String =
+        String.format(Locale("ru", "RU"), "%,.0f ₽", value)
+
+    fun formatCompactMoney(value: Double): String {
+        val absolute = kotlin.math.abs(value)
+        val prefix = if (value < 0.0) "−" else ""
+        return when {
+            absolute >= 1_000_000.0 -> prefix + String.format(Locale("ru", "RU"), "%.1fм", absolute / 1_000_000.0)
+            absolute >= 100_000.0 -> prefix + String.format(Locale("ru", "RU"), "%.0fк", absolute / 1_000.0)
+            absolute >= 10_000.0 -> prefix + String.format(Locale("ru", "RU"), "%.1fк", absolute / 1_000.0)
+            else -> prefix + String.format(Locale("ru", "RU"), "%.0f", absolute)
+        }
+    }
+}
