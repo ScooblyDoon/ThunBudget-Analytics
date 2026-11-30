@@ -17,6 +17,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -804,6 +807,19 @@ private fun ThunBudgetApp() {
     var recurringPayments by remember { mutableStateOf(store.loadRecurringPayments()) }
     var periodIncomes by remember { mutableStateOf(store.loadPeriodIncomes()) }
     var incomeEntries by remember { mutableStateOf(store.loadIncomeEntries()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, store) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // A widget Quick Entry Activity can save operations while this screen is paused.
+                expenses = store.loadExpenses()
+                periodIncomes = store.loadPeriodIncomes()
+                incomeEntries = store.loadIncomeEntries()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var flexiblePeriods by remember { mutableStateOf(store.loadFlexiblePeriods()) }
     var selectedIncomeEntry by remember { mutableStateOf<IncomeEntry?>(null) }
     val widgetActivity = context as? Activity
@@ -4928,7 +4944,7 @@ private data class VoiceExpenseDraft(
     val isDelete: Boolean = false
 )
 
-private fun startOfflineSpeechRecognition(
+internal fun startOfflineSpeechRecognition(
     context: Context,
     recognizer: SpeechRecognizer,
     onResult: (List<String>) -> Unit,
