@@ -20,6 +20,7 @@
         </activity>
         <receiver
             android:name=".BudgetWidgetProvider"
+            android:label="@string/widget_budget_horizontal_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -30,6 +31,7 @@
         </receiver>
         <receiver
             android:name=".BudgetWidgetVerticalProvider"
+            android:label="@string/widget_budget_vertical_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
