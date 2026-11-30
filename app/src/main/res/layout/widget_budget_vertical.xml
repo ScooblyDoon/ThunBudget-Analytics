@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:padding="5dp" android:background="@drawable/widget_budget_background">
+    <TextView android:id="@+id/widget_daily_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="₽ / ДЕНЬ" android:textColor="#E8EAF0" android:textSize="7sp" android:maxLines="1" android:gravity="center" android:ellipsize="end"/>
+    <TextView android:id="@+id/widget_daily" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="—" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:maxLines="1" android:gravity="center" android:ellipsize="end"/>
+    <View android:layout_width="24dp" android:layout_height="1dp" android:layout_marginTop="4dp" android:layout_marginBottom="4dp" android:background="#80FFFFFF"/>
+    <TextView android:id="@+id/widget_period" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="09.11–23.11" android:textColor="#E8EAF0" android:textSize="7sp" android:maxLines="2" android:gravity="center" android:ellipsize="end"/>
+</LinearLayout>
