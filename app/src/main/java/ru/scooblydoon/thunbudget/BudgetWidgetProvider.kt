@@ -158,8 +158,8 @@ internal object BudgetWidgetRenderer {
 
     private fun applyProgressTheme(views: RemoteViews, mode: BudgetWidgetLayout, dark: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || mode == BudgetWidgetLayout.COMPACT_VERTICAL) return
-        val progressColor = if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
-        val trackColor = if (dark) 0xFF927CCE.toInt() else 0xFF8290A0.toInt()
+        val progressColor = if (dark) 0xFF55466D.toInt() else 0xFFEEF2F7.toInt()
+        val trackColor = if (dark) 0xFF9A84D4.toInt() else 0xFF718399.toInt()
         views.setColorStateList(
             R.id.widget_progress,
             "setProgressTintList",
@@ -173,7 +173,7 @@ internal object BudgetWidgetRenderer {
     }
 
     private fun applyActionTheme(views: RemoteViews, dark: Boolean) {
-        val textColor = if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
+        val textColor = if (dark) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
         val background = if (dark) {
             R.drawable.widget_budget_action_background_dark
         } else {
@@ -185,7 +185,7 @@ internal object BudgetWidgetRenderer {
         }
         views.setTextColor(
             R.id.widget_privacy,
-            if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
+            if (dark) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
         )
     }
 
@@ -196,8 +196,8 @@ internal object BudgetWidgetRenderer {
         hideAmounts: Boolean
     ) {
         val dark = summary?.isDarkTheme ?: false
-        val content = if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
-        val secondary = if (dark) 0xB31B1220.toInt() else 0xCCFFFFFF.toInt()
+        val content = if (dark) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
+        val secondary = if (dark) 0xFF665879.toInt() else 0xFFC6D0DC.toInt()
 
         fun text(id: Int, value: String, color: Int = content) {
             views.setTextViewText(id, value)
@@ -346,8 +346,8 @@ internal object BudgetWidgetRenderer {
         periodLabel: (BudgetWidgetSummary) -> String,
         dailyLabel: (BudgetWidgetSummary) -> String
     ) {
-        val content = if (summary.isDarkTheme) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
-        val secondary = if (summary.isDarkTheme) 0xB31B1220.toInt() else 0xCCFFFFFF.toInt()
+        val content = if (summary.isDarkTheme) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
+        val secondary = if (summary.isDarkTheme) 0xFF665879.toInt() else 0xFFC6D0DC.toInt()
         text(R.id.widget_brand, "ThunBudget", content)
         text(R.id.widget_period, periodLabel(summary), secondary)
         text(R.id.widget_daily_label, dailyLabel(summary), secondary)
