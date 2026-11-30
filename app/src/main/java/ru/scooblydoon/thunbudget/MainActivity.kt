@@ -809,13 +809,15 @@ private fun ThunBudgetApp() {
     val widgetActivity = context as? Activity
     val widgetOpenAddExpense = widgetActivity?.intent?.getBooleanExtra("widget_open_add_expense", false) == true
     val widgetOpenAddIncome = widgetActivity?.intent?.getBooleanExtra("widget_open_add_income", false) == true
+    val widgetOpenAssistant = widgetActivity?.intent?.getBooleanExtra("widget_open_assistant", false) == true
     if (widgetOpenAddExpense) widgetActivity?.intent?.removeExtra("widget_open_add_expense")
     if (widgetOpenAddIncome) widgetActivity?.intent?.removeExtra("widget_open_add_income")
+    if (widgetOpenAssistant) widgetActivity?.intent?.removeExtra("widget_open_assistant")
     var showAdd by remember { mutableStateOf(widgetOpenAddExpense) }
     var voiceDraft by remember { mutableStateOf<VoiceExpenseDraft?>(null) }
     var voiceAmount by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf<String?>(null) }
-    var showAssistantDialog by remember { mutableStateOf(false) }
+    var showAssistantDialog by remember { mutableStateOf(widgetOpenAssistant) }
     var assistantTextInput by remember { mutableStateOf("") }
     var assistantChartData by remember { mutableStateOf<List<Pair<String, Double>>>(emptyList()) }
     var assistantChartTitle by remember { mutableStateOf("Аналитика расходов") }
