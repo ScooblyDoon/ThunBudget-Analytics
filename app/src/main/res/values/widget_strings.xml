@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_budget_description">Расходы, доходы и доступный расход в день до конца отчётного периода</string>
+    <string name="widget_budget_description">Расходы, доходы, остаток и доступная сумма в день до конца отчётного периода</string>
+    <string name="widget_budget_horizontal_label">ThunBudget — горизонтальный 2×1</string>
+    <string name="widget_budget_vertical_label">ThunBudget — вертикальный 1×2</string>
 </resources>
