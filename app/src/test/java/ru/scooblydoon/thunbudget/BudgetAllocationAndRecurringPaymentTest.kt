@@ -242,6 +242,92 @@ class RecurringPaymentTest {
 }
 
 
+class RecurringPaymentAvailabilityTest {
+    @Test fun overviewAndWidgetReserveTheSameUnpaidRecurringPayments() {
+        val start = LocalDate.parse("2026-11-24")
+        val end = LocalDate.parse("2026-12-08")
+        val today = LocalDate.parse("2026-11-30")
+        val payments = listOf(
+            RecurringPayment(title = "Интернет", amount = 500.0, category = "Связь", dayOfMonth = 1),
+            RecurringPayment(title = "Мобильный интернет", amount = 1_000.0, category = "Связь", dayOfMonth = 8),
+            RecurringPayment(
+                title = "Аренда", amount = 15_000.0, category = "Жильё", dayOfMonth = 1,
+                completedMonths = setOf("2026-12")
+            ),
+            RecurringPayment(title = "Неактивная подписка", amount = 900.0, category = "Связь", dayOfMonth = 5, active = false)
+        )
+
+        val unpaid = RecurringPaymentCalculator.unpaidInPeriod(
+            payments = payments,
+            expenses = emptyList(),
+            periodStart = start,
+            periodEnd = end,
+            today = today
+        )
+
+        assertEquals(2, unpaid.size)
+        assertEquals(1_500.0, unpaid.sumOf { it.payment.amount }, 0.001)
+        assertEquals(LocalDate.parse("2026-12-01"), unpaid[0].dueDate)
+        assertEquals(LocalDate.parse("2026-12-08"), unpaid[1].dueDate)
+
+        val daily = calculateDailyLimit(
+            remainingBudget = 11_961.0 - unpaid.sumOf { it.payment.amount },
+            periodStart = start,
+            periodEnd = end,
+            today = today
+        )
+        assertEquals(9L, daily.daysRemaining)
+        assertEquals(1_162.333333, daily.amountPerDay, 0.001)
+    }
+
+    @Test fun matchingManuallyEnteredRecurringExpenseIsNotReservedTwice() {
+        val payment = RecurringPayment(
+            title = "Интернет", amount = 500.0, category = "Связь", dayOfMonth = 1
+        )
+        val manuallyEntered = Expense(
+            id = 1L,
+            title = "Интернет",
+            category = "Связь",
+            amount = 500.0,
+            date = "2026-12-01"
+        )
+
+        val unpaid = RecurringPaymentCalculator.unpaidInPeriod(
+            payments = listOf(payment),
+            expenses = listOf(manuallyEntered),
+            periodStart = LocalDate.parse("2026-11-24"),
+            periodEnd = LocalDate.parse("2026-12-08"),
+            today = LocalDate.parse("2026-11-30")
+        )
+
+        assertTrue(unpaid.isEmpty())
+    }
+
+    @Test fun differentAmountOnSameDateDoesNotMarkRecurringPaymentAsPaid() {
+        val payment = RecurringPayment(
+            title = "Интернет", amount = 500.0, category = "Связь", dayOfMonth = 1
+        )
+        val otherExpense = Expense(
+            id = 2L,
+            title = "Интернет",
+            category = "Связь",
+            amount = 450.0,
+            date = "2026-12-01"
+        )
+
+        val unpaid = RecurringPaymentCalculator.unpaidInPeriod(
+            payments = listOf(payment),
+            expenses = listOf(otherExpense),
+            periodStart = LocalDate.parse("2026-11-24"),
+            periodEnd = LocalDate.parse("2026-12-08"),
+            today = LocalDate.parse("2026-11-30")
+        )
+
+        assertEquals(1, unpaid.size)
+        assertEquals(500.0, unpaid.single().payment.amount, 0.001)
+    }
+}
+
 class RecurringPaymentReminderTest {
     @Test fun remindersAreScheduledOnlyOneDayBeforeAndOnDueDate() {
         val today = LocalDate.of(2026, 11, 24)
