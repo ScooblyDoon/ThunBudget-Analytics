@@ -5,9 +5,9 @@ import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-internal enum class BudgetWidgetAxis { HORIZONTAL, VERTICAL }
+enum class BudgetWidgetAxis { HORIZONTAL, VERTICAL }
 
-internal enum class BudgetWidgetLayout {
+enum class BudgetWidgetLayout {
     COMPACT_HORIZONTAL,
     COMPACT_VERTICAL,
     MEDIUM,
@@ -154,7 +154,11 @@ internal object BudgetWidgetSummaryFactory {
                 category.percent
             }
         }
-        val savedPlans = store.loadReportingPeriodCategoryPlans()
+        val savedPlans = if (store.loadAutoAllocationEnabled()) {
+            store.loadReportingPeriodCategoryPlans()
+        } else {
+            emptyMap()
+        }
         val sharesForPeriod = ReportingPeriodCategoryPlanCalculator.periodPlan(
             currentShares,
             savedPlans,
