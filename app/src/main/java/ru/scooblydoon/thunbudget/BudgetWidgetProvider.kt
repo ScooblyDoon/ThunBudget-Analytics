@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
@@ -130,6 +131,7 @@ internal object BudgetWidgetRenderer {
             if (dark) R.drawable.widget_budget_background_dark else R.drawable.widget_budget_background
         )
         applyData(views, summary, mode, hideAmounts)
+        applyProgressTheme(views, mode, dark)
         if (mode in setOf(
             BudgetWidgetLayout.COMPACT_DETAILS,
             BudgetWidgetLayout.VERTICAL_TALL,
@@ -151,6 +153,22 @@ internal object BudgetWidgetRenderer {
             attachPrivacyToggle(context, views, widgetId, hideAmounts)
         }
         return views
+    }
+
+    private fun applyProgressTheme(views: RemoteViews, mode: BudgetWidgetLayout, dark: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || mode == BudgetWidgetLayout.COMPACT_VERTICAL) return
+        val progressColor = if (dark) 0xFF1B1220.toInt() else android.graphics.Color.WHITE
+        val trackColor = if (dark) 0xFF927CCE.toInt() else 0xFF8290A0.toInt()
+        views.setColorStateList(
+            R.id.widget_progress,
+            "setProgressTintList",
+            ColorStateList.valueOf(progressColor)
+        )
+        views.setColorStateList(
+            R.id.widget_progress,
+            "setProgressBackgroundTintList",
+            ColorStateList.valueOf(trackColor)
+        )
     }
 
     private fun applyActionTheme(views: RemoteViews, dark: Boolean) {
