@@ -815,6 +815,7 @@ private fun ThunBudgetApp() {
                 expenses = store.loadExpenses()
                 periodIncomes = store.loadPeriodIncomes()
                 incomeEntries = store.loadIncomeEntries()
+                canUndo = store.hasUndoSnapshot()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
