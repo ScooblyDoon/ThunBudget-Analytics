@@ -3,4 +3,16 @@
     <!-- Compose controls the app's actual light/dark palette. Use a neutral
          platform theme so DialogWindowTheme does not force light surfaces. -->
     <style name="Theme.ThunBudget" parent="@android:style/Theme.Material.NoActionBar" />
+
+    <style name="Theme.ThunBudget.QuickEntry" parent="Theme.ThunBudget">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:windowDimAmount">0.46</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowMinWidthMajor">92%</item>
+        <item name="android:windowMinWidthMinor">92%</item>
+    </style>
 </resources>
