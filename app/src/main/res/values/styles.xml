@@ -9,7 +9,6 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:backgroundDimEnabled">true</item>
-        <item name="android:windowDimAmount">0.46</item>
         <item name="android:windowCloseOnTouchOutside">true</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowMinWidthMajor">92%</item>
