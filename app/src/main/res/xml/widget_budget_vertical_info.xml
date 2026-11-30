@@ -10,5 +10,4 @@
     android:initialLayout="@layout/widget_budget_vertical"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen"
-    android:description="@string/widget_budget_description"
-    android:label="@string/widget_budget_vertical_label" />
+    android:description="@string/widget_budget_description" />
