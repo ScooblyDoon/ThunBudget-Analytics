@@ -293,7 +293,7 @@ internal object BudgetWidgetRenderer {
                 text(R.id.widget_period, periodLabel(summary), secondary)
                 text(R.id.widget_remaining_label, "ОСТАТОК", secondary)
                 text(R.id.widget_remaining, compactMoney(summary.remaining))
-                text(R.id.widget_spent_label, "ФАКТ СЕЙЧАС", secondary)
+                text(R.id.widget_spent_label, "ФАКТ", secondary)
                 text(R.id.widget_spent, compactMoney(summary.actualSpent))
                 text(R.id.widget_days, "${summary.daysRemaining} дн.", secondary)
                 views.setProgressBar(R.id.widget_progress, 100, summary.progressPercent, false)
@@ -348,9 +348,9 @@ internal object BudgetWidgetRenderer {
     ) {
         val content = if (summary.isDarkTheme) 0xFF302443.toInt() else 0xFFEEF2F7.toInt()
         val secondary = if (summary.isDarkTheme) 0xFF665879.toInt() else 0xFFC6D0DC.toInt()
-        text(R.id.widget_spent_label, "ФАКТ СЕЙЧАС", secondary)
+        text(R.id.widget_spent_label, "ФАКТ", secondary)
         text(R.id.widget_spent, money(summary.actualSpent), content)
-        text(R.id.widget_income_label, "ОЖИДАЕТСЯ К КОНЦУ", secondary)
+        text(R.id.widget_income_label, "ПРОГНОЗ", secondary)
         text(R.id.widget_income, summary.forecastTotal?.let(money) ?: "Мало данных", content)
 
         val forecastHint = summary.forecastRemaining?.let { remaining ->
@@ -360,7 +360,7 @@ internal object BudgetWidgetRenderer {
         val progressLabel = if (compact) {
             "${summary.progressPercent}% факт · $forecastHint"
         } else {
-            "${summary.progressPercent}% бюджета по факту · $forecastHint"
+            "${summary.progressPercent}% по факту · $forecastHint"
         }
         text(R.id.widget_progress_text, progressLabel, secondary)
     }
