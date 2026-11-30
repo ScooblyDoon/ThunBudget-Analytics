@@ -33,14 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -454,20 +453,24 @@ private fun WidgetQuickEntryScreen(
                     colors = fieldColors
                 )
                 if (kind == QuickEntryKind.EXPENSE) {
-                    ExposedDropdownMenuBox(
-                        expanded = categoryExpanded,
-                        onExpandedChange = { categoryExpanded = it }
-                    ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedTextField(
                             value = category,
                             onValueChange = {},
-                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth(),
                             readOnly = true,
                             label = { Text("Категория") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(categoryExpanded) },
+                            trailingIcon = {
+                                IconButton(onClick = { categoryExpanded = true }) {
+                                    Icon(
+                                        Icons.Outlined.ArrowDropDown,
+                                        contentDescription = "Выбрать категорию"
+                                    )
+                                }
+                            },
                             colors = fieldColors
                         )
-                        androidx.compose.material3.ExposedDropdownMenu(
+                        androidx.compose.material3.DropdownMenu(
                             expanded = categoryExpanded,
                             onDismissRequest = { categoryExpanded = false }
                         ) {
