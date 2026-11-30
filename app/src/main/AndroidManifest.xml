@@ -11,6 +11,12 @@
         android:theme="@style/Theme.ThunBudget"
         android:supportsRtl="true">
         <activity
+            android:name=".WidgetQuickEntryActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.ThunBudget.QuickEntry"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
