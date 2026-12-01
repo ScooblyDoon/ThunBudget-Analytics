@@ -30,6 +30,89 @@ class LegacyRoomMigrationRawValidatorTest {
         if (linkedExpenseId != null) put("linkedExpenseId", linkedExpenseId)
     }
 
+
+    private fun legacyPeriodRow(
+        amount: Any = 1_000.0,
+        earnedAmount: Any? = 800.0,
+        carryoverAmount: Any? = 200.0,
+        additionalAmount: Any? = 150.0,
+        includeEarned: Boolean = true,
+        includeCarryover: Boolean = true,
+        includeAdditional: Boolean = true
+    ): Map<String, Any?> = buildMap {
+        put("start", "2026-11-09")
+        put("end", "2026-11-23")
+        put("amount", amount)
+        if (includeEarned) put("earnedAmount", earnedAmount)
+        if (includeCarryover) put("carryoverAmount", carryoverAmount)
+        if (includeAdditional) put("additionalAmount", additionalAmount)
+    }
+
+    @Test
+    fun acceptsLegacyAdditionalIncomeAsSubsetOfEarnedIncome() {
+        LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+            listOf(legacyPeriodRow())
+        )
+    }
+
+    @Test
+    fun acceptsOlderLegacySummaryWithoutAdditionalIncomeField() {
+        LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+            listOf(
+                legacyPeriodRow(
+                    amount = 1000.0,
+                    earnedAmount = null,
+                    carryoverAmount = null,
+                    additionalAmount = null,
+                    includeEarned = false,
+                    includeCarryover = false,
+                    includeAdditional = false
+                )
+            )
+        )
+    }
+
+    @Test
+    fun rejectsAdditionalIncomeThatExceedsEarnedIncome() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+                listOf(legacyPeriodRow(additionalAmount = 800.01))
+            )
+        }
+    }
+
+    @Test
+    fun rejectsStringOrNullAdditionalIncomeInsteadOfTreatingItAsZero() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+                listOf(legacyPeriodRow(additionalAmount = "150"))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+                listOf(legacyPeriodRow(additionalAmount = null))
+            )
+        }
+    }
+
+    @Test
+    fun rejectsLegacyPeriodTotalThatDiffersFromEarnedPlusCarryover() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+                listOf(legacyPeriodRow(amount = 999.0))
+            )
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateLegacyPeriodSummaries() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+                listOf(legacyPeriodRow(), legacyPeriodRow())
+            )
+        }
+    }
+
     private fun recurringRow(
         id: String = "payment-1",
         active: Any? = true,
