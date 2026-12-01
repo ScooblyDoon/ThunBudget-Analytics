@@ -234,3 +234,14 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - Added a Room implementation of the existing `IncomeLedgerRules.replacePrimaryIncome` behavior. Editing the base income for a period preserves additional income and carryover rows, rather than flattening or duplicating the ledger.
 - Added SQLite-backed integration coverage for insert/update/delete, missing-link rollback, amount reconciliation, carryover deletion, and preservation of additional income when the period's primary income is edited.
 - No UI, widget, worker, or backup caller is switched by this increment. SharedPreferences remains authoritative until the complete caller migration and cutover sequence is ready.
+
+
+## 17. Atomic recurring-payment confirmation in Room (2026-12-01)
+
+- Added a repository operation that checks the stored recurring template and completion marker, applies the existing due-date/active-state rules, and writes the generated expense together with the payment/month completion row in one SQLite transaction.
+- Confirmation is idempotent: a missing, inactive, not-yet-due, or already-confirmed occurrence returns no result and cannot create another expense.
+- Before creating an expense, the repository checks for an exact existing match by due date, title, category, and integer-kopeck amount. A matching manually entered expense is reused and only the completion marker is written, avoiding a duplicate transaction.
+- Both the generated expense and completion marker are read back before commit. If either write or verification fails, the whole transaction is rolled back.
+- Replacing recurring templates now preserves committed completion months for template IDs that remain present, even if a stale caller omits those months. Removing a template removes its child completion rows as required by the foreign key; already-recorded expenses remain independent history rows.
+- Added SQLite-backed integration tests for atomic confirmation, duplicate retry suppression, inactive/future template rejection, reuse of a matching manual expense, and preservation of completion markers on template edits.
+- The production UI, alarm/notification worker and widget are not switched yet. SharedPreferences remains authoritative until every caller is migrated and the cutover/rollback plan is complete.

@@ -436,6 +436,143 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun confirmingRecurringPaymentWritesExpenseAndCompletionAtomicallyAndIsIdempotent() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            val payment = RecurringPayment(
+                id = "internet-1081",
+                title = "Домашний интернет",
+                amount = 890.50,
+                category = "Связь",
+                dayOfMonth = 10
+            )
+            repository.replaceRecurringPayments(listOf(payment))
+
+            val month = java.time.YearMonth.of(2026, 11)
+            val confirmed = repository.confirmRecurringPayment(
+                paymentId = payment.id,
+                month = month,
+                expenseId = 1081L,
+                today = LocalDate.parse("2026-11-12")
+            )
+            assertEquals(
+                Expense(1081L, payment.title, payment.category, 890.50, "2026-11-10"),
+                confirmed?.expense
+            )
+            assertTrue(confirmed?.payment?.completedMonths?.contains("2026-11") == true)
+            assertEquals(8_905L, database.expenseDao().getById(1081L)?.amountMinorUnits)
+            assertEquals(
+                RecurringPaymentCompletionEntity(payment.id, "2026-11"),
+                database.recurringPaymentCompletionDao().get(payment.id, "2026-11")
+            )
+
+            // A retry or a double tap cannot create a second expense.
+            val repeated = repository.confirmRecurringPayment(
+                paymentId = payment.id,
+                month = month,
+                expenseId = 1082L,
+                today = LocalDate.parse("2026-11-12")
+            )
+            assertNull(repeated)
+            assertEquals(1, database.expenseDao().getAll().size)
+            assertEquals(1, database.recurringPaymentCompletionDao().getAll().size)
+
+            // A future due date and an inactive template cannot be confirmed.
+            val future = RecurringPayment(
+                id = "future-1081",
+                title = "Аренда",
+                amount = 20_000.0,
+                category = "Жильё",
+                dayOfMonth = 25
+            )
+            val inactive = RecurringPayment(
+                id = "inactive-1081",
+                title = "Подписка",
+                amount = 300.0,
+                category = "Связь",
+                dayOfMonth = 1,
+                active = false
+            )
+            repository.replaceRecurringPayments(listOf(payment, future, inactive))
+            assertNull(
+                repository.confirmRecurringPayment(
+                    future.id,
+                    month,
+                    1083L,
+                    LocalDate.parse("2026-11-12")
+                )
+            )
+            assertNull(
+                repository.confirmRecurringPayment(
+                    inactive.id,
+                    month,
+                    1084L,
+                    LocalDate.parse("2026-11-12")
+                )
+            )
+            assertEquals(1, database.expenseDao().getAll().size)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun recurringConfirmationReusesMatchingManualExpenseAndPreservesCompletionOnTemplateEdit() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            val payment = RecurringPayment(
+                id = "rent-1081",
+                title = "Аренда",
+                amount = 25_000.0,
+                category = "Жильё",
+                dayOfMonth = 1
+            )
+            repository.replaceRecurringPayments(listOf(payment))
+            repository.replaceExpenses(
+                listOf(Expense(2081L, "Аренда", "Жильё", 25_000.0, "2026-11-01"))
+            )
+
+            val confirmed = repository.confirmRecurringPayment(
+                paymentId = payment.id,
+                month = java.time.YearMonth.of(2026, 11),
+                expenseId = 2082L,
+                today = LocalDate.parse("2026-11-12")
+            )
+            assertEquals(null, confirmed?.expense)
+            assertEquals(1, database.expenseDao().getAll().size)
+            assertTrue(confirmed?.payment?.isCompleted(java.time.YearMonth.of(2026, 11)) == true)
+
+            // A stale caller omitting the completion month must not erase the committed marker.
+            repository.replaceRecurringPayments(
+                listOf(payment.copy(amount = 26_000.0, completedMonths = emptySet()))
+            )
+            val persistedPayment = RoomBudgetDomainMapper.toDomainRecurringPayments(
+                database.recurringPaymentDao().getAll(),
+                database.recurringPaymentCompletionDao().getAll()
+            ).single()
+            assertTrue(persistedPayment.isCompleted(java.time.YearMonth.of(2026, 11)))
+            assertEquals(1, database.expenseDao().getAll().size)
+            assertEquals(2_500_000L, database.expenseDao().getById(2081L)?.amountMinorUnits)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun restoresV2BackupInOneTransactionAndRejectsStaleExpectedSnapshot() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(

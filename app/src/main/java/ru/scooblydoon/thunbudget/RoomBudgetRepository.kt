@@ -45,6 +45,12 @@ internal data class RoomBudgetDomainSnapshot(
     val migrationMarkers: List<LegacyMigrationMarkerEntity>
 )
 
+internal data class RoomRecurringPaymentConfirmationResult(
+    /** null means an identical expense was already present and was not duplicated. */
+    val expense: Expense?,
+    val payment: RecurringPayment
+)
+
 /**
  * The single application-facing access layer for Room.
  *
@@ -441,16 +447,117 @@ internal class RoomBudgetRepository(
         }
     }
 
+    /**
+     * Replaces recurring templates but never drops completion months for a
+     * template that still exists. This also protects against a stale UI list
+     * overwriting a completion committed by a worker or another screen.
+     * Deleting a template removes only its template/completion state; actual
+     * expenses already written to the expense ledger remain untouched.
+     */
     suspend fun replaceRecurringPayments(items: List<RecurringPayment>) {
-        val (payments, completions) = RoomBudgetDomainMapper.toRecurringPaymentTables(items)
         database.withTransaction {
             requireMigrationComplete()
+            val oldTemplates = database.recurringPaymentDao().getAll()
+            val oldCompletions = database.recurringPaymentCompletionDao().getAll()
+            val oldDomain = RoomBudgetDomainMapper.toDomainRecurringPayments(
+                oldTemplates,
+                oldCompletions
+            ).associateBy { it.id }
+
+            val reconciledItems = items.map { item ->
+                val previouslyCompleted = oldDomain[item.id]?.completedMonths.orEmpty()
+                item.copy(completedMonths = item.completedMonths + previouslyCompleted)
+            }
+            val (payments, completions) =
+                RoomBudgetDomainMapper.toRecurringPaymentTables(reconciledItems)
+
             // Child confirmation rows must be deleted before their parent rows.
             database.recurringPaymentCompletionDao().clear()
             database.recurringPaymentDao().clear()
             database.recurringPaymentDao().upsertAll(payments)
             database.recurringPaymentCompletionDao().upsertAll(completions)
+
+            check(database.recurringPaymentDao().getAll().toSet() == payments.toSet()) {
+                "Сверка шаблонов регулярных платежей Room не совпала."
+            }
+            check(database.recurringPaymentCompletionDao().getAll().toSet() == completions.toSet()) {
+                "Сверка истории подтверждений регулярных платежей Room не совпала."
+            }
         }
+    }
+
+    /**
+     * Confirms one recurring-payment occurrence in a single transaction:
+     * inserts the generated expense (unless an identical manual expense
+     * already exists) and commits the payment/month completion row.
+     *
+     * Returns null for a missing, inactive, not-yet-due or already-completed
+     * occurrence. Repeating the same request is therefore idempotent.
+     */
+    suspend fun confirmRecurringPayment(
+        paymentId: String,
+        month: YearMonth,
+        expenseId: Long,
+        today: LocalDate
+    ): RoomRecurringPaymentConfirmationResult? = database.withTransaction {
+        requireMigrationComplete()
+        val template = database.recurringPaymentDao().getById(paymentId)
+            ?: return@withTransaction null
+        val periodKey = month.toString()
+        if (database.recurringPaymentCompletionDao().get(paymentId, periodKey) != null) {
+            return@withTransaction null
+        }
+
+        val existingCompletions = database.recurringPaymentCompletionDao()
+            .getForPayment(paymentId)
+        val payment = RoomBudgetDomainMapper.toDomainRecurringPayments(
+            listOf(template),
+            existingCompletions
+        ).single()
+        if (!payment.canConfirm(month, today)) return@withTransaction null
+
+        val dueDate = payment.dueDate(month).toString()
+        val proposedExpense = Expense(
+            id = expenseId,
+            title = payment.title,
+            category = payment.category,
+            amount = payment.amount,
+            date = dueDate
+        )
+        val proposedExpenseRow = RoomBudgetDomainMapper.toExpenseEntities(
+            listOf(proposedExpense)
+        ).single()
+
+        val identicalExpense = database.expenseDao().getAll().firstOrNull { existing ->
+            existing.dateIso == proposedExpenseRow.dateIso &&
+                existing.title.equals(proposedExpenseRow.title, ignoreCase = true) &&
+                existing.categoryName.equals(proposedExpenseRow.categoryName, ignoreCase = true) &&
+                existing.amountMinorUnits == proposedExpenseRow.amountMinorUnits
+        }
+
+        val createdExpense = if (identicalExpense == null) {
+            check(database.expenseDao().getById(expenseId) == null) {
+                "Идентификатор нового расхода уже используется."
+            }
+            database.expenseDao().upsert(proposedExpenseRow)
+            check(database.expenseDao().getById(expenseId) == proposedExpenseRow) {
+                "Не удалось проверить сохранение расхода регулярного платежа."
+            }
+            proposedExpense
+        } else {
+            null
+        }
+
+        val completion = RecurringPaymentCompletionEntity(paymentId, periodKey)
+        database.recurringPaymentCompletionDao().upsert(completion)
+        check(database.recurringPaymentCompletionDao().get(paymentId, periodKey) == completion) {
+            "Не удалось проверить подтверждение регулярного платежа."
+        }
+
+        RoomRecurringPaymentConfirmationResult(
+            expense = createdExpense,
+            payment = payment.copy(completedMonths = payment.completedMonths + periodKey)
+        )
     }
 
     suspend fun replaceFlexiblePeriods(items: List<FlexiblePeriodDefinition>) {

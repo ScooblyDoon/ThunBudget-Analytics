@@ -320,10 +320,18 @@ interface RecurringPaymentCompletionDao {
     suspend fun getAll(): List<RecurringPaymentCompletionEntity>
 
     @Query(
+        "SELECT * FROM recurring_payment_completions WHERE paymentId = :paymentId AND yearMonth = :yearMonth LIMIT 1"
+    )
+    suspend fun get(paymentId: String, yearMonth: String): RecurringPaymentCompletionEntity?
+
+    @Query(
         """SELECT * FROM recurring_payment_completions
            WHERE paymentId = :paymentId ORDER BY yearMonth"""
     )
     suspend fun getForPayment(paymentId: String): List<RecurringPaymentCompletionEntity>
+
+    @Upsert
+    suspend fun upsert(item: RecurringPaymentCompletionEntity)
 
     @Upsert
     suspend fun upsertAll(items: List<RecurringPaymentCompletionEntity>)
