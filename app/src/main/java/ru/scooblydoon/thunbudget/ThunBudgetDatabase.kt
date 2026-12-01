@@ -395,6 +395,9 @@ interface BudgetSettingsDao {
 
 @Dao
 interface LegacyMigrationMarkerDao {
+    @Query("DELETE FROM legacy_migration_markers")
+    suspend fun clear()
+
     @Query("SELECT * FROM legacy_migration_markers ORDER BY migrationKey")
     suspend fun getAll(): List<LegacyMigrationMarkerEntity>
 
