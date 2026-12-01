@@ -43,6 +43,7 @@ jobs:
           path: |
             app/build/test-results/testDebugUnitTest/**
             app/build/reports/tests/testDebugUnitTest/**
+            app/schemas/**
           if-no-files-found: warn
           retention-days: 7
       # Functional CI only: business-logic unit tests and signed Release APK verification.
