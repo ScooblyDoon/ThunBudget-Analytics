@@ -169,7 +169,9 @@ data class BudgetSettingsEntity(
     val currentPeriodEndIso: String?,
     val selectedReportingPeriod: Int?,
     val autoRedistributionEnabled: Boolean?,
-    val analyticsAutoAllocationEnabled: Boolean?
+    val analyticsAutoAllocationEnabled: Boolean?,
+    /** Distinguishes no manual snapshot from an intentionally empty one. */
+    val manualCategoryAllocationSnapshotPresent: Boolean
 ) {
     companion object {
         const val SINGLETON_ID = 1
