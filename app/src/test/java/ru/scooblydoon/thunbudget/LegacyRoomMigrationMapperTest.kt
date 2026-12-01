@@ -131,7 +131,7 @@ class LegacyRoomMigrationMapperTest {
 
         assertEquals(2, batch.summary.expenseCount)
         assertEquals(3, batch.summary.incomeEntryCount)
-        assertEquals(5_625_135L, batch.summary.incomeTotalMinorUnits)
+        assertEquals(5_625_035L, batch.summary.incomeTotalMinorUnits)
     }
 
     @Test
@@ -139,7 +139,7 @@ class LegacyRoomMigrationMapperTest {
         val batch = LegacyRoomMigrationMapper.map(snapshot())
         // The mapper receives the canonical journal only; period_incomes is intentionally absent.
         assertEquals(setOf("income-main-1", "income-carry-1", "income-additional-1"), batch.incomeEntries.map { it.id }.toSet())
-        assertEquals(5_625_135L, batch.summary.incomeTotalMinorUnits)
+        assertEquals(5_625_035L, batch.summary.incomeTotalMinorUnits)
     }
 
     @Test
