@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +28,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         ).build()
 
         try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
             val repository = RoomBudgetRepository(database)
             repository.saveBudgetSettings(
                 BudgetSettingsEntity(
@@ -167,6 +169,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         ).build()
 
         try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
             val repository = RoomBudgetRepository(database)
             repository.replaceExpenses(
                 listOf(
@@ -185,4 +188,45 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             database.close()
         }
     }
+    @Test
+    fun refusesDomainReadsAndWritesUntilTheMigrationMarkerIsCommitted() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            val repository = RoomBudgetRepository(database)
+            assertFalse(repository.isMigrationComplete())
+
+            try {
+                repository.readDomainSnapshot()
+                throw AssertionError("Room domain reads must be blocked before migration.")
+            } catch (_: IllegalStateException) {
+                // Expected: the production repository must not expose an empty Room database.
+            }
+
+            try {
+                repository.replaceExpenses(
+                    listOf(Expense(9L, "Проверка", "Продукты", 100.0, "2026-11-01"))
+                )
+                throw AssertionError("Room domain writes must be blocked before migration.")
+            } catch (_: IllegalStateException) {
+                // Expected: normal writes must wait until the source data import is marked.
+            }
+
+            assertTrue(repository.readSnapshot().expenses.isEmpty())
+            assertTrue(database.legacyMigrationMarkerDao().getAll().isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    private fun migrationMarker() = LegacyMigrationMarkerEntity(
+        migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
+        sourceFingerprint = "b".repeat(64),
+        completedAtEpochMillis = 1234L
+    )
+
 }
