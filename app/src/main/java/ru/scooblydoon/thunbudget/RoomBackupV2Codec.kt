@@ -170,11 +170,24 @@ internal object RoomBackupV2Codec {
         requireUnique(snapshot.incomeEntries.map { it.id }, "доходах")
         snapshot.incomeEntries.forEach {
             require(it.title.isNotBlank() && it.amountMinorUnits > 0L)
-            LocalDate.parse(it.dateIso)
-            requireDateRange(it.periodStartIso, it.periodEndIso)
+            val date = LocalDate.parse(it.dateIso)
+            val start = LocalDate.parse(it.periodStartIso)
+            val end = LocalDate.parse(it.periodEndIso)
+            require(!end.isBefore(start) && !date.isBefore(start) && !date.isAfter(end)) {
+                "Дата дохода выходит за границы отчётного периода."
+            }
+            require(it.linkedExpenseId == null || (it.isCarryover && it.linkedExpenseId > 0L)) {
+                "Некорректная связь переноса дохода с расходом."
+            }
+            require(!(it.isCarryover && it.isAdditional)) {
+                "Перенос средств не может одновременно быть дополнительным доходом."
+            }
         }
 
-        requireUnique(snapshot.categories.map { it.name }, "категориях")
+        requireUnique(
+            snapshot.categories.map { it.name.trim().lowercase(Locale.ROOT) },
+            "категориях"
+        )
         require(snapshot.categories.isNotEmpty()) { "В резервной копии отсутствуют категории." }
         snapshot.categories.forEach {
             require(it.name.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0)
@@ -184,13 +197,25 @@ internal object RoomBackupV2Codec {
         }
 
         val periodPlanKeys = snapshot.periodCategoryPlans.map {
-            Triple(it.periodStartIso, it.periodEndIso, it.categoryName)
+            Triple(
+                it.periodStartIso,
+                it.periodEndIso,
+                it.categoryName.trim().lowercase(Locale.ROOT)
+            )
         }
         requireUnique(periodPlanKeys, "планах категорий")
         snapshot.periodCategoryPlans.forEach {
             requireDateRange(it.periodStartIso, it.periodEndIso)
             require(it.categoryName.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0)
         }
+        snapshot.periodCategoryPlans
+            .groupBy { it.periodStartIso to it.periodEndIso }
+            .values
+            .forEach { rows ->
+                require(rows.sumOf { it.percent } <= 100.0001) {
+                    "Исторический план категорий превышает 100%."
+                }
+            }
 
         requireUnique(snapshot.recurringPayments.map { it.id }, "регулярных платежах")
         val paymentIds = snapshot.recurringPayments.map { it.id }.toSet()
@@ -211,7 +236,10 @@ internal object RoomBackupV2Codec {
             requireDateRange(it.startDateIso, it.endDateIso)
         }
 
-        requireUnique(snapshot.manualCategoryAllocations.map { it.categoryName }, "ручных долях категорий")
+        requireUnique(
+            snapshot.manualCategoryAllocations.map { it.categoryName.trim().lowercase(Locale.ROOT) },
+            "ручных долях категорий"
+        )
         snapshot.manualCategoryAllocations.forEach {
             require(it.categoryName.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0)
         }
@@ -226,11 +254,14 @@ internal object RoomBackupV2Codec {
             require(it.id.isNotBlank() && it.fromCategoryName.isNotBlank() && it.toCategoryName.isNotBlank())
             require(it.fromCategoryName != it.toCategoryName && it.amountMinorUnits > 0L)
             requireDateRange(it.periodStartIso, it.periodEndIso)
-            require(it.proposalFingerprint.isNotBlank())
+            require(sha256Pattern.matches(it.proposalFingerprint))
             Instant.parse(it.appliedAtIso)
         }
 
-        snapshot.budgetSettings?.let(::validateSettings)
+        require(snapshot.budgetSettings != null) {
+            "В резервной копии отсутствуют обязательные настройки бюджета."
+        }
+        validateSettings(snapshot.budgetSettings)
         preferences.forEach { (key, value) ->
             require(isSupportedPreference(key, value)) {
                 "Резервная копия содержит неподдерживаемую настройку устройства."
