@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 
 /**
  * Versioned, portable representation of Room-owned budget data.
@@ -235,6 +236,14 @@ internal object RoomBackupV2Codec {
             require(it.id.isNotBlank() && it.name.isNotBlank())
             requireDateRange(it.startDateIso, it.endDateIso)
         }
+        FlexiblePeriodRules.validateSequence(snapshot.flexiblePeriods.map {
+            FlexiblePeriodDefinition(
+                id = it.id,
+                name = it.name,
+                start = LocalDate.parse(it.startDateIso),
+                end = LocalDate.parse(it.endDateIso)
+            )
+        })
 
         requireUnique(
             snapshot.manualCategoryAllocations.map { it.categoryName.trim().lowercase(Locale.ROOT) },
