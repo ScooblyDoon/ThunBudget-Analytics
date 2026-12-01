@@ -247,7 +247,7 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - The production UI, alarm/notification worker and widget are not switched yet. SharedPreferences remains authoritative until every caller is migrated and the cutover/rollback plan is complete.
 
 
-## 12. Атомарное обновление категорий и переименование ссылок (2026-12-01)
+## 18. Атомарное обновление и управление конфигурацией категорий (2026-12-01)
 
 Добавлен метод RoomBudgetRepository.updateCategoriesAndReconcileRenames(...).
 
@@ -260,3 +260,9 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - Добавлены SQLite-backed instrumentation tests на полную сверку переименования и rollback при конфликте имён. CI компилирует эти тесты; запуск на устройстве остаётся отложенным до окончания миграции и последующей приёмки.
 
 Метод пока не подключён к UI. SharedPreferences остаётся действующим хранилищем, main не изменяется.
+
+
+- Расширен общий контракт до RoomBudgetRepository.saveCategoryConfiguration(): он обслуживает добавление категорий, изменение долей, удаление из активного справочника и явное переименование через отдельный rename map.
+- Удаление категории без rename map не переписывает фактические расходы и шаблоны регулярных платежей. Это соответствует текущему поведению legacy CategoryManagerDialog; изменение действующих ссылок требует явного переименования.
+- Проверяется обновление снимка текущего периода для сценария одновременного удаления одной категории и добавления другой. Автоматически рассчитывается категория резерва через BudgetAllocationCalculator.withReserve(), старые планы и manual allocation snapshot сохраняются.
+- Старый метод updateCategoriesAndReconcileRenames() оставлен как совместимый wrapper, чтобы не ломать уже добавленные тесты/переходные адаптеры.

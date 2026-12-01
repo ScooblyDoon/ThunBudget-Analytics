@@ -451,6 +451,28 @@ internal class RoomBudgetRepository(
         renamedNames: Map<String, String>,
         currentPeriodStart: String? = null,
         currentPeriodEnd: String? = null
+    ): RoomBudgetDomainSnapshot = saveCategoryConfiguration(
+        items = items,
+        renamedNames = renamedNames,
+        currentPeriodStart = currentPeriodStart,
+        currentPeriodEnd = currentPeriodEnd
+    )
+
+    /**
+     * Saves additions, edits and removals from the active category configuration.
+     * Explicit renames must be supplied separately so historical expense labels
+     * are changed only when the user actually asked for a rename.
+     *
+     * A plain removal keeps historical expenses, recurring-payment references,
+     * manual-allocation snapshots and old reporting-period plans intact, matching
+     * the existing application's behavior. The active reporting-period plan is
+     * refreshed only when its allocation changes.
+     */
+    suspend fun saveCategoryConfiguration(
+        items: List<BudgetCategory>,
+        renamedNames: Map<String, String> = emptyMap(),
+        currentPeriodStart: String? = null,
+        currentPeriodEnd: String? = null
     ): RoomBudgetDomainSnapshot {
         require((currentPeriodStart == null) == (currentPeriodEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."

@@ -430,6 +430,100 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun savingCategoryConfigurationAddsAndRemovesActiveCategoriesWithoutRewritingHistory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 3_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = true
+                )
+            )
+            repository.replaceCategories(
+                listOf(
+                    BudgetCategory("Продукты", 40.0),
+                    BudgetCategory("Транспорт", 60.0)
+                )
+            )
+            repository.replaceExpenses(
+                listOf(
+                    Expense(821L, "Старый расход", "Продукты", 100.0, "2026-11-25")
+                )
+            )
+            repository.replaceRecurringPayments(
+                listOf(
+                    RecurringPayment(
+                        id = "retained-template",
+                        title = "Подписка",
+                        amount = 300.0,
+                        category = "Продукты",
+                        dayOfMonth = 15,
+                        active = true,
+                        completedMonths = setOf("2026-11")
+                    )
+                )
+            )
+            val manualBaseline = listOf(
+                BudgetCategory("Продукты", 40.0),
+                BudgetCategory("Транспорт", 60.0)
+            )
+            repository.replaceManualCategoryAllocations(manualBaseline)
+            repository.replaceReportingPeriodCategoryPlans(
+                mapOf(
+                    ("2026-10-24" to "2026-11-08") to
+                        mapOf("Продукты" to 40.0, "Транспорт" to 60.0),
+                    ("2026-11-24" to "2026-12-08") to
+                        mapOf("Продукты" to 40.0, "Транспорт" to 60.0)
+                )
+            )
+
+            val updated = repository.saveCategoryConfiguration(
+                items = listOf(
+                    BudgetCategory("Транспорт", 50.0),
+                    BudgetCategory("Развлечения", 30.0)
+                ),
+                currentPeriodStart = "2026-11-24",
+                currentPeriodEnd = "2026-12-08"
+            )
+            val after = repository.readDomainSnapshot()
+
+            assertEquals(
+                mapOf("Транспорт" to 50.0, "Развлечения" to 30.0, BudgetAllocationCalculator.RESERVE_CATEGORY to 20.0),
+                after.categories.associate { it.name to it.percent }
+            )
+            assertEquals("Продукты", after.expenses.single().category)
+            assertEquals("Продукты", after.recurringPayments.single().category)
+            assertEquals(setOf("2026-11"), after.recurringPayments.single().completedMonths)
+            assertEquals(manualBaseline, after.manualCategoryAllocations)
+            assertEquals(40.0, after.reportingPeriodCategoryPlans[
+                "2026-10-24" to "2026-11-08"
+            ]?.get("Продукты") ?: 0.0, 0.0001)
+            val activePlan = after.reportingPeriodCategoryPlans["2026-11-24" to "2026-12-08"]
+            assertEquals(50.0, activePlan?.get("Транспорт") ?: 0.0, 0.0001)
+            assertEquals(30.0, activePlan?.get("Развлечения") ?: 0.0, 0.0001)
+            assertEquals(20.0, activePlan?.get(BudgetAllocationCalculator.RESERVE_CATEGORY) ?: 0.0, 0.0001)
+            assertEquals(updated.migrationMarkers, after.migrationMarkers)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun categoryRenameIntoAnExistingCategoryRollsBackWithoutPartialChanges() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
