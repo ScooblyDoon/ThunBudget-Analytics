@@ -509,6 +509,32 @@ internal class BudgetStore(context: Context) {
         }
     }
 
+    private fun migrationLegacyPeriodIncomes(
+        rows: List<Map<String, Any?>>
+    ): List<LegacyPeriodIncome> = rows.map { row ->
+        val amount = (row["amount"] as Number).toDouble()
+        LegacyPeriodIncome(
+            start = row["start"] as String,
+            end = row["end"] as String,
+            amount = amount,
+            earnedAmount = if (row.containsKey("earnedAmount")) {
+                (row["earnedAmount"] as Number).toDouble()
+            } else {
+                amount
+            },
+            carryoverAmount = if (row.containsKey("carryoverAmount")) {
+                (row["carryoverAmount"] as Number).toDouble()
+            } else {
+                0.0
+            },
+            additionalAmount = if (row.containsKey("additionalAmount")) {
+                (row["additionalAmount"] as Number).toDouble()
+            } else {
+                0.0
+            }
+        )
+    }
+
     private fun migrationReportingDay(
         sourcePreferences: Map<String, *>,
         key: String,
@@ -576,6 +602,19 @@ internal class BudgetStore(context: Context) {
             LegacyRoomMigrationRawValidator.validateIncomeEntryRows(
                 migrationJsonObjectRows(incomeEntriesRaw, IncomeLedgerRepository.ENTRIES_KEY)
             )
+            val legacyPeriodIncomesRaw =
+                sourcePreferences["period_incomes"] as? String ?: "[]"
+            val legacyPeriodIncomeRows =
+                migrationJsonObjectRows(legacyPeriodIncomesRaw, "period_incomes")
+            LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
+                legacyPeriodIncomeRows
+            )
+            val legacyPeriodIncomes =
+                migrationLegacyPeriodIncomes(legacyPeriodIncomeRows)
+            val normalizedIncomeEntries = IncomeLedgerMigration.migrate(
+                legacy = legacyPeriodIncomes,
+                existing = incomeLedger.load()
+            )
             val recurringPaymentsRaw = sourcePreferences["recurring_payments_v1"] as? String ?: "[]"
             LegacyRoomMigrationRawValidator.validateRecurringPaymentRows(
                 migrationJsonObjectRows(recurringPaymentsRaw, "recurring_payments_v1")
@@ -611,7 +650,7 @@ internal class BudgetStore(context: Context) {
             // preflight does not replace parse failures with an empty list.
             val source = LegacyRoomMigrationSnapshot(
                 expenses = loadExpenses(),
-                incomeEntries = incomeLedger.load(),
+                incomeEntries = normalizedIncomeEntries,
                 categories = loadCategories(),
                 reportingPeriodCategoryPlans = loadReportingPeriodCategoryPlansForMigration(),
                 recurringPayments = loadRecurringPayments(),
