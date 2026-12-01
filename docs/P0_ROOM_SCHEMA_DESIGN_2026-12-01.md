@@ -178,3 +178,16 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - The active v1 export/restore code is unchanged. The v2 codec and Room restore primitive are not connected to the settings UI or automatic backups yet; a v2 app-private safety-snapshot coordinator and UI/worker wiring remain required before user-facing cutover.
 - CI 1060 passed 375 JVM unit tests, compiled SQLite instrumentation test sources, built the signed Release APK and verified its signature. The newly added SQLite restore integration test is compiled by CI but remains unexecuted pending the planned end-of-migration device acceptance gate.
 
+
+
+## 12. App-private Room v2 rollback copies and coordinator (2026-12-01)
+
+- Added `RoomBackupV2SafetySnapshotStore` for local rollback copies under the app-private files directory. It validates the v2 document before writing, stores a binary envelope with length and SHA-256, fsyncs a temporary file, and requires a same-directory atomic rename. There is no non-atomic fallback.
+- A saved file is reopened and checked byte-for-byte before the save call succeeds. Reads re-check filename, canonical parent path, no-follow regular-file status, format version, exact length, SHA-256, UTF-8 round trip, and the complete v2 codec validation.
+- Up to five rollback copies are retained by default. `latest()` returns only a valid copy and skips corrupted candidates; retention preserves the just-committed copy even if the device clock moves backwards.
+- Added `RoomBackupV2Coordinator` to orchestrate export, restore, and rollback. Before applying an external v2 backup, it validates the input, snapshots the current Room state into the private safety store, re-reads Room to reject changes made during backup creation, and then delegates to the repository's in-transaction stale-state check and full-table reconciliation.
+- `restoreLatestSafetyBackup()` is reversible: it writes the current Room state as a new safety copy before applying the previous valid rollback image.
+- Portable UI preferences are injected as an allowlisted map and returned from the restore result; OS permission grants, external folder URI grants, and notification scheduling state are not mutated by this coordinator.
+- The production factory places safety files under `Context.filesDir/room-backup-v2-safety`. The coordinator is not wired to Settings, automatic backup workers, or import/export UI yet. Those call sites remain on v1 until repository cutover is approved and complete.
+- Added storage tests for tampering, metadata mismatch, path traversal, invalid payloads, latest-valid selection, and retention; added a Room SQLite instrumentation test for external backup restore followed by rollback. Current CI compiles the instrumentation test source but does not execute it on an emulator/device.
+
