@@ -47,6 +47,13 @@ internal object BackupKeyPolicy {
         else -> false
     }
 
+    /** True when a key belongs to the backup contract, regardless of its stored type. */
+    fun isKnownKey(key: String): Boolean =
+        key in stringKeys ||
+            key in booleanKeys ||
+            key in integerKeys ||
+            key == "payment_notification_permission_requested"
+
     /**
      * Older builds could accidentally export this OS-permission prompt flag.
      * Accept it only as a legacy field to ignore; never copy it to another device.
