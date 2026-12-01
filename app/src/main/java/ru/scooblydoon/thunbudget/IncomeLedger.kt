@@ -70,6 +70,26 @@ data class LegacyPeriodIncome(
     val additionalAmount: Double = 0.0
 )
 
+/**
+ * Exact legacy fallback for period summaries created before the explicit
+ * additionalAmount mirror field existed. The canonical journal already knows
+ * which rows are additional (including the old "Голосовой доход" title
+ * fallback applied by IncomeLedgerRepository.decodeEntries()).
+ */
+internal fun additionalIncomeMinorUnitsForPeriod(
+    entries: Iterable<IncomeEntry>,
+    periodStart: String,
+    periodEnd: String
+): Long = entries.asSequence()
+    .filter {
+        it.periodStart == periodStart &&
+            it.periodEnd == periodEnd &&
+            it.isAdditional
+    }
+    .fold(0L) { total, entry ->
+        Math.addExact(total, Money.fromLegacyRubles(entry.amount).minorUnits)
+    }
+
 object IncomeLedgerMigration {
     fun migrate(
         legacy: List<LegacyPeriodIncome>,
@@ -321,12 +341,8 @@ class IncomeLedgerRepository(private val preferences: SharedPreferences) {
                 val start = item.getString("start")
                 val end = item.getString("end")
                 val amount = strictLegacyNumber(item, "amount", null)
-                val additionalFallbackMinorUnits = current
-                    .asSequence()
-                    .filter { it.periodStart == start && it.periodEnd == end && it.isAdditional }
-                    .fold(0L) { total, entry ->
-                        Math.addExact(total, Money.fromLegacyRubles(entry.amount).minorUnits)
-                    }
+                val additionalFallbackMinorUnits =
+                    additionalIncomeMinorUnitsForPeriod(current, start, end)
                 LegacyPeriodIncome(
                     start = start,
                     end = end,
