@@ -63,6 +63,30 @@ class BackupKeyPolicyTest {
     }
 
     @Test
+    fun legacyDevicePermissionFlagIsRecognizedButNeverBackedUp() {
+        assertTrue(
+            BackupKeyPolicy.isLegacyDeviceOnlyKey(
+                "payment_notification_permission_requested",
+                true
+            )
+        )
+        assertFalse(
+            BackupKeyPolicy.isLegacyDeviceOnlyKey(
+                "payment_notification_permission_requested",
+                "true"
+            )
+        )
+        assertFalse(
+            BackupKeyPolicy.isLegacyDeviceOnlyKey(
+                "dark_theme",
+                true
+            )
+        )
+        assertFalse(BackupKeyPolicy.isSupported("payment_notification_permission_requested", true))
+        assertFalse(BackupKeyPolicy.isSupported("unknown", null))
+    }
+
+    @Test
     fun unknownKeysAndIncorrectPreferenceTypesAreRejected() {
         assertFalse(BackupKeyPolicy.isSupported("future_unknown_key", "value"))
         assertFalse(BackupKeyPolicy.isSupported("future_unknown_flag", true))
