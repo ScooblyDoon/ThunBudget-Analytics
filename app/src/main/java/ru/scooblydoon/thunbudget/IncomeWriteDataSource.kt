@@ -2,7 +2,6 @@ package ru.scooblydoon.thunbudget
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
 
 internal data class IncomeWriteResult(
     val snapshot: BudgetScreenDataSnapshot,

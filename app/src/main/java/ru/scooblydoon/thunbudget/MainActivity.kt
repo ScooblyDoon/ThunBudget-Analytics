@@ -978,7 +978,7 @@ internal class BudgetStore(context: Context) {
     }
     private fun encodeExpensesForPersistence(items: List<Expense>): String {
         require(items.map { it.id }.distinct().size == items.size) { "Повторяется идентификатор расхода." }
-        require(items.all { it.id > 0L && it.title.isNotBlank() && it.category.isNotBlank() && it.amount.isFinite() && it.amount > 0.0 && runCatching { LocalDate.parse(it.date) }.isSuccess }) {
+        require(items.all { it.title.isNotBlank() && it.category.isNotBlank() && it.amount.isFinite() && it.amount > 0.0 && runCatching { LocalDate.parse(it.date) }.isSuccess }) {
             "Обнаружены некорректные данные расхода."
         }
         val a = JSONArray()
@@ -1701,11 +1701,6 @@ private fun ThunBudgetApp() {
         }
     }
 
-    /**
-     * Persists the expense ledger through the same suspend boundary used by the
-     * future Room-backed screen. The returned snapshot also reconciles linked
-     * carryover income when the Room repository removes or adjusts a linked row.
-     */
     /**
      * Serializes every income mutation with the expense writers, then applies
      * the returned snapshot as one UI update. The version guard prevents a late
@@ -4120,8 +4115,9 @@ private fun ThunBudgetApp() {
                     if (amount > 0.0 && selectedPeriod == 0) {
                         val transferCategory = "Перенос средств"
                         if (categories.none { it.name.equals(transferCategory, true) }) {
-                            store.saveCategories(categories + BudgetCategory(transferCategory, 0.0), periodStart, periodEnd)
-                            categories = withContext(Dispatchers.IO) { store.loadCategories() }
+                            val updatedCategories = categories + BudgetCategory(transferCategory, 0.0)
+                            store.saveCategories(updatedCategories, periodStart, periodEnd)
+                            categories = updatedCategories
                         }
                         val transferExpense = Expense(
                             id = System.currentTimeMillis(),
