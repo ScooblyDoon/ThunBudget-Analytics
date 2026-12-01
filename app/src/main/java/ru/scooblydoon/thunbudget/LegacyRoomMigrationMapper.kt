@@ -242,7 +242,7 @@ internal object LegacyRoomMigrationMapper {
         validateCategoryNamesAndShares(source, "Текущие категории")
         return source.map {
             CategoryEntity(
-                name = it.name.trim(),
+                name = it.name,
                 percent = it.percent,
                 protectedFromRedistribution = it.protectedFromRedistribution
             )
@@ -255,13 +255,14 @@ internal object LegacyRoomMigrationMapper {
         val start = parseDate(range.first, "Начало исторического плана")
         val end = parseDate(range.second, "Окончание исторического плана")
         require(!end.isBefore(start)) { "Исторический план имеет обратный диапазон дат." }
+        require(shares.isNotEmpty()) { "Исторический план периода не содержит долей категорий." }
         val entries = shares.entries.map { BudgetCategory(it.key, it.value) }
         validateCategoryNamesAndShares(entries, "Исторический план")
         entries.map { share ->
             PeriodCategoryPlanEntity(
                 periodStartIso = start.toString(),
                 periodEndIso = end.toString(),
-                categoryName = share.name.trim(),
+                categoryName = share.name,
                 percent = share.percent
             )
         }
@@ -331,7 +332,7 @@ internal object LegacyRoomMigrationMapper {
         }
         return source.map {
             ManualCategoryAllocationEntity(
-                categoryName = it.name.trim(),
+                categoryName = it.name,
                 percent = it.percent,
                 protectedFromRedistribution = it.protectedFromRedistribution
             )
@@ -456,6 +457,7 @@ internal object LegacyRoomMigrationMapper {
     ): String {
         val canonical = buildString {
             fun row(vararg values: String?) {
+                append(values.size).append('#')
                 append(stableFields(*values))
             }
 
@@ -530,6 +532,6 @@ internal object LegacyRoomMigrationMapper {
     private fun sha256(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(StandardCharsets.UTF_8))
-        return digest.joinToString("") { byte -> "%02x".format(byte) }
+        return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
     }
 }
