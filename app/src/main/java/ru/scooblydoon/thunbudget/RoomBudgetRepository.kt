@@ -93,6 +93,98 @@ internal class RoomBudgetRepository(
     }
 
     /**
+     * Applies one logical domain change across every Room-owned budget table.
+     *
+     * The transform runs inside the same SQLite transaction as the read and
+     * write. It must be fast, deterministic and side-effect free: no UI work,
+     * filesystem access, network calls, or nested repository operations.
+     *
+     * The migration marker is immutable through this API. This prevents a
+     * normal feature write from accidentally bypassing the one-time import
+     * gate. All entity conversion and validation happens before the first
+     * destructive statement; the final database read-back is compared with
+     * the requested rows before the transaction can commit.
+     */
+    suspend fun updateDomainSnapshot(
+        transform: (RoomBudgetDomainSnapshot) -> RoomBudgetDomainSnapshot
+    ): RoomBudgetDomainSnapshot = database.withTransaction {
+        val before = readSnapshotFromDaos()
+        requireCompletedMigration(before)
+        val current = RoomBudgetDomainMapper.toDomain(before)
+        val requested = transform(current)
+
+        require(requested.migrationMarkers == current.migrationMarkers) {
+            "Обычное обновление данных не может изменять маркер миграции Room."
+        }
+        val requestedSettings = requireNotNull(requested.budgetSettings) {
+            "В Room отсутствуют обязательные настройки бюджета."
+        }
+        val settings = requestedSettings.copy(
+            manualCategoryAllocationSnapshotPresent = requested.manualCategoryAllocations != null
+        )
+        validateBudgetSettings(settings)
+
+        // Prepare and validate every table representation before touching SQLite.
+        val expenses = RoomBudgetDomainMapper.toExpenseEntities(requested.expenses)
+        val incomeEntries = RoomBudgetDomainMapper.toIncomeEntities(requested.incomeEntries)
+        val categories = RoomBudgetDomainMapper.toCategoryEntities(requested.categories)
+        val periodPlans = RoomBudgetDomainMapper.toPeriodCategoryPlanEntities(
+            requested.reportingPeriodCategoryPlans
+        )
+        val (recurringPayments, recurringCompletions) =
+            RoomBudgetDomainMapper.toRecurringPaymentTables(requested.recurringPayments)
+        val flexiblePeriods = RoomBudgetDomainMapper.toFlexiblePeriodEntities(requested.flexiblePeriods)
+        val manualAllocations = RoomBudgetDomainMapper.toManualAllocationEntities(
+            requested.manualCategoryAllocations
+        )
+        val redistributionTransfers =
+            RoomBudgetDomainMapper.toBudgetRedistributionTransferEntities(
+                requested.budgetRedistributionTransfers
+            )
+
+        // Clear child tables before parents; all changes remain uncommitted until read-back succeeds.
+        database.recurringPaymentCompletionDao().clear()
+        database.recurringPaymentDao().clear()
+        database.expenseDao().clear()
+        database.incomeEntryDao().clear()
+        database.categoryDao().clear()
+        database.periodCategoryPlanDao().clear()
+        database.flexiblePeriodDao().clear()
+        database.manualCategoryAllocationDao().clear()
+        database.budgetRedistributionTransferDao().clear()
+
+        database.expenseDao().upsertAll(expenses)
+        database.incomeEntryDao().upsertAll(incomeEntries)
+        database.categoryDao().upsertAll(categories)
+        database.periodCategoryPlanDao().upsertAll(periodPlans)
+        database.recurringPaymentDao().upsertAll(recurringPayments)
+        database.recurringPaymentCompletionDao().upsertAll(recurringCompletions)
+        database.flexiblePeriodDao().upsertAll(flexiblePeriods)
+        database.manualCategoryAllocationDao().upsertAll(manualAllocations)
+        database.budgetRedistributionTransferDao().upsertAll(redistributionTransfers)
+        database.budgetSettingsDao().upsert(settings)
+
+        val expected = RoomBudgetSnapshot(
+            expenses = expenses,
+            incomeEntries = incomeEntries,
+            categories = categories,
+            periodCategoryPlans = periodPlans,
+            recurringPayments = recurringPayments,
+            recurringPaymentCompletions = recurringCompletions,
+            flexiblePeriods = flexiblePeriods,
+            manualCategoryAllocations = manualAllocations,
+            budgetRedistributionTransfers = redistributionTransfers,
+            budgetSettings = settings,
+            migrationMarkers = before.migrationMarkers
+        )
+        val after = readSnapshotFromDaos()
+        check(roomSnapshotsMatch(after, expected)) {
+            "Сверка Room после атомарного обновления не совпала. Транзакция будет отменена."
+        }
+        RoomBudgetDomainMapper.toDomain(after)
+    }
+
+    /**
      * Restores a previously verified v2 backup in one Room transaction.
      *
      * The caller must first persist and verify an app-private safety backup of

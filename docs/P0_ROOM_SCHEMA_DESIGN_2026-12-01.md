@@ -212,3 +212,14 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - The bridge returns the imported reconciliation summary and the metadata of the pre-restore safety image.
 - This bridge is not connected to Settings, the current v1 restore action, app startup, or automatic backups. It is only valid after Room contains a verified migrated snapshot; the current SharedPreferences v1 path remains authoritative until the full call-site migration and cutover gate are complete.
 - Added a JVM regression test for v1-to-v2 document conversion, integer-kopeck amounts, required Room settings/marker, portable preferences and exclusion of notification-permission state.
+
+
+## 15. Atomic domain updates for the upcoming Room caller cutover (2026-12-01)
+
+- Added `RoomBudgetRepository.updateDomainSnapshot` as a transaction boundary for one logical change that touches multiple budget collections or settings.
+- The current snapshot is read and the migration marker is checked inside the same Room transaction. The callback receives the domain model and must be fast, deterministic, and side-effect free.
+- Every collection is converted and validated before the first database write. Related rows are replaced in one transaction, recurring-payment completion children are cleared before their parent templates, and the migration marker is immutable through the normal update API.
+- Budget settings are mandatory for a live migrated database. The manual-allocation presence flag is normalized from the nullable domain snapshot so that “not saved” remains distinct from an intentionally empty saved snapshot.
+- The repository reads every table back and compares it with the requested rows before commit. Any callback, validation, SQL, or reconciliation failure aborts the transaction.
+- Added a SQLite-backed integration test covering a combined expense/income/category/plan/manual-allocation/settings update, exact kopeck persistence, marker preservation, and rejection of attempted marker mutation.
+- This is a repository capability only: no production caller is switched yet. SharedPreferences remains authoritative until the UI, widget, worker, assistant and backup call sites are migrated and cutover/rollback orchestration is ready.

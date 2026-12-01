@@ -226,6 +226,87 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun updatesRelatedDomainCollectionsAtomicallyAndKeepsMigrationMarker() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            val marker = migrationMarker()
+            database.legacyMigrationMarkerDao().upsert(marker)
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 5_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = true,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+
+            val updated = repository.updateDomainSnapshot { current ->
+                current.copy(
+                    expenses = listOf(
+                        Expense(77L, "Покупка", "Продукты", 123.45, "2026-12-01")
+                    ),
+                    incomeEntries = listOf(
+                        IncomeEntry(
+                            id = "income-77",
+                            title = "Дополнительный доход",
+                            amount = 2_500.75,
+                            date = "2026-12-01",
+                            periodStart = "2026-11-24",
+                            periodEnd = "2026-12-08",
+                            isAdditional = true
+                        )
+                    ),
+                    categories = listOf(BudgetCategory("Продукты", 100.0)),
+                    reportingPeriodCategoryPlans = mapOf(
+                        ("2026-11-24" to "2026-12-08") to mapOf("Продукты" to 100.0)
+                    ),
+                    manualCategoryAllocations = listOf(BudgetCategory("Продукты", 100.0)),
+                    budgetSettings = requireNotNull(current.budgetSettings).copy(
+                        baseIncomeMinorUnits = 6_000_000L,
+                        selectedReportingPeriod = 0
+                    )
+                )
+            }
+
+            val persisted = repository.readSnapshot()
+            assertEquals(1, persisted.expenses.size)
+            assertEquals(12_345L, persisted.expenses.single().amountMinorUnits)
+            assertEquals(250_075L, persisted.incomeEntries.single().amountMinorUnits)
+            assertEquals(1, persisted.periodCategoryPlans.size)
+            assertEquals(1, persisted.manualCategoryAllocations.size)
+            assertEquals(6_000_000L, persisted.budgetSettings?.baseIncomeMinorUnits)
+            assertEquals(0, persisted.budgetSettings?.selectedReportingPeriod)
+            assertEquals(true, persisted.budgetSettings?.manualCategoryAllocationSnapshotPresent)
+            assertEquals(marker, persisted.migrationMarkers.single())
+            assertEquals(1, updated.expenses.size)
+            assertEquals(1, updated.incomeEntries.size)
+
+            // Normal feature writes cannot replace or remove the migration gate.
+            try {
+                repository.updateDomainSnapshot { it.copy(migrationMarkers = emptyList()) }
+                throw AssertionError("A domain update must not change the migration marker.")
+            } catch (_: IllegalArgumentException) {
+                // Expected: marker changes are reserved for migration and restore coordinators.
+            }
+            assertEquals(persisted, repository.readSnapshot())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun restoresV2BackupInOneTransactionAndRejectsStaleExpectedSnapshot() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
