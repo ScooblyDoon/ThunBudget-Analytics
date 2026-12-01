@@ -1,0 +1,205 @@
+package ru.scooblydoon.thunbudget
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LegacyRoomMigrationRunnerTest {
+
+    private class FakeStore : LegacyRoomMigrationStore {
+        var snapshot = LegacyRoomDatabaseSnapshot()
+        var insertBatchCalls = 0
+
+        override suspend fun <T> inTransaction(block: suspend () -> T): T {
+            val before = snapshot
+            return try {
+                block()
+            } catch (error: Throwable) {
+                snapshot = before
+                throw error
+            }
+        }
+
+        override suspend fun readSnapshot(): LegacyRoomDatabaseSnapshot = snapshot
+
+        override suspend fun insertBatch(batch: LegacyRoomMigrationBatch) {
+            insertBatchCalls++
+            snapshot = LegacyRoomDatabaseSnapshot(
+                expenses = batch.expenses,
+                incomeEntries = batch.incomeEntries,
+                categories = batch.categories,
+                periodCategoryPlans = batch.periodCategoryPlans,
+                recurringPayments = batch.recurringPayments,
+                recurringPaymentCompletions = batch.recurringPaymentCompletions,
+                flexiblePeriods = batch.flexiblePeriods,
+                manualCategoryAllocations = batch.manualCategoryAllocations,
+                budgetRedistributionTransfers = batch.budgetRedistributionTransfers,
+                budgetSettings = listOf(batch.budgetSettings)
+            )
+        }
+
+        override suspend fun insertMigrationMarker(marker: LegacyMigrationMarkerEntity) {
+            snapshot = snapshot.copy(migrationMarkers = snapshot.migrationMarkers + marker)
+        }
+    }
+
+    private fun batch(): LegacyRoomMigrationBatch {
+        val settings = BudgetSettingsEntity(
+            baseIncomeMinorUnits = 10_000_000L,
+            savingsGoalPercent = 10.0,
+            reportingFirstStartDay = 9,
+            reportingFirstEndDay = 23,
+            currentPeriodStartIso = null,
+            currentPeriodEndIso = null,
+            selectedReportingPeriod = null,
+            autoRedistributionEnabled = false,
+            analyticsAutoAllocationEnabled = false,
+            manualCategoryAllocationSnapshotPresent = false
+        )
+        return LegacyRoomMigrationBatch(
+            expenses = emptyList(),
+            incomeEntries = emptyList(),
+            categories = emptyList(),
+            periodCategoryPlans = emptyList(),
+            recurringPayments = emptyList(),
+            recurringPaymentCompletions = emptyList(),
+            flexiblePeriods = emptyList(),
+            manualCategoryAllocations = emptyList(),
+            budgetRedistributionTransfers = emptyList(),
+            budgetSettings = settings,
+            sourceFingerprint = "a".repeat(64),
+            summary = LegacyRoomMigrationSummary(
+                expenseCount = 0,
+                expenseTotalMinorUnits = 0L,
+                expenseTotalsByCategoryMinorUnits = emptyMap(),
+                incomeEntryCount = 0,
+                incomeTotalMinorUnits = 0L,
+                incomeTotalsByPeriodMinorUnits = emptyMap(),
+                categoryCount = 0,
+                periodCategoryPlanCount = 0,
+                recurringPaymentCount = 0,
+                recurringPaymentCompletionCount = 0,
+                flexiblePeriodCount = 0,
+                manualCategoryAllocationCount = 0,
+                budgetRedistributionTransferCount = 0,
+                budgetRedistributionTotalMinorUnits = 0L
+            )
+        )
+    }
+
+    private fun preflight(
+        source: Map<String, *>,
+        batch: LegacyRoomMigrationBatch = batch()
+    ): LegacyRoomMigrationPreflightResult {
+        val fingerprint = LegacyRoomMigrationPreflightFingerprint.calculate(source)
+        return LegacyRoomMigrationPreflightResult(
+            safetySnapshot = SavedLegacyRoomSafetySnapshot(
+                fileName = "room-migration-1234-${fingerprint.take(12)}-00000000-0000-0000-0000-000000000000.tbsnap",
+                sourceFingerprint = fingerprint,
+                payloadSha256 = "b".repeat(64),
+                byteCount = 10L,
+                createdAtEpochMillis = 1234L
+            ),
+            sourcePreferencesFingerprint = fingerprint,
+            batch = batch
+        )
+    }
+
+    @Test
+    fun createsRoomOnlyAfterPreflightAndReturnsVerifiedMigrationSummary() = runBlocking {
+        val source = mapOf("income" to "100000")
+        val prepared = preflight(source)
+        val events = mutableListOf<String>()
+        val store = FakeStore()
+
+        val result = LegacyRoomMigrationRunner(
+            currentSourcePreferences = { source },
+            preparePreflight = {
+                events += "preflight"
+                prepared
+            },
+            createStore = {
+                events += "open-room"
+                store
+            },
+            nowEpochMillis = { 5678L }
+        ).migrate()
+
+        assertEquals(listOf("preflight", "open-room"), events)
+        assertEquals(LegacyRoomMigrationImportResult.IMPORTED, result.importResult)
+        assertEquals(5678L, result.completedAtEpochMillis)
+        assertEquals(prepared.safetySnapshot, result.safetySnapshot)
+        assertEquals(prepared.batch.summary, result.summary)
+        assertTrue(store.snapshot.matches(prepared.batch))
+    }
+
+    @Test
+    fun refusesToOpenRoomWhenPreflightFingerprintDoesNotMatchCurrentSource() = runBlocking {
+        val prepared = preflight(mapOf("income" to "100000"))
+        var roomOpened = false
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                LegacyRoomMigrationRunner(
+                    currentSourcePreferences = { mapOf("income" to "200000") },
+                    preparePreflight = { prepared },
+                    createStore = {
+                        roomOpened = true
+                        FakeStore()
+                    }
+                ).migrate()
+            }
+        }
+
+        assertEquals(false, roomOpened)
+    }
+
+    @Test
+    fun refusesImportWhenPreferencesChangeWhileRoomIsOpening() = runBlocking {
+        val oldSource = mapOf("income" to "100000")
+        val prepared = preflight(oldSource)
+        var currentSource = oldSource
+        val store = FakeStore()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                LegacyRoomMigrationRunner(
+                    currentSourcePreferences = { currentSource },
+                    preparePreflight = { prepared },
+                    createStore = {
+                        currentSource = mapOf("income" to "125000")
+                        store
+                    }
+                ).migrate()
+            }
+        }
+
+        assertEquals(0, store.insertBatchCalls)
+        assertTrue(store.snapshot.isCompletelyEmpty())
+    }
+
+    @Test
+    fun refusesPreflightWhenSafetySnapshotFingerprintIsDifferent() = runBlocking {
+        val prepared = preflight(mapOf("income" to "100000")).copy(
+            safetySnapshot = preflight(mapOf("income" to "200000")).safetySnapshot
+        )
+        var roomOpened = false
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking {
+                LegacyRoomMigrationRunner(
+                    currentSourcePreferences = { mapOf("income" to "100000") },
+                    preparePreflight = { prepared },
+                    createStore = {
+                        roomOpened = true
+                        FakeStore()
+                    }
+                ).migrate()
+            }
+        }
+
+        assertEquals(false, roomOpened)
+    }
+}
