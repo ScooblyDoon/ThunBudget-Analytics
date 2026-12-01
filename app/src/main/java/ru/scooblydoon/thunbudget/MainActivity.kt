@@ -487,6 +487,40 @@ internal class BudgetStore(context: Context) {
     }
 
 
+    private fun migrationJsonValue(value: Any?): Any? = when {
+        value === JSONObject.NULL -> null
+        value is JSONArray -> (0 until value.length()).map { index ->
+            migrationJsonValue(value.get(index))
+        }
+        else -> value
+    }
+
+    private fun migrationJsonObjectRows(raw: String, key: String): List<Map<String, Any?>> {
+        val array = JSONArray(raw)
+        return (0 until array.length()).map { index ->
+            val row = array.getJSONObject(index)
+            buildMap {
+                val keys = row.keys()
+                while (keys.hasNext()) {
+                    val field = keys.next()
+                    put(field, migrationJsonValue(row.get(field)))
+                }
+            }
+        }
+    }
+
+    private fun migrationReportingDay(
+        sourcePreferences: Map<String, *>,
+        key: String,
+        defaultValue: Int
+    ): Int {
+        if (!sourcePreferences.containsKey(key)) return defaultValue
+        val raw = sourcePreferences[key] as? String
+            ?: throw IllegalArgumentException("Поле «$key» должно быть строкой.")
+        return raw.toIntOrNull()
+            ?: throw IllegalArgumentException("Поле «$key» должно содержать целое число.")
+    }
+
     /**
      * Creates a verified, read-only migration preflight from one stable view of
      * the existing preferences. This method never opens Room or writes to the
@@ -508,6 +542,26 @@ internal class BudgetStore(context: Context) {
 
             val sourcePreferencesFingerprint =
                 LegacyRoomMigrationPreflightFingerprint.calculate(sourcePreferences)
+
+            val incomeEntriesRaw = sourcePreferences[IncomeLedgerRepository.ENTRIES_KEY] as? String
+                ?: throw IllegalArgumentException("Канонический журнал доходов отсутствует.")
+            LegacyRoomMigrationRawValidator.validateIncomeEntryRows(
+                migrationJsonObjectRows(incomeEntriesRaw, IncomeLedgerRepository.ENTRIES_KEY)
+            )
+            val recurringPaymentsRaw = sourcePreferences["recurring_payments_v1"] as? String ?: "[]"
+            LegacyRoomMigrationRawValidator.validateRecurringPaymentRows(
+                migrationJsonObjectRows(recurringPaymentsRaw, "recurring_payments_v1")
+            )
+            val reportingFirstStartDay = migrationReportingDay(
+                sourcePreferences, "reporting_first_start_day", 9
+            )
+            val reportingFirstEndDay = migrationReportingDay(
+                sourcePreferences, "reporting_first_end_day", 23
+            )
+            LegacyRoomMigrationRawValidator.validateReportingPeriodDays(
+                reportingFirstStartDay, reportingFirstEndDay
+            )
+
             val backupJson = exportBackup()
             require(isBackupSnapshotValid(backupJson)) {
                 "Текущая резервная копия не прошла проверку целостности. Перенос остановлен."
@@ -562,15 +616,19 @@ internal class BudgetStore(context: Context) {
                 manualCategoryAllocations = manualAllocation,
                 budgetRedistributionTransfers = loadBudgetRedistributionLedger(),
                 settings = LegacyRoomMigrationSettings(
-                    monthlyIncomeRubles = loadIncome(),
-                    savingsGoalPercent = loadSavingsGoal(),
-                    reportingFirstStartDay = loadFirstPeriodStartDay(),
-                    reportingFirstEndDay = loadFirstPeriodEndDay(),
-                    currentPeriodStartIso = loadPeriodStart(),
-                    currentPeriodEndIso = loadPeriodEnd(),
-                    selectedReportingPeriod = loadSelectedPeriod(),
-                    autoRedistributionEnabled = loadAutoRedistributionEnabled(),
-                    analyticsAutoAllocationEnabled = loadAutoAllocationEnabled(),
+                    monthlyIncomeRubles = (
+                        sourcePreferences["income"] as? String ?: "100000"
+                    ).toDoubleOrNull() ?: throw IllegalArgumentException("Некорректный базовый доход."),
+                    savingsGoalPercent = (
+                        sourcePreferences["savings"] as? String ?: "10"
+                    ).toDoubleOrNull() ?: throw IllegalArgumentException("Некорректный процент накоплений."),
+                    reportingFirstStartDay = reportingFirstStartDay,
+                    reportingFirstEndDay = reportingFirstEndDay,
+                    currentPeriodStartIso = sourcePreferences["period_start"] as? String,
+                    currentPeriodEndIso = sourcePreferences["period_end"] as? String,
+                    selectedReportingPeriod = sourcePreferences["selected_reporting_period"] as? Int,
+                    autoRedistributionEnabled = sourcePreferences[AUTO_REDISTRIBUTION_ENABLED_KEY] as? Boolean ?: false,
+                    analyticsAutoAllocationEnabled = sourcePreferences["analytics_auto_allocation"] as? Boolean ?: false,
                     incomeLedgerMigrationCompleted = migrationCompleted
                 )
             )
