@@ -376,7 +376,7 @@ interface LegacyMigrationMarkerDao {
         LegacyMigrationMarkerEntity::class
     ],
     version = 1,
-    exportSchema = true
+    exportSchema = false
 )
 abstract class ThunBudgetDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
