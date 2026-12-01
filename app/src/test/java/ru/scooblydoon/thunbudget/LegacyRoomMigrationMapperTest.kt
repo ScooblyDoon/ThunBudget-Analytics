@@ -93,7 +93,7 @@ class LegacyRoomMigrationMapperTest {
                 toCategory = "Продукты",
                 amount = 125.50,
                 proposalFingerprint = "a".repeat(64),
-                appliedAt = "2026-11-12T10:15:30Z"
+                appliedAt = "2026-11-12T10:15:30.000Z"
             )
         )
     ) = LegacyRoomMigrationSnapshot(
@@ -169,9 +169,11 @@ class LegacyRoomMigrationMapperTest {
         assertEquals(0, batch.budgetSettings.selectedReportingPeriod)
         assertEquals(true, batch.budgetSettings.autoRedistributionEnabled)
         assertEquals(false, batch.budgetSettings.analyticsAutoAllocationEnabled)
+        assertTrue(batch.budgetSettings.manualCategoryAllocationSnapshotPresent)
 
         assertEquals(1, batch.budgetRedistributionTransfers.size)
         assertEquals(12550L, batch.budgetRedistributionTransfers.single().amountMinorUnits)
+        assertEquals("2026-11-12T10:15:30.000Z", batch.budgetRedistributionTransfers.single().appliedAtIso)
         assertEquals(2, batch.summary.expenseCount)
         assertEquals(125045L + 7500L, batch.summary.expenseTotalMinorUnits)
     }
@@ -294,6 +296,17 @@ class LegacyRoomMigrationMapperTest {
         assertThrows(IllegalArgumentException::class.java) {
             LegacyRoomMigrationMapper.map(source)
         }
+    }
+
+    @Test
+    fun distinguishesMissingManualSnapshotFromAnIntentionallyEmptySnapshot() {
+        val missing = LegacyRoomMigrationMapper.map(snapshot(manualAllocation = null))
+        val intentionallyEmpty = LegacyRoomMigrationMapper.map(snapshot(manualAllocation = emptyList()))
+
+        assertTrue(!missing.budgetSettings.manualCategoryAllocationSnapshotPresent)
+        assertTrue(intentionallyEmpty.budgetSettings.manualCategoryAllocationSnapshotPresent)
+        assertEquals(emptyList<ManualCategoryAllocationEntity>(), intentionallyEmpty.manualCategoryAllocations)
+        assertNotEquals(missing.sourceFingerprint, intentionallyEmpty.sourceFingerprint)
     }
 
 }
