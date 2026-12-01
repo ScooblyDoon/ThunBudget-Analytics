@@ -1069,21 +1069,24 @@ private fun ThunBudgetApp() {
         AssistantRecognitionRepository(context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE))
     }
     var assistantMemory by remember { mutableStateOf(assistantMemoryRepository.load()) }
-    var income by remember { mutableDoubleStateOf(store.loadIncome()) }
-    var savingsGoal by remember { mutableDoubleStateOf(store.loadSavingsGoal()) }
-    var categories by remember { mutableStateOf(store.loadCategories()) }
-    var expenses by remember { mutableStateOf(store.loadExpenses()) }
-    var canUndo by remember { mutableStateOf(store.hasUndoSnapshot()) }
-    var recurringPayments by remember { mutableStateOf(store.loadRecurringPayments()) }
-    var periodIncomes by remember { mutableStateOf(store.loadPeriodIncomes()) }
-    var incomeEntries by remember { mutableStateOf(store.loadIncomeEntries()) }
+    // Financial state starts empty and is populated by the asynchronous snapshot below.
+    // The blocking loading surface prevents these placeholders from being mistaken for user data.
+    var income by remember { mutableDoubleStateOf(0.0) }
+    var savingsGoal by remember { mutableDoubleStateOf(0.0) }
+    var categories by remember { mutableStateOf(emptyList<BudgetCategory>()) }
+    var expenses by remember { mutableStateOf(emptyList<Expense>()) }
+    var canUndo by remember { mutableStateOf(false) }
+    var recurringPayments by remember { mutableStateOf(emptyList<RecurringPayment>()) }
+    var periodIncomes by remember { mutableStateOf(emptyList<PeriodIncome>()) }
+    var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val screenDataSource = remember(store) { SharedPreferencesBudgetScreenDataSource(store) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
-    var screenDataRefreshing by remember { mutableStateOf(false) }
+    var screenDataRefreshing by remember { mutableStateOf(true) }
     var screenDataReady by remember { mutableStateOf(false) }
-    var flexiblePeriods by remember { mutableStateOf(store.loadFlexiblePeriods()) }
+    var screenDataError by remember { mutableStateOf<String?>(null) }
+    var flexiblePeriods by remember { mutableStateOf(emptyList<FlexiblePeriodDefinition>()) }
     var selectedIncomeEntry by remember { mutableStateOf<IncomeEntry?>(null) }
     val widgetActivity = context as? Activity
     val widgetOpenAddExpense = widgetActivity?.intent?.getBooleanExtra("widget_open_add_expense", false) == true
@@ -1157,18 +1160,18 @@ private fun ThunBudgetApp() {
     var showDynamicAllocationDialog by remember { mutableStateOf(false) }
     var showExpenseForecast by rememberSaveable { mutableStateOf(false) }
     var analyticsIncomeMode by rememberSaveable(key = "analytics_income_source_mode_v2") { mutableIntStateOf(0) }
-    var autoAllocationEnabled by remember { mutableStateOf(store.loadAutoAllocationEnabled()) }
-    var autoRedistributionEnabled by remember { mutableStateOf(store.loadAutoRedistributionEnabled()) }
-    var redistributionLedger by remember { mutableStateOf(store.loadBudgetRedistributionLedger()) }
-    var manualAllocationSnapshot by remember { mutableStateOf(store.loadManualAllocationSnapshot() ?: categories) }
+    var autoAllocationEnabled by remember { mutableStateOf(false) }
+    var autoRedistributionEnabled by remember { mutableStateOf(false) }
+    var redistributionLedger by remember { mutableStateOf(emptyList<AppliedBudgetRedistributionTransfer>()) }
+    var manualAllocationSnapshot by remember { mutableStateOf(emptyList<BudgetCategory>()) }
     var editingCategory by remember { mutableStateOf<BudgetCategory?>(null) }
     var tab by remember { mutableIntStateOf(if ((context as? Activity)?.intent?.getBooleanExtra("open_recurring_payments", false) == true) 5 else 0) }
     var navigationOrder by remember { mutableStateOf(store.loadNavigationOrder()) }
     var dashboardOrder by remember { mutableStateOf(store.loadDashboardOrder()) }
     var showPeriodDetails by rememberUiExpanded(context, "overview_period_details", true)
     var showDashboardArrangeDialog by remember { mutableStateOf(false) }
-    var firstPeriodStartDay by remember { mutableIntStateOf(store.loadFirstPeriodStartDay()) }
-    var firstPeriodEndDay by remember { mutableIntStateOf(store.loadFirstPeriodEndDay()) }
+    var firstPeriodStartDay by remember { mutableIntStateOf(9) }
+    var firstPeriodEndDay by remember { mutableIntStateOf(23) }
     var showIncomeEntries by rememberUiExpanded(context, "income_entries", true)
     var showAnalyticsDistributionSettings by rememberUiExpanded(context, "analytics_distribution_settings", true)
     var showMonthCategories by rememberUiExpanded(context, "month_categories")
@@ -1201,15 +1204,15 @@ private fun ThunBudgetApp() {
     val nextFirstMonth = baseMonth.plusMonths(1)
     val secondPeriodEnd = nextFirstMonth.atDay(firstPeriodStartDay.coerceAtMost(nextFirstMonth.lengthOfMonth())).minusDays(1)
     val isSecondPeriodToday = today.dayOfMonth < firstPeriodStartDay || today.dayOfMonth > firstPeriodEndDay
-    var savedPeriodStart by remember { mutableStateOf(store.loadPeriodStart()) }
-    var savedPeriodEnd by remember { mutableStateOf(store.loadPeriodEnd()) }
+    var savedPeriodStart by remember { mutableStateOf<String?>(null) }
+    var savedPeriodEnd by remember { mutableStateOf<String?>(null) }
     val inferredSelectedPeriod = when {
         savedPeriodStart == firstPeriodStart.toString() && savedPeriodEnd == firstPeriodEnd.toString() -> 0
         savedPeriodStart == secondPeriodStart.toString() && savedPeriodEnd == secondPeriodEnd.toString() -> 1
         savedPeriodStart != null && savedPeriodEnd != null -> -1
         else -> if (isSecondPeriodToday) 1 else 0
     }
-    var selectedPeriod by remember { mutableIntStateOf(store.loadSelectedPeriod() ?: inferredSelectedPeriod) }
+    var selectedPeriod by remember { mutableIntStateOf(inferredSelectedPeriod) }
     var periodStart by remember {
         mutableStateOf(
             when (selectedPeriod) {
@@ -1292,16 +1295,17 @@ private fun ThunBudgetApp() {
         }?.percent
         category.name to if (autoAllocationEnabled && manualShare != null) manualShare else category.percent
     }
-    var reportingPeriodCategoryPlans by remember { mutableStateOf(store.loadReportingPeriodCategoryPlans()) }
-    DisposableEffect(lifecycleOwner, screenDataSource) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && screenDataRefreshJob?.isActive != true) {
+    var reportingPeriodCategoryPlans by remember { mutableStateOf(emptyMap<Pair<String, String>, Map<String, Double>>()) }
+    val refreshScreenData = remember(screenDataSource, store) {
+        {
+            if (screenDataRefreshJob?.isActive != true) {
                 screenDataRefreshing = true
+                screenDataError = null
                 screenDataReady = false
                 screenDataRefreshJob = screenDataScope.launch {
                     try {
-                        // One IO-bound read returns every main-screen financial collection/settings.
-                        // Applying it as one snapshot avoids the old partial ON_RESUME refresh.
+                        // One IO-bound load hydrates all financial state on both the first launch
+                        // and subsequent returns to the foreground.
                         val snapshot = screenDataSource.load()
                         income = snapshot.monthlyIncome
                         savingsGoal = snapshot.savingsGoalPercent
@@ -1355,20 +1359,26 @@ private fun ThunBudgetApp() {
                             1 -> secondEnd.toString()
                             else -> savedPeriodEnd ?: (if (isSecondPeriod) secondEnd else firstEnd).toString()
                         }
+                        screenDataReady = true
                     } catch (error: Exception) {
                         if (error is kotlinx.coroutines.CancellationException) throw error
-                        Toast.makeText(
-                            context,
-                            error.message ?: "Не удалось обновить данные бюджета.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        screenDataError = error.message ?: "Не удалось загрузить данные бюджета."
                     } finally {
-                        screenDataReady = true
                         screenDataRefreshing = false
                         screenDataRefreshJob = null
                     }
                 }
             }
+        }
+    }
+    LaunchedEffect(screenDataSource) {
+        // Do not depend only on ON_RESUME: the first composition can be attached
+        // after Activity has already delivered that lifecycle event.
+        refreshScreenData()
+    }
+    DisposableEffect(lifecycleOwner, screenDataSource) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshScreenData()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -3947,6 +3957,16 @@ private fun ThunBudgetApp() {
                 CircularProgressIndicator()
             }
         }
+    }
+    screenDataError?.let { message ->
+        AppAlertDialog(
+            onDismissRequest = {},
+            title = { Text("Не удалось загрузить бюджет") },
+            text = { Text(message) },
+            confirmButton = {
+                Button(onClick = refreshScreenData) { Text("Повторить") }
+            }
+        )
     }
     }
 }
