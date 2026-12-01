@@ -191,6 +191,9 @@ data class LegacyMigrationMarkerEntity(
 
 @Dao
 interface ExpenseDao {
+    @Query("DELETE FROM expenses")
+    suspend fun clear()
+
     @Query("SELECT * FROM expenses ORDER BY dateIso DESC, id DESC")
     suspend fun getAll(): List<ExpenseEntity>
 
@@ -212,6 +215,9 @@ interface ExpenseDao {
 
 @Dao
 interface IncomeEntryDao {
+    @Query("DELETE FROM income_entries")
+    suspend fun clear()
+
     @Query("SELECT * FROM income_entries ORDER BY dateIso DESC, id")
     suspend fun getAll(): List<IncomeEntryEntity>
 
@@ -240,6 +246,9 @@ interface IncomeEntryDao {
 
 @Dao
 interface CategoryDao {
+    @Query("DELETE FROM categories")
+    suspend fun clear()
+
     @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
     suspend fun getAll(): List<CategoryEntity>
 
@@ -258,6 +267,9 @@ interface CategoryDao {
 
 @Dao
 interface PeriodCategoryPlanDao {
+    @Query("DELETE FROM period_category_plans")
+    suspend fun clear()
+
     @Query("SELECT * FROM period_category_plans ORDER BY periodStartIso, periodEndIso, categoryName COLLATE NOCASE")
     suspend fun getAll(): List<PeriodCategoryPlanEntity>
 
@@ -277,6 +289,9 @@ interface PeriodCategoryPlanDao {
 
 @Dao
 interface RecurringPaymentDao {
+    @Query("DELETE FROM recurring_payments")
+    suspend fun clear()
+
     @Query("SELECT * FROM recurring_payments ORDER BY title COLLATE NOCASE")
     suspend fun getAll(): List<RecurringPaymentEntity>
 
@@ -295,6 +310,9 @@ interface RecurringPaymentDao {
 
 @Dao
 interface RecurringPaymentCompletionDao {
+    @Query("DELETE FROM recurring_payment_completions")
+    suspend fun clear()
+
     @Query("SELECT * FROM recurring_payment_completions ORDER BY paymentId, yearMonth")
     suspend fun getAll(): List<RecurringPaymentCompletionEntity>
 
@@ -313,6 +331,9 @@ interface RecurringPaymentCompletionDao {
 
 @Dao
 interface FlexiblePeriodDao {
+    @Query("DELETE FROM flexible_periods")
+    suspend fun clear()
+
     @Query("SELECT * FROM flexible_periods ORDER BY startDateIso, endDateIso, name COLLATE NOCASE")
     suspend fun getAll(): List<FlexiblePeriodEntity>
 
@@ -337,6 +358,9 @@ interface ManualCategoryAllocationDao {
 
 @Dao
 interface BudgetRedistributionTransferDao {
+    @Query("DELETE FROM budget_redistribution_transfers")
+    suspend fun clear()
+
     @Query("SELECT * FROM budget_redistribution_transfers ORDER BY appliedAtIso, id")
     suspend fun getAll(): List<BudgetRedistributionTransferEntity>
 
@@ -356,6 +380,9 @@ interface BudgetRedistributionTransferDao {
 
 @Dao
 interface BudgetSettingsDao {
+    @Query("DELETE FROM budget_settings")
+    suspend fun clear()
+
     @Query("SELECT * FROM budget_settings ORDER BY settingsId")
     suspend fun getAll(): List<BudgetSettingsEntity>
 
