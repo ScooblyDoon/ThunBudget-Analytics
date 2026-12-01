@@ -356,6 +356,9 @@ interface BudgetRedistributionTransferDao {
 
 @Dao
 interface BudgetSettingsDao {
+    @Query("SELECT * FROM budget_settings ORDER BY settingsId")
+    suspend fun getAll(): List<BudgetSettingsEntity>
+
     @Query("SELECT * FROM budget_settings WHERE settingsId = :id LIMIT 1")
     suspend fun get(id: Int = BudgetSettingsEntity.SINGLETON_ID): BudgetSettingsEntity?
 
