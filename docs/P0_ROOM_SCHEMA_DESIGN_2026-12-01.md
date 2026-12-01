@@ -352,3 +352,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Explicit category renames continue to reconcile expense labels, recurring-payment templates, manual allocation names and redistribution endpoints in the same transaction. Historical period plans remain unchanged.
 - Added the manual allocation snapshot to the existing undo snapshot key set so this configuration can be restored together with the category and budget data.
 - The exact-manual-snapshot restore action and Excel import remain separate compatibility flows for the next migration pass.
+
+## 27. Unified budget settings and exact allocation restore (2026-12-02)
+
+- Extended the category/configuration write contract to persist structured budget settings in the same backend transaction as category changes.
+- The mutation covers base monthly income, savings goal, first reporting-window boundaries, current period bounds, selected period, automatic redistribution, and analytics auto-allocation.
+- SettingsDialog saves category configuration, category renames and all structured budget settings as one operation. Reporting-boundary edits and both automatic-allocation switches use the same path.
+- Enabling auto-allocation stores the manual baseline with its flag in one write. Disabling restores the baseline exactly, without recalculating or injecting a reserve category, while updating the flag and active-period plan atomically.
+- SharedPreferences uses one editor commit; Room applies categories, manual baseline, period plan and BudgetSettingsEntity through a single `updateDomainSnapshot` transaction.
+- The undo snapshot now preserves typed Boolean and integer preferences as well as strings, including reporting-window bounds, selected period and the two automatic-allocation flags.
+- Added SQLite integration coverage for settings + category + manual baseline consistency and exact-share restoration. Device/emulator execution remains part of final acceptance after migration.

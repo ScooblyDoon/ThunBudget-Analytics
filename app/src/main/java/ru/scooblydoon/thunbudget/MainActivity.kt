@@ -621,18 +621,33 @@ internal class BudgetStore(context: Context) {
         renamedNames: Map<String, String> = emptyMap(),
         planStart: String? = null,
         planEnd: String? = null,
-        manualAllocationSnapshot: List<BudgetCategory>? = null
+        manualAllocationSnapshot: List<BudgetCategory>? = null,
+        budgetSettings: BudgetSettingsMutation? = null,
+        preserveExactShares: Boolean = false
     ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
         require((planStart == null) == (planEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."
         }
+        budgetSettings?.validate()
         val previousCategories = loadCategories()
-        val normalizedPairs = BudgetAllocationCalculator.withReserve(items.map { it.name to it.percent })
-        val normalized = normalizedPairs.map { pair ->
-            val source = items.firstOrNull {
-                it.name.trim().equals(pair.first.trim(), ignoreCase = true)
+        val normalized = if (preserveExactShares) {
+            require(items.map { it.name.trim().lowercase(Locale.ROOT) }.distinct().size == items.size) {
+                "В конфигурации категорий повторяются названия."
             }
-            BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+            require(items.all {
+                it.name.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0
+            }) {
+                "Конфигурация категорий содержит некорректные доли."
+            }
+            items.toList()
+        } else {
+            val normalizedPairs = BudgetAllocationCalculator.withReserve(items.map { it.name to it.percent })
+            normalizedPairs.map { pair ->
+                val source = items.firstOrNull {
+                    it.name.trim().equals(pair.first.trim(), ignoreCase = true)
+                }
+                BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+            }
         }
 
         val renameByOldName = linkedMapOf<String, String>()
@@ -790,7 +805,21 @@ internal class BudgetStore(context: Context) {
         updatedManual?.let { editor.putString("analytics_manual_allocation_snapshot", encodeCategories(it)) }
         updatedTransfers?.let { editor.putString(REDISTRIBUTION_LEDGER_KEY, BudgetRedistributionLedgerCodec.encode(it)) }
         updatedPlans?.let { editor.putString("reporting_period_category_plans_v1", encodePeriodPlans(it)) }
-        check(editor.commit()) { "Не удалось атомарно сохранить настройки категорий." }
+        budgetSettings?.let { settings ->
+            editor.putString("income", settings.monthlyIncome.toString())
+                .putString("savings", settings.savingsGoalPercent.toString())
+                .putString("reporting_first_start_day", settings.reportingFirstStartDay.toString())
+                .putString("reporting_first_end_day", settings.reportingFirstEndDay.toString())
+                .putBoolean(AUTO_REDISTRIBUTION_ENABLED_KEY, settings.autoRedistributionEnabled)
+                .putBoolean("analytics_auto_allocation", settings.analyticsAutoAllocationEnabled)
+            if (settings.currentPeriodStart == null) editor.remove("period_start")
+            else editor.putString("period_start", settings.currentPeriodStart)
+            if (settings.currentPeriodEnd == null) editor.remove("period_end")
+            else editor.putString("period_end", settings.currentPeriodEnd)
+            if (settings.selectedReportingPeriod == null) editor.remove("selected_reporting_period")
+            else editor.putInt("selected_reporting_period", settings.selectedReportingPeriod)
+        }
+        check(editor.commit()) { "Не удалось атомарно сохранить настройки категорий и бюджета." }
         runCatching { saveAutomaticBackup() }.exceptionOrNull()?.message
     }
 
@@ -1178,14 +1207,29 @@ internal class BudgetStore(context: Context) {
     }
 
     fun prepareUndoSnapshot() {
-        val keys = listOf("expenses", "categories", "period_incomes", "income_entries", "income", "savings", "period_start", "period_end", "recurring_payments_v1", FlexiblePeriodRepository.KEY, "reporting_period_category_plans_v1", REDISTRIBUTION_LEDGER_KEY, "analytics_manual_allocation_snapshot")
+        val stringKeys = listOf(
+            "expenses", "categories", "period_incomes", "income_entries", "income", "savings",
+            "period_start", "period_end", "recurring_payments_v1", FlexiblePeriodRepository.KEY,
+            "reporting_period_category_plans_v1", REDISTRIBUTION_LEDGER_KEY,
+            "analytics_manual_allocation_snapshot", "reporting_first_start_day", "reporting_first_end_day"
+        )
         val snapshot = JSONObject()
-        keys.forEach { key ->
+        stringKeys.forEach { key ->
             val value = prefs.getString(key, null)
             if (value != null) snapshot.put(key, value)
             else snapshot.put(key, JSONObject.NULL)
         }
-        prefs.edit().putString("_undo_snapshot", snapshot.toString()).commit()
+        listOf("selected_reporting_period").forEach { key ->
+            if (prefs.contains(key)) snapshot.put(key, prefs.getInt(key, -2))
+            else snapshot.put(key, JSONObject.NULL)
+        }
+        listOf(AUTO_REDISTRIBUTION_ENABLED_KEY, "analytics_auto_allocation").forEach { key ->
+            if (prefs.contains(key)) snapshot.put(key, prefs.getBoolean(key, false))
+            else snapshot.put(key, JSONObject.NULL)
+        }
+        check(prefs.edit().putString("_undo_snapshot", snapshot.toString()).commit()) {
+            "Не удалось сохранить снимок для отмены."
+        }
     }
 
     fun hasUndoSnapshot(): Boolean = !prefs.getString("_undo_snapshot", null).isNullOrBlank()
@@ -1198,10 +1242,12 @@ internal class BudgetStore(context: Context) {
         while (keys.hasNext()) {
             val key = keys.next()
             val value = snapshot.get(key)
-            if (value == JSONObject.NULL) editor.remove(key)
-            else {
-                require(value is String) { "Некорректная запись отмены." }
-                editor.putString(key, value)
+            when {
+                value == JSONObject.NULL -> editor.remove(key)
+                value is String -> editor.putString(key, value)
+                value is Boolean -> editor.putBoolean(key, value)
+                value is Number -> editor.putInt(key, value.toInt())
+                else -> error("Некорректная запись отмены.")
             }
         }
         editor.remove("_undo_snapshot")
@@ -1892,12 +1938,36 @@ private fun ThunBudgetApp() {
      * Saves categories and all references changed by explicit renames as one
      * financial operation. The response is reconciled as a complete snapshot.
      */
+    fun currentBudgetSettingsMutation(
+        monthlyIncome: Double = income,
+        savingsGoalPercent: Double = savingsGoal,
+        reportingFirstStartDay: Int = firstPeriodStartDay,
+        reportingFirstEndDay: Int = firstPeriodEndDay,
+        currentPeriodStart: String? = periodStart,
+        currentPeriodEnd: String? = periodEnd,
+        selectedReportingPeriod: Int? = selectedPeriod,
+        autoRedistribution: Boolean = autoRedistributionEnabled,
+        analyticsAutoAllocation: Boolean = autoAllocationEnabled
+    ) = BudgetSettingsMutation(
+        monthlyIncome = monthlyIncome,
+        savingsGoalPercent = savingsGoalPercent,
+        reportingFirstStartDay = reportingFirstStartDay,
+        reportingFirstEndDay = reportingFirstEndDay,
+        currentPeriodStart = currentPeriodStart,
+        currentPeriodEnd = currentPeriodEnd,
+        selectedReportingPeriod = selectedReportingPeriod,
+        autoRedistributionEnabled = autoRedistribution,
+        analyticsAutoAllocationEnabled = analyticsAutoAllocation
+    )
+
     fun launchCategoryWrite(
         updated: List<BudgetCategory>,
         renamedNames: Map<String, String> = emptyMap(),
         currentPeriodStart: String? = periodStart,
         currentPeriodEnd: String? = periodEnd,
         manualAllocationBaseline: List<BudgetCategory>? = null,
+        budgetSettings: BudgetSettingsMutation? = null,
+        preserveExactShares: Boolean = false,
         onSuccess: (CategoryWriteResult) -> Unit = {}
     ) {
         categories = updated
@@ -1910,7 +1980,9 @@ private fun ThunBudgetApp() {
                         renamedNames = renamedNames,
                         currentPeriodStart = currentPeriodStart,
                         currentPeriodEnd = currentPeriodEnd,
-                        manualAllocationSnapshot = manualAllocationBaseline
+                        manualAllocationSnapshot = manualAllocationBaseline,
+                        budgetSettings = budgetSettings,
+                        preserveExactShares = preserveExactShares
                     )
                 }.onSuccess { result ->
                     if (writeVersion == categoryWriteVersion) {
@@ -1921,6 +1993,17 @@ private fun ThunBudgetApp() {
                             result.snapshot.manualCategoryAllocations ?: result.snapshot.categories
                         redistributionLedger = result.snapshot.budgetRedistributionTransfers
                         reportingPeriodCategoryPlans = result.snapshot.reportingPeriodCategoryPlans
+                        income = result.snapshot.monthlyIncome
+                        savingsGoal = result.snapshot.savingsGoalPercent
+                        firstPeriodStartDay = result.snapshot.reportingFirstStartDay
+                        firstPeriodEndDay = result.snapshot.reportingFirstEndDay
+                        savedPeriodStart = result.snapshot.currentPeriodStart
+                        savedPeriodEnd = result.snapshot.currentPeriodEnd
+                        result.snapshot.currentPeriodStart?.let { periodStart = it }
+                        result.snapshot.currentPeriodEnd?.let { periodEnd = it }
+                        selectedPeriod = result.snapshot.selectedReportingPeriod ?: selectedPeriod
+                        autoRedistributionEnabled = result.snapshot.autoRedistributionEnabled
+                        autoAllocationEnabled = result.snapshot.analyticsAutoAllocationEnabled
                         onSuccess(result)
                         result.backupWarning?.let { warning ->
                             Toast.makeText(
@@ -1941,6 +2024,17 @@ private fun ThunBudgetApp() {
                             snapshot.manualCategoryAllocations ?: snapshot.categories
                         redistributionLedger = snapshot.budgetRedistributionTransfers
                         reportingPeriodCategoryPlans = snapshot.reportingPeriodCategoryPlans
+                        income = snapshot.monthlyIncome
+                        savingsGoal = snapshot.savingsGoalPercent
+                        firstPeriodStartDay = snapshot.reportingFirstStartDay
+                        firstPeriodEndDay = snapshot.reportingFirstEndDay
+                        savedPeriodStart = snapshot.currentPeriodStart
+                        savedPeriodEnd = snapshot.currentPeriodEnd
+                        snapshot.currentPeriodStart?.let { periodStart = it }
+                        snapshot.currentPeriodEnd?.let { periodEnd = it }
+                        selectedPeriod = snapshot.selectedReportingPeriod ?: selectedPeriod
+                        autoRedistributionEnabled = snapshot.autoRedistributionEnabled
+                        autoAllocationEnabled = snapshot.analyticsAutoAllocationEnabled
                     }
                     Toast.makeText(
                         context,
@@ -3250,8 +3344,12 @@ private fun ThunBudgetApp() {
                                         Switch(
                                             checked = autoRedistributionEnabled,
                                             onCheckedChange = { enabled ->
-                                                autoRedistributionEnabled = enabled
-                                                store.saveAutoRedistributionEnabled(enabled)
+                                                launchCategoryWrite(
+                                                    updated = categories,
+                                                    budgetSettings = currentBudgetSettingsMutation(
+                                                        autoRedistribution = enabled
+                                                    )
+                                                )
                                             }
                                         )
                                     }
@@ -3277,20 +3375,30 @@ private fun ThunBudgetApp() {
                                         Switch(checked = autoAllocationEnabled, onCheckedChange = { enabled ->
                                             if (enabled) {
                                                 val snapshot = categories.map { it.copy() }
-                                                manualAllocationSnapshot = snapshot
-                                                store.saveManualAllocationSnapshot(snapshot)
-                                                autoAllocationEnabled = true
-                                                store.saveAutoAllocationEnabled(true)
-                                                showAdvice = true
-                                                persistUiExpanded(context, "analytics_advice", true)
+                                                launchCategoryWrite(
+                                                    updated = categories,
+                                                    manualAllocationBaseline = snapshot,
+                                                    budgetSettings = currentBudgetSettingsMutation(
+                                                        analyticsAutoAllocation = true
+                                                    ),
+                                                    onSuccess = {
+                                                        showAdvice = true
+                                                        persistUiExpanded(context, "analytics_advice", true)
+                                                    }
+                                                )
                                             } else {
                                                 val restored = manualAllocationSnapshot.map { it.copy() }
-                                                store.restoreCategoriesExactly(restored, periodStart, periodEnd)
-                                                categories = restored
-                                                autoAllocationEnabled = false
-                                                store.saveAutoAllocationEnabled(false)
-                                                showAdvice = false
-                                                persistUiExpanded(context, "analytics_advice", false)
+                                                launchCategoryWrite(
+                                                    updated = restored,
+                                                    budgetSettings = currentBudgetSettingsMutation(
+                                                        analyticsAutoAllocation = false
+                                                    ),
+                                                    preserveExactShares = true,
+                                                    onSuccess = {
+                                                        showAdvice = false
+                                                        persistUiExpanded(context, "analytics_advice", false)
+                                                    }
+                                                )
                                             }
                                         })
                                     }
@@ -4541,7 +4649,16 @@ private fun ThunBudgetApp() {
         externalBackupFolder?.let { raw -> runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         store.setExternalBackupFolder(null)
         externalBackupFolder=null
-    },onDismiss={showSettings=false},onArrangeDashboard={showSettings=false;showDashboardArrangeDialog=true},firstPeriodStartDay=firstPeriodStartDay,firstPeriodEndDay=firstPeriodEndDay,onSaveReportingDays={startDay,endDay->firstPeriodStartDay=startDay;firstPeriodEndDay=endDay;store.saveReportingPeriodDays(startDay,endDay);showSettings=false},onRestoreAutomatic={
+    },onDismiss={showSettings=false},onArrangeDashboard={showSettings=false;showDashboardArrangeDialog=true},firstPeriodStartDay=firstPeriodStartDay,firstPeriodEndDay=firstPeriodEndDay,onSaveReportingDays={startDay,endDay->
+        launchCategoryWrite(
+            updated = categories,
+            budgetSettings = currentBudgetSettingsMutation(
+                reportingFirstStartDay = startDay,
+                reportingFirstEndDay = endDay
+            ),
+            onSuccess = { showSettings=false }
+        )
+    },onRestoreAutomatic={
         val restored=store.restoreAutomaticBackup()
         if(restored) {
             income=store.loadIncome(); savingsGoal=store.loadSavingsGoal(); categories=store.loadCategories()
@@ -4571,13 +4688,14 @@ private fun ThunBudgetApp() {
             renamedNames = renameMap,
             currentPeriodStart = start,
             currentPeriodEnd = end,
-            onSuccess = {
-                income=newIncome; savingsGoal=newSavings
-                periodStart=start; periodEnd=end; selectedPeriod=-1
-                store.saveSelectedPeriod(-1); store.savePeriod(start,end)
-                store.saveIncome(income); store.saveSavingsGoal(savingsGoal)
-                showSettings=false
-            }
+            budgetSettings = currentBudgetSettingsMutation(
+                monthlyIncome = newIncome,
+                savingsGoalPercent = newSavings,
+                currentPeriodStart = start,
+                currentPeriodEnd = end,
+                selectedReportingPeriod = -1
+            ),
+            onSuccess = { showSettings=false }
         )
     })
     if(showResetConfirmation) AppAlertDialog(

@@ -268,6 +268,92 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         }
     }
 
+
+    @Test
+    fun categoryConfigurationUpdatesBudgetSettingsAndManualBaselineAtomically() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-09",
+                    currentPeriodEndIso = "2026-11-23",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            val repository = RoomBudgetRepository(database)
+            val categories = listOf(
+                BudgetCategory("Продукты", 60.0),
+                BudgetCategory("Транспорт", 40.0)
+            )
+            val manualBaseline = listOf(
+                BudgetCategory("Продукты", 45.0),
+                BudgetCategory("Транспорт", 55.0)
+            )
+
+            val updated = repository.saveCategoryConfiguration(
+                items = categories,
+                currentPeriodStart = "2026-11-10",
+                currentPeriodEnd = "2026-11-24",
+                manualAllocationSnapshot = manualBaseline,
+                budgetSettings = BudgetSettingsMutation(
+                    monthlyIncome = 120_000.0,
+                    savingsGoalPercent = 15.0,
+                    reportingFirstStartDay = 10,
+                    reportingFirstEndDay = 24,
+                    currentPeriodStart = "2026-11-10",
+                    currentPeriodEnd = "2026-11-24",
+                    selectedReportingPeriod = -1,
+                    autoRedistributionEnabled = true,
+                    analyticsAutoAllocationEnabled = true
+                )
+            )
+
+            assertEquals(categories, updated.categories)
+            assertEquals(manualBaseline, updated.manualCategoryAllocations)
+            assertEquals(12_000_000L, updated.budgetSettings?.baseIncomeMinorUnits ?: 0L)
+            assertEquals(15.0, updated.budgetSettings?.savingsGoalPercent ?: -1.0, 0.0001)
+            assertEquals(10, updated.budgetSettings?.reportingFirstStartDay)
+            assertEquals(24, updated.budgetSettings?.reportingFirstEndDay)
+            assertEquals("2026-11-10", updated.budgetSettings?.currentPeriodStartIso)
+            assertEquals("2026-11-24", updated.budgetSettings?.currentPeriodEndIso)
+            assertEquals(-1, updated.budgetSettings?.selectedReportingPeriod ?: 0)
+            assertEquals(true, updated.budgetSettings?.autoRedistributionEnabled)
+            assertEquals(true, updated.budgetSettings?.analyticsAutoAllocationEnabled)
+            assertEquals(true, updated.budgetSettings?.manualCategoryAllocationSnapshotPresent)
+
+            val exactCategories = listOf(
+                BudgetCategory("Продукты", 33.0),
+                BudgetCategory("Транспорт", 44.0)
+            )
+            val restored = repository.saveCategoryConfiguration(
+                items = exactCategories,
+                currentPeriodStart = "2026-11-10",
+                currentPeriodEnd = "2026-11-24",
+                preserveExactShares = true
+            )
+            assertEquals(exactCategories, restored.categories)
+            assertEquals(
+                exactCategories.associate { it.name to it.percent },
+                restored.reportingPeriodCategoryPlans["2026-11-10" to "2026-11-24"]
+            )
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun replacementRemovesRowsThatWereDeletedInTheLegacyCollection() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

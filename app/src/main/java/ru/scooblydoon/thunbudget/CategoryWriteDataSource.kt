@@ -3,6 +3,45 @@ package ru.scooblydoon.thunbudget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * Complete structured budget settings carried in one configuration write.
+ * Nullable period bounds mean "unset"; the two bounds must always be set or cleared together.
+ */
+internal data class BudgetSettingsMutation(
+    val monthlyIncome: Double,
+    val savingsGoalPercent: Double,
+    val reportingFirstStartDay: Int,
+    val reportingFirstEndDay: Int,
+    val currentPeriodStart: String?,
+    val currentPeriodEnd: String?,
+    val selectedReportingPeriod: Int?,
+    val autoRedistributionEnabled: Boolean,
+    val analyticsAutoAllocationEnabled: Boolean
+) {
+    fun validate() {
+        require(monthlyIncome.isFinite() && monthlyIncome > 0.0) {
+            "Базовый месячный доход должен быть положительной суммой."
+        }
+        require(savingsGoalPercent.isFinite() && savingsGoalPercent in 0.0..100.0) {
+            "Цель накоплений должна находиться в диапазоне 0–100%."
+        }
+        require(reportingFirstStartDay in 1..31 && reportingFirstEndDay in reportingFirstStartDay..31) {
+            "Некорректные границы отчётного окна."
+        }
+        require((currentPeriodStart == null) == (currentPeriodEnd == null)) {
+            "Границы текущего отчётного периода должны быть заданы одновременно."
+        }
+        if (currentPeriodStart != null && currentPeriodEnd != null) {
+            val start = java.time.LocalDate.parse(currentPeriodStart)
+            val end = java.time.LocalDate.parse(currentPeriodEnd)
+            require(!end.isBefore(start)) { "Окончание отчётного периода раньше его начала." }
+        }
+        require(selectedReportingPeriod == null || selectedReportingPeriod in -1..1) {
+            "Некорректный индекс выбранного отчётного периода."
+        }
+    }
+}
+
 internal data class CategoryWriteResult(
     val snapshot: BudgetScreenDataSnapshot,
     val backupWarning: String? = null
@@ -14,7 +53,9 @@ internal interface CategoryWriteDataSource {
         renamedNames: Map<String, String>,
         currentPeriodStart: String?,
         currentPeriodEnd: String?,
-        manualAllocationSnapshot: List<BudgetCategory>? = null
+        manualAllocationSnapshot: List<BudgetCategory>? = null,
+        budgetSettings: BudgetSettingsMutation? = null,
+        preserveExactShares: Boolean = false
     ): CategoryWriteResult
 }
 
@@ -27,14 +68,18 @@ internal class SharedPreferencesCategoryWriteDataSource(
         renamedNames: Map<String, String>,
         currentPeriodStart: String?,
         currentPeriodEnd: String?,
-        manualAllocationSnapshot: List<BudgetCategory>?
+        manualAllocationSnapshot: List<BudgetCategory>?,
+        budgetSettings: BudgetSettingsMutation?,
+        preserveExactShares: Boolean
     ): CategoryWriteResult = withContext(Dispatchers.IO) {
         val warning = store.saveCategoryConfigurationAtomically(
             items = categories,
             renamedNames = renamedNames,
             planStart = currentPeriodStart,
             planEnd = currentPeriodEnd,
-            manualAllocationSnapshot = manualAllocationSnapshot
+            manualAllocationSnapshot = manualAllocationSnapshot,
+            budgetSettings = budgetSettings,
+            preserveExactShares = preserveExactShares
         )
         CategoryWriteResult(
             snapshot = SharedPreferencesBudgetScreenDataSource(store).load(),
@@ -52,14 +97,18 @@ internal class RoomCategoryWriteDataSource(
         renamedNames: Map<String, String>,
         currentPeriodStart: String?,
         currentPeriodEnd: String?,
-        manualAllocationSnapshot: List<BudgetCategory>?
+        manualAllocationSnapshot: List<BudgetCategory>?,
+        budgetSettings: BudgetSettingsMutation?,
+        preserveExactShares: Boolean
     ): CategoryWriteResult = provider.withReadyRepository { repository ->
         val snapshot = repository.saveCategoryConfiguration(
             items = categories,
             renamedNames = renamedNames,
             currentPeriodStart = currentPeriodStart,
             currentPeriodEnd = currentPeriodEnd,
-            manualAllocationSnapshot = manualAllocationSnapshot
+            manualAllocationSnapshot = manualAllocationSnapshot,
+            budgetSettings = budgetSettings,
+            preserveExactShares = preserveExactShares
         )
         CategoryWriteResult(BudgetScreenDataMapper.fromRoom(snapshot))
     }

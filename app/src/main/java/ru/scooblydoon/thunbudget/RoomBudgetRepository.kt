@@ -507,21 +507,35 @@ internal class RoomBudgetRepository(
         renamedNames: Map<String, String> = emptyMap(),
         currentPeriodStart: String? = null,
         currentPeriodEnd: String? = null,
-        manualAllocationSnapshot: List<BudgetCategory>? = null
+        manualAllocationSnapshot: List<BudgetCategory>? = null,
+        budgetSettings: BudgetSettingsMutation? = null,
+        preserveExactShares: Boolean = false
     ): RoomBudgetDomainSnapshot {
         require((currentPeriodStart == null) == (currentPeriodEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."
         }
 
         return updateDomainSnapshot { current ->
-            val normalizedPairs = BudgetAllocationCalculator.withReserve(
-                items.map { it.name to it.percent }
-            )
-            val normalized = normalizedPairs.map { pair ->
-                val source = items.firstOrNull {
-                    it.name.trim().equals(pair.first.trim(), ignoreCase = true)
+            val normalized = if (preserveExactShares) {
+                require(items.map { it.name.trim().lowercase(Locale.ROOT) }.distinct().size == items.size) {
+                    "В конфигурации категорий повторяются названия."
                 }
-                BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+                require(items.all {
+                    it.name.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0
+                }) {
+                    "Конфигурация категорий содержит некорректные доли."
+                }
+                items.toList()
+            } else {
+                val normalizedPairs = BudgetAllocationCalculator.withReserve(
+                    items.map { it.name to it.percent }
+                )
+                normalizedPairs.map { pair ->
+                    val source = items.firstOrNull {
+                        it.name.trim().equals(pair.first.trim(), ignoreCase = true)
+                    }
+                    BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+                }
             }
 
             val renameByOldName = linkedMapOf<String, String>()
@@ -610,7 +624,9 @@ internal class RoomBudgetRepository(
                 }
 
             val updatedPeriodPlans = current.reportingPeriodCategoryPlans.toMutableMap()
-            if (planActuallyChanged && currentPeriodStart != null && currentPeriodEnd != null) {
+            if ((planActuallyChanged || preserveExactShares) &&
+                currentPeriodStart != null && currentPeriodEnd != null
+            ) {
                 val start = LocalDate.parse(currentPeriodStart)
                 val end = LocalDate.parse(currentPeriodEnd)
                 require(!end.isBefore(start)) {
@@ -620,13 +636,31 @@ internal class RoomBudgetRepository(
                     normalized.associate { it.name to it.percent }
             }
 
+            val updatedBudgetSettings = budgetSettings?.let { mutation ->
+                mutation.validate()
+                requireNotNull(current.budgetSettings) {
+                    "В Room отсутствуют сохранённые настройки бюджета."
+                }.copy(
+                    baseIncomeMinorUnits = Money.fromLegacyRubles(mutation.monthlyIncome).minorUnits,
+                    savingsGoalPercent = mutation.savingsGoalPercent,
+                    reportingFirstStartDay = mutation.reportingFirstStartDay,
+                    reportingFirstEndDay = mutation.reportingFirstEndDay,
+                    currentPeriodStartIso = mutation.currentPeriodStart,
+                    currentPeriodEndIso = mutation.currentPeriodEnd,
+                    selectedReportingPeriod = mutation.selectedReportingPeriod,
+                    autoRedistributionEnabled = mutation.autoRedistributionEnabled,
+                    analyticsAutoAllocationEnabled = mutation.analyticsAutoAllocationEnabled
+                )
+            } ?: current.budgetSettings
+
             current.copy(
                 expenses = updatedExpenses,
                 categories = normalized,
                 reportingPeriodCategoryPlans = updatedPeriodPlans,
                 recurringPayments = updatedRecurringPayments,
                 manualCategoryAllocations = manualAllocationSnapshot ?: updatedManualAllocations,
-                budgetRedistributionTransfers = updatedTransfers
+                budgetRedistributionTransfers = updatedTransfers,
+                budgetSettings = updatedBudgetSettings
             )
         }
     }
