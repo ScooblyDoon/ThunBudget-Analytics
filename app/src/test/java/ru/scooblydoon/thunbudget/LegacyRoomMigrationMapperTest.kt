@@ -262,4 +262,38 @@ class LegacyRoomMigrationMapperTest {
             LegacyRoomMigrationMapper.map(source)
         }
     }
+    @Test
+    fun preservesExactCategoryLabelsAcrossCurrentHistoricalAndManualPlans() {
+        val source = snapshot(
+            categories = listOf(
+                BudgetCategory(" Продукты ", 45.0, true),
+                BudgetCategory("Транспорт", 20.0, false)
+            ),
+            plans = mapOf(
+                (periodStart to periodEnd) to mapOf(" Продукты " to 45.0, "Транспорт" to 20.0)
+            ),
+            manualAllocation = listOf(
+                BudgetCategory(" Продукты ", 50.0, true),
+                BudgetCategory("Транспорт", 50.0, false)
+            )
+        )
+
+        val batch = LegacyRoomMigrationMapper.map(source)
+
+        assertTrue(batch.categories.any { it.name == " Продукты " })
+        assertTrue(batch.periodCategoryPlans.any { it.categoryName == " Продукты " })
+        assertTrue(batch.manualCategoryAllocations.any { it.categoryName == " Продукты " })
+    }
+
+    @Test
+    fun refusesToSilentlyDropAnEmptyHistoricalPeriodPlan() {
+        val source = snapshot(
+            plans = mapOf((periodStart to periodEnd) to emptyMap())
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationMapper.map(source)
+        }
+    }
+
 }
