@@ -1,6 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import java.time.LocalDate
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
@@ -307,6 +308,47 @@ class LegacyRoomMigrationMapperTest {
         assertTrue(intentionallyEmpty.budgetSettings.manualCategoryAllocationSnapshotPresent)
         assertEquals(emptyList<ManualCategoryAllocationEntity>(), intentionallyEmpty.manualCategoryAllocations)
         assertNotEquals(missing.sourceFingerprint, intentionallyEmpty.sourceFingerprint)
+    }
+
+    @Test
+    fun allowsZeroMonthlyBaseIncomeAndStoresItAsZeroKopecks() {
+        val zeroIncome = snapshot(
+            settings = snapshot().settings.copy(monthlyIncomeRubles = 0.0)
+        )
+
+        val batch = LegacyRoomMigrationMapper.map(zeroIncome)
+
+        assertEquals(0L, batch.budgetSettings.baseIncomeMinorUnits)
+    }
+
+    @Test
+    fun rejectsPositiveLegacyAmountsThatRoundDownToZeroKopecks() {
+        val source = snapshot(
+            expenses = listOf(Expense(901L, "Слишком малая сумма", "Прочее", 0.001, "2026-11-10")),
+            incomeEntries = emptyList(),
+            recurringPayments = emptyList(),
+            flexiblePeriods = emptyList(),
+            manualAllocation = null,
+            transfers = emptyList()
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationMapper.map(source)
+        }
+    }
+
+    @Test
+    fun sourceFingerprintIsIndependentOfTheDeviceDefaultLocale() {
+        val originalLocale = Locale.getDefault()
+        try {
+            val rootFingerprint = LegacyRoomMigrationMapper.map(snapshot()).sourceFingerprint
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val turkishFingerprint = LegacyRoomMigrationMapper.map(snapshot()).sourceFingerprint
+
+            assertEquals(rootFingerprint, turkishFingerprint)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
     }
 
 }
