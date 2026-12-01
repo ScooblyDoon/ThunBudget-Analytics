@@ -330,7 +330,7 @@ internal object LegacyRoomMigrationMapper {
             "Ручной снимок распределения содержит повторяющиеся категории."
         }
         source.forEach {
-            require(it.name.isNotBlank() && it.percent.isFinite() && it.percent >= 0.0) {
+            require(it.name.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0) {
                 "Ручной снимок распределения содержит некорректную категорию или долю."
             }
         }
