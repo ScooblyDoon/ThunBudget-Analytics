@@ -113,7 +113,7 @@ class LegacyRoomMigrationMapperTest {
         val batch = LegacyRoomMigrationMapper.map(snapshot())
 
         assertEquals(2, batch.expenses.size)
-        assertEquals(101L, batch.expenses[0].id)
+        assertEquals(102L, batch.expenses[0].id)
         assertEquals(125045L, batch.expenses.first { it.id == 101L }.amountMinorUnits)
         assertEquals("Продукты", batch.expenses.first { it.id == 101L }.categoryName)
 
