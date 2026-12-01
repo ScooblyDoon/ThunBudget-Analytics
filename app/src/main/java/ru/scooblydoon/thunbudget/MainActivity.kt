@@ -58,6 +58,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -1081,6 +1083,11 @@ private fun ThunBudgetApp() {
     var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val screenDataSource = remember(store) { SharedPreferencesBudgetScreenDataSource(store) }
+    val flexiblePeriodWriteDataSource = remember(store) {
+        SharedPreferencesFlexiblePeriodWriteDataSource(store)
+    }
+    val flexiblePeriodWriteMutex = remember { Mutex() }
+    var flexiblePeriodWriteVersion by remember { mutableStateOf(0L) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -3167,7 +3174,37 @@ private fun ThunBudgetApp() {
                 3 -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding)) {
                     FlexiblePeriodsScreen(
                         periods=flexiblePeriods,
-                        onPeriodsChange={ updated -> flexiblePeriods=updated; store.saveFlexiblePeriods(updated) },
+                        onPeriodsChange={ updated ->
+                            val normalized = runCatching { FlexiblePeriodRules.validateSequence(updated) }
+                                .getOrElse { error ->
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "Не удалось проверить гибкие периоды.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    return@FlexiblePeriodsScreen
+                                }
+                            flexiblePeriods = normalized
+                            val writeVersion = ++flexiblePeriodWriteVersion
+                            screenDataScope.launch {
+                                flexiblePeriodWriteMutex.withLock {
+                                    runCatching {
+                                        flexiblePeriodWriteDataSource.save(normalized)
+                                    }.onFailure { error ->
+                                        if (writeVersion == flexiblePeriodWriteVersion) {
+                                            flexiblePeriods = withContext(Dispatchers.IO) {
+                                                store.loadFlexiblePeriods()
+                                            }
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            error.message ?: "Не удалось сохранить гибкие периоды.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        },
                         expenses=expenses,
                         incomeEntries=incomeEntries,
                         categories=categories,

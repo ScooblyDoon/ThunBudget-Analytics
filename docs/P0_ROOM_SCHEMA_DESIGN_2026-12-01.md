@@ -303,4 +303,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - The previous partial resume refresh is removed. Theme, navigation/dashboard order, collapsed UI state, and OS permission state remain outside the financial DTO.
 - `BudgetStore` is still constructed synchronously and the action handlers still perform legacy SharedPreferences reads/writes. This increment moves the main Compose screen's financial hydration to the async source; moving store construction/backup preflight and converting action-handler persistence are separate steps.
 - SharedPreferences remains authoritative. The Room source is gated and is not selected by production. No widget, notification worker, assistant, import/export, or backup caller is switched.
-- SharedPreferences remains authoritative. The Room source is still gated and is not selected by production. No widget, notification worker, assistant, import/export, or backup caller is switched.
+
+
+## 22. Flexible-period writes through the shared persistence contract (2026-12-01)
+
+- Added `FlexiblePeriodWriteDataSource` with two implementations: the active SharedPreferences adapter and a future Room adapter that uses `RoomBudgetRepositoryProvider` and therefore refuses writes until the verified migration marker/settings gate is satisfied.
+- The active Flexible Periods screen now submits writes through the suspend contract. Validation and SharedPreferences persistence, including the existing automatic backup, run on `Dispatchers.IO`; UI state is optimistically updated and serialized writes prevent rapid edits from being persisted out of order.
+- On persistence failure, the latest UI state is restored from the legacy store and the user receives an error message. The existing screen rules (continuous dates, no overlaps/gaps, maximum two touched months) remain the single validation authority.
+- Strengthened `RoomBudgetRepository.replaceFlexiblePeriods` with in-transaction read-back verification. A mismatch aborts the transaction instead of allowing an unverified list to commit.
+- Added SQLite-backed integration coverage for valid replacement, rejected non-contiguous periods without losing the last good sequence, and clearing all flexible periods. CI compiles this instrumentation source; device/emulator execution remains deferred until the end-of-migration acceptance gate.
+- Only flexible-period writes use this contract in this increment. SharedPreferences remains authoritative for production, and no global Room cutover is performed.

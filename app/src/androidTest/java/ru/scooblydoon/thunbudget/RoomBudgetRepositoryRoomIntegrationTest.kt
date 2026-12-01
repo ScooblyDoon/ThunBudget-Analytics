@@ -164,6 +164,63 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         }
     }
 
+
+    @Test
+    fun flexiblePeriodReplacementVerifiesReadbackAndKeepsLastGoodSequenceOnInvalidInput() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            val validPeriods = listOf(
+                FlexiblePeriodDefinition(
+                    id = "part-one",
+                    name = "Первая часть",
+                    start = LocalDate.parse("2026-11-01"),
+                    end = LocalDate.parse("2026-11-15")
+                ),
+                FlexiblePeriodDefinition(
+                    id = "part-two",
+                    name = "Вторая часть",
+                    start = LocalDate.parse("2026-11-16"),
+                    end = LocalDate.parse("2026-11-30")
+                )
+            )
+
+            repository.replaceFlexiblePeriods(validPeriods)
+            assertEquals(
+                FlexiblePeriodRules.validateSequence(validPeriods),
+                repository.readDomainSnapshot().flexiblePeriods
+            )
+
+            val invalidSequence = listOf(
+                validPeriods.first(),
+                FlexiblePeriodDefinition(
+                    id = "part-two",
+                    name = "Вторая часть",
+                    start = LocalDate.parse("2026-11-17"),
+                    end = LocalDate.parse("2026-11-30")
+                )
+            )
+            assertTrue(runCatching {
+                repository.replaceFlexiblePeriods(invalidSequence)
+            }.isFailure)
+            assertEquals(
+                FlexiblePeriodRules.validateSequence(validPeriods),
+                repository.readDomainSnapshot().flexiblePeriods
+            )
+
+            repository.replaceFlexiblePeriods(emptyList())
+            assertTrue(repository.readDomainSnapshot().flexiblePeriods.isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun replacementRemovesRowsThatWereDeletedInTheLegacyCollection() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -726,6 +726,10 @@ internal class RoomBudgetRepository(
             requireMigrationComplete()
             database.flexiblePeriodDao().clear()
             database.flexiblePeriodDao().upsertAll(rows)
+            val actual = database.flexiblePeriodDao().getAll()
+            check(actual.toSet() == rows.toSet()) {
+                "Сверка гибких периодов в Room не совпала. Транзакция будет отменена."
+            }
         }
     }
 
