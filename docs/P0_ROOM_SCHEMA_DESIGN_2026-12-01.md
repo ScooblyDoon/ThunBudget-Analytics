@@ -266,3 +266,15 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - Удаление категории без rename map не переписывает фактические расходы и шаблоны регулярных платежей. Это соответствует текущему поведению legacy CategoryManagerDialog; изменение действующих ссылок требует явного переименования.
 - Проверяется обновление снимка текущего периода для сценария одновременного удаления одной категории и добавления другой. Автоматически рассчитывается категория резерва через BudgetAllocationCalculator.withReserve(), старые планы и manual allocation snapshot сохраняются.
 - Старый метод updateCategoriesAndReconcileRenames() оставлен как совместимый wrapper, чтобы не ломать уже добавленные тесты/переходные адаптеры.
+
+
+## 19. Coroutine-safe lazy Room access gate (2026-12-01)
+
+Added RoomBudgetRepositoryProvider as the single asynchronous entry point for future UI, widget and worker callers.
+
+- Constructing the provider does not open the database. Database creation is deferred until a caller explicitly invokes suspend withReadyRepository from a lifecycle or background coroutine.
+- Database creation, migration-marker verification, initial Room domain snapshot validation and the supplied repository operation execute on Dispatchers.IO by default.
+- The provider caches a repository only after the migration marker is valid, the complete domain snapshot can be decoded, and required budget settings are present. Failed attempts are not cached; the legacy SharedPreferences source remains authoritative.
+- A Mutex and a volatile cache prevent duplicate initialization when a screen, widget and worker attempt first access concurrently.
+- This is infrastructure only. It is not created in Application/Activity, does not alter the manifest, and is not yet called by production screens, widgets, alarms, backup workers or import/export actions.
+- SQLite integration tests check IO-thread execution, singleton initialization, refusal before the migration marker, retry after a verified marker is written, and non-execution of a gated operation.

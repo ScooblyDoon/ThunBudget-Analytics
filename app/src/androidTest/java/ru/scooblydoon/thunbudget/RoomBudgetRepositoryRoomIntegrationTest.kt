@@ -7,6 +7,8 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1053,6 +1055,110 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         } finally {
             database.close()
             safetyDirectory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repositoryProviderRunsOnIoAndCachesOnlyVerifiedRepository() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+
+            val callerThread = Thread.currentThread()
+            val factoryCalls = AtomicInteger(0)
+            val factoryThread = AtomicReference<Thread?>()
+            val blockThread = AtomicReference<Thread?>()
+            val provider = RoomBudgetRepositoryProvider {
+                factoryCalls.incrementAndGet()
+                factoryThread.set(Thread.currentThread())
+                database
+            }
+
+            repeat(2) {
+                provider.withReadyRepository { repository ->
+                    blockThread.set(Thread.currentThread())
+                    assertTrue(repository.isMigrationComplete())
+                }
+            }
+
+            assertEquals(1, factoryCalls.get())
+            assertTrue(factoryThread.get() !== callerThread)
+            assertTrue(blockThread.get() !== callerThread)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun repositoryProviderDoesNotExposeOrCacheRoomBeforeMigrationMarkerExists() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            val factoryCalls = AtomicInteger(0)
+            val provider = RoomBudgetRepositoryProvider {
+                factoryCalls.incrementAndGet()
+                database
+            }
+            var blockExecuted = false
+
+            val rejected = runCatching {
+                provider.withReadyRepository {
+                    blockExecuted = true
+                }
+            }
+            assertTrue(rejected.isFailure)
+            assertTrue(rejected.exceptionOrNull() is IllegalStateException)
+            assertFalse(blockExecuted)
+            assertEquals(1, factoryCalls.get())
+
+            // A later successful migration can make the same provider usable.
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+
+            provider.withReadyRepository {
+                blockExecuted = true
+                assertTrue(it.isMigrationComplete())
+            }
+            assertTrue(blockExecuted)
+            assertEquals(2, factoryCalls.get())
+        } finally {
+            database.close()
         }
     }
 
