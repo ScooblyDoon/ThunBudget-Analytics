@@ -1889,6 +1889,8 @@ private fun ThunBudgetApp() {
     fun launchCategoryWrite(
         updated: List<BudgetCategory>,
         renamedNames: Map<String, String> = emptyMap(),
+        currentPeriodStart: String? = periodStart,
+        currentPeriodEnd: String? = periodEnd,
         onSuccess: (CategoryWriteResult) -> Unit = {}
     ) {
         categories = updated
@@ -1899,8 +1901,8 @@ private fun ThunBudgetApp() {
                     categoryWriteDataSource.save(
                         categories = updated,
                         renamedNames = renamedNames,
-                        currentPeriodStart = periodStart,
-                        currentPeriodEnd = periodEnd
+                        currentPeriodStart = currentPeriodStart,
+                        currentPeriodEnd = currentPeriodEnd
                     )
                 }.onSuccess { result ->
                     if (writeVersion == categoryWriteVersion) {
@@ -4362,34 +4364,39 @@ private fun ThunBudgetApp() {
                     val amount = carryoverAmount
                     if (amount > 0.0 && selectedPeriod == 0) {
                         val transferCategory = "Перенос средств"
-                        if (categories.none { it.name.equals(transferCategory, true) }) {
-                            val updatedCategories = categories + BudgetCategory(transferCategory, 0.0)
-                            store.saveCategories(updatedCategories, periodStart, periodEnd)
-                            categories = updatedCategories
+                        val submitTransfer = {
+                            val transferExpense = Expense(
+                                id = System.currentTimeMillis(),
+                                title = "Перенос остатка во второй отчётный период",
+                                category = transferCategory,
+                                amount = amount,
+                                date = periodEnd
+                            )
+                            val nextStart = secondPeriodStart.toString()
+                            val nextEnd = secondPeriodEnd.toString()
+                            val carryoverEntry = IncomeEntry(
+                                id = java.util.UUID.randomUUID().toString(),
+                                title = "Перенос средств из ${periodStart} — ${periodEnd}",
+                                amount = amount,
+                                date = nextStart,
+                                periodStart = nextStart,
+                                periodEnd = nextEnd,
+                                isCarryover = true,
+                                linkedExpenseId = transferExpense.id
+                            )
+                            launchIncomeWrite(
+                                operation = { it.addCarryover(transferExpense, carryoverEntry) },
+                                onSuccess = { showCarryoverConfirmation = false }
+                            )
                         }
-                        val transferExpense = Expense(
-                            id = System.currentTimeMillis(),
-                            title = "Перенос остатка во второй отчётный период",
-                            category = transferCategory,
-                            amount = amount,
-                            date = periodEnd
-                        )
-                        val nextStart = secondPeriodStart.toString()
-                        val nextEnd = secondPeriodEnd.toString()
-                        val carryoverEntry = IncomeEntry(
-                            id = java.util.UUID.randomUUID().toString(),
-                            title = "Перенос средств из ${periodStart} — ${periodEnd}",
-                            amount = amount,
-                            date = nextStart,
-                            periodStart = nextStart,
-                            periodEnd = nextEnd,
-                            isCarryover = true,
-                            linkedExpenseId = transferExpense.id
-                        )
-                        launchIncomeWrite(
-                            operation = { it.addCarryover(transferExpense, carryoverEntry) },
-                            onSuccess = { showCarryoverConfirmation = false }
-                        )
+                        if (categories.none { it.name.equals(transferCategory, true) }) {
+                            launchCategoryWrite(
+                                categories + BudgetCategory(transferCategory, 0.0),
+                                onSuccess = { submitTransfer() }
+                            )
+                        } else {
+                            submitTransfer()
+                        }
                     } else {
                         showCarryoverConfirmation = false
                     }
@@ -4429,7 +4436,7 @@ private fun ThunBudgetApp() {
                 }
                 launchCategoryWrite(
                     updated = updated,
-                    renamedNames = if (oldCat.name.equals(name, true)) emptyMap() else mapOf(oldCat.name to name),
+                    renamedNames = if (oldCat.name == name) emptyMap() else mapOf(oldCat.name to name),
                     onSuccess = { editingCategory = null }
                 )
             }
@@ -4556,6 +4563,8 @@ private fun ThunBudgetApp() {
         launchCategoryWrite(
             updated = newCats,
             renamedNames = renameMap,
+            currentPeriodStart = start,
+            currentPeriodEnd = end,
             onSuccess = {
                 income=newIncome; savingsGoal=newSavings
                 periodStart=start; periodEnd=end; selectedPeriod=-1
