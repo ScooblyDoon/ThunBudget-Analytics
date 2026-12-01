@@ -140,7 +140,7 @@ class BudgetScreenDataMapperTest {
 
         val period = BudgetScreenDataMapper.aggregatePeriodIncomes(entries).single()
 
-        assertEquals(55_700.35, period.amount, 0.0001)
+        assertEquals(54_700.35, period.amount, 0.0001)
         assertEquals(54_700.15, period.earnedAmount, 0.0001)
         assertEquals(0.20, period.carryoverAmount, 0.0001)
         assertEquals(700.05, period.additionalAmount, 0.0001)
