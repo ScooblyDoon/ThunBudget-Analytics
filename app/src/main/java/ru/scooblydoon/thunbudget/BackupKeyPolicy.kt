@@ -40,7 +40,7 @@ internal object BackupKeyPolicy {
 
     private val integerKeys = setOf("selected_reporting_period")
 
-    fun isSupported(key: String, value: Any): Boolean = when (value) {
+    fun isSupported(key: String, value: Any?): Boolean = when (value) {
         is String -> key in stringKeys
         is Boolean -> key in booleanKeys
         is Int -> key in integerKeys && value in -1..1
@@ -51,6 +51,6 @@ internal object BackupKeyPolicy {
      * Older builds could accidentally export this OS-permission prompt flag.
      * Accept it only as a legacy field to ignore; never copy it to another device.
      */
-    fun isLegacyDeviceOnlyKey(key: String, value: Any): Boolean =
+    fun isLegacyDeviceOnlyKey(key: String, value: Any?): Boolean =
         key == "payment_notification_permission_requested" && value is Boolean
 }
