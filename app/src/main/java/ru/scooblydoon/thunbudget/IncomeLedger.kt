@@ -287,6 +287,22 @@ class IncomeLedgerRepository(private val preferences: SharedPreferences) {
 
     fun load(): List<IncomeEntry> = decodeEntries(preferences.getString(ENTRIES_KEY, "[]") ?: "[]")
 
+    private fun strictLegacyNumber(
+        item: JSONObject,
+        field: String,
+        defaultValue: Double?
+    ): Double {
+        if (!item.has(field)) {
+            return defaultValue
+                ?: throw IllegalArgumentException("В старой сводке отсутствует сумма «$field».")
+        }
+        val raw = item.get(field)
+        require(raw is Number) { "Поле старой сводки «$field» должно быть числом." }
+        val value = raw.toDouble()
+        require(value.isFinite()) { "Поле старой сводки «$field» должно быть конечным числом." }
+        return value
+    }
+
     fun migrateLegacyIfNeeded(): Boolean {
         if (preferences.getBoolean(MIGRATION_KEY, false)) return true
         return runCatching {
@@ -294,12 +310,14 @@ class IncomeLedgerRepository(private val preferences: SharedPreferences) {
             val legacyJson = JSONArray(legacyRaw)
             val legacy = (0 until legacyJson.length()).map { index ->
                 val item = legacyJson.getJSONObject(index)
+                val amount = strictLegacyNumber(item, "amount", null)
                 LegacyPeriodIncome(
                     start = item.getString("start"),
                     end = item.getString("end"),
-                    amount = item.getDouble("amount"),
-                    earnedAmount = item.optDouble("earnedAmount", item.getDouble("amount")),
-                    carryoverAmount = item.optDouble("carryoverAmount", 0.0)
+                    amount = amount,
+                    earnedAmount = strictLegacyNumber(item, "earnedAmount", amount),
+                    carryoverAmount = strictLegacyNumber(item, "carryoverAmount", 0.0),
+                    additionalAmount = strictLegacyNumber(item, "additionalAmount", 0.0)
                 )
             }
             val currentRaw = preferences.getString(ENTRIES_KEY, "[]") ?: "[]"
