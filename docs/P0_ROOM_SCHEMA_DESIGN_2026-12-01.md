@@ -279,3 +279,16 @@ Added RoomBudgetRepositoryProvider as the single asynchronous entry point for fu
 - A Mutex and a volatile cache prevent duplicate initialization when a screen, widget and worker attempt first access concurrently.
 - This is infrastructure only. It is not created in Application/Activity, does not alter the manifest, and is not yet called by production screens, widgets, alarms, backup workers or import/export actions.
 - SQLite integration tests check IO-thread execution, singleton initialization, refusal before the migration marker, retry after a verified marker is written, and non-execution of a gated operation.
+
+
+## 20. Unified main-screen read contract (2026-12-01)
+
+Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read contract for the main screen.
+
+- SharedPreferencesBudgetScreenDataSource reads the current BudgetStore through Dispatchers.IO and preserves legacy income-journal migration/fallback behavior.
+- RoomBudgetScreenDataSource reads one verified RoomBudgetDomainSnapshot through RoomBudgetRepositoryProvider. It cannot run until the migration marker and required settings pass the provider gate.
+- Both sources return the same DTO: expenses, canonical income entries, period income aggregates, categories, historical plans, recurring templates, flexible periods, manual allocation snapshot, redistribution ledger and structured budget settings.
+- Room period-income aggregates are derived from canonical income entries using integer kopecks and converted to the UI Double model only once. Carryover and additional income are reported separately, matching the existing screen model.
+- Device-local UI state (theme, navigation/dashboard order, collapsed sections, OS permission state and undo availability) remains outside the financial snapshot.
+- Added JVM tests for complete Room-to-screen mapping, null-vs-empty manual allocation semantics, settings, and period-income aggregation.
+- This is an adapter seam only. MainActivity, widget, alarm/worker, assistant, import/export and backup callers are not switched. SharedPreferences remains authoritative until the complete write/read caller migration and cutover checks are in place.
