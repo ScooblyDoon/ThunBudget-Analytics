@@ -141,3 +141,27 @@
 Текущая CI-ошибка совпадает с публично описанным несовместимым вызовом `FieldBundle$$serializer` и интерфейса `GeneratedSerializer`: KSP загружает сериализатор Room вместе с runtime Kotlin compiler, поэтому обычный Gradle force сериализации не гарантирует исправление. В официальном стабильном канале AndroidX последняя указанная стабильная ветка Room — 2.8.5; переход на другой major или понижение Kotlin без отдельной проверки не делается.
 
 На этом этапе применяется временный безопасный режим: `@Database(exportSchema = false)`, Room Gradle Plugin/schemaDirectory отключены. Это не отключает генерацию Room entities/DAO и не создаёт/открывает файл `thunbudget.db`. До Room-live этапа необходимо повторно проверить стабильный Room/KSP toolchain, вернуть экспорт схемы и сохранить JSON в Git. Пока экспорт выключен, запрещены AutoMigration и выпуск обновления с изменением версии уже пользовательской Room-базы. Для ручных SQL migrations потребуется отдельный versioned SQLite fixture и тест открытия/валидации базы.
+
+
+
+## 10. Repository layer progress (2026-12-01)
+
+Added `RoomBudgetRepository` as the application-facing persistence boundary.
+
+- Reads all Room collections under one database transaction into a consistent snapshot.
+- Exposes domain adapters for expenses, income entries, categories, historical period plans, recurring payments and completions, flexible periods, manual allocations, and budget redistribution transfers.
+- Replaces each collection atomically; recurring-payment completion rows are removed before their parent templates and inserted only after parent rows.
+- Keeps money in integer kopecks in Room and converts to legacy `Double` only at the existing domain-model boundary.
+- Preserves the distinction between an absent manual allocation snapshot and an intentionally empty snapshot.
+- Blocks normal repository reads/writes until the single verified `shared_preferences_to_room_v1` migration marker exists.
+- Adds JVM mapper tests and SQLite-backed instrumentation tests. CI now compiles Android instrumentation test sources; actual execution on a device remains deferred until the migration is complete, as planned.
+
+**Not yet switched:** `BudgetStore`, widget, assistant, analytics, recurring-payment notifications, Excel import/export and screens still use the legacy SharedPreferences/JSON paths. The repository is intentionally not called by app startup. Running the importer before all write paths are migrated or shadow-synchronized would let the two stores diverge.
+
+### Required order before enabling Room in production
+
+1. Complete backup v2 export/restore while retaining restore compatibility with v1.
+2. Convert every application persistence caller to suspend repository access, including widgets and background workers.
+3. Add a temporary read/write parity mechanism and reconcile legacy and Room snapshots after each controlled step.
+4. Only after all callers use the repository, activate first-start preflight/import behind a UI-blocking migration gate.
+5. Keep SharedPreferences and the verified safety snapshot intact until the first Room-backed release has passed acceptance and rollback checks.
