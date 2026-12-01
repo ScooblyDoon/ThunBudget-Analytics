@@ -469,6 +469,24 @@ internal class BudgetStore(context: Context) {
             require(isBackupSnapshotValid(backupJson)) {
                 "Текущая резервная копия не прошла проверку целостности. Перенос остановлен."
             }
+            require(
+                LegacyRoomMigrationPreflightFingerprint.calculate(prefs.all) ==
+                    sourcePreferencesFingerprint
+            ) {
+                "Данные бюджета изменились при создании резервной копии. Повторите preflight."
+            }
+
+            // Persist and verify the exact JSON backup before decoding any
+            // source models. This is the rollback point for the later Room write.
+            val safetyStore = LegacyRoomMigrationSafetySnapshotStore(
+                directory = File(appContext.filesDir, "migration-safety"),
+                isValidBackupSnapshot = ::isBackupSnapshotValid
+            )
+            val safetySnapshot = safetyStore.save(
+                backupJson = backupJson,
+                sourceFingerprint = sourcePreferencesFingerprint,
+                createdAtEpochMillis = System.currentTimeMillis()
+            )
 
             val migrationCompleted =
                 sourcePreferences[IncomeLedgerRepository.MIGRATION_KEY] as? Boolean ?: false
@@ -515,33 +533,16 @@ internal class BudgetStore(context: Context) {
             )
             val batch = LegacyRoomMigrationMapper.map(source)
 
-            // SharedPreferences can be edited by another thread while the
-            // models are being read. Refuse a mixed snapshot instead of
-            // importing rows assembled from different source states.
+            // Refuse a mixed snapshot if SharedPreferences changed while the
+            // source models were being decoded.
             require(
                 LegacyRoomMigrationPreflightFingerprint.calculate(prefs.all) ==
                     sourcePreferencesFingerprint
             ) {
                 "Данные бюджета изменились во время проверки. Повторите preflight."
             }
-
-            val safetyStore = LegacyRoomMigrationSafetySnapshotStore(
-                directory = File(appContext.filesDir, "migration-safety"),
-                isValidBackupSnapshot = ::isBackupSnapshotValid
-            )
-            val safetySnapshot = safetyStore.save(
-                backupJson = backupJson,
-                sourceFingerprint = batch.sourceFingerprint,
-                createdAtEpochMillis = System.currentTimeMillis()
-            )
             require(safetyStore.read(safetySnapshot) == backupJson) {
                 "Не удалось подтвердить защитную копию перед Room-переносом."
-            }
-            require(
-                LegacyRoomMigrationPreflightFingerprint.calculate(prefs.all) ==
-                    sourcePreferencesFingerprint
-            ) {
-                "Данные бюджета изменились во время сохранения защитной копии. Room-импорт не выполнялся."
             }
 
             LegacyRoomMigrationPreflightResult(
