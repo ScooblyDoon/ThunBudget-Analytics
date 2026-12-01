@@ -1,6 +1,5 @@
 package ru.scooblydoon.thunbudget
 
-import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -110,11 +109,13 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun importsAllRowsAndWritesMarkerOnlyAfterSuccessfulReconciliation() = runBlocking {
+    fun importsAllRowsAndWritesMarkerOnlyAfterSuccessfulReconciliation() {
         val batch = batch()
         val store = FakeStore()
 
-        val result = LegacyRoomMigrationImporter(store).import(batch, completedAtEpochMillis = 1234L)
+        val result = runBlocking {
+            LegacyRoomMigrationImporter(store).import(batch, completedAtEpochMillis = 1234L)
+        }
 
         assertEquals(LegacyRoomMigrationImportResult.IMPORTED, result)
         assertTrue(store.snapshot.matches(batch))
@@ -125,13 +126,19 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun repeatedImportWithSameFingerprintIsAnIdempotentNoOp() = runBlocking {
+    fun repeatedImportWithSameFingerprintIsAnIdempotentNoOp() {
         val batch = batch()
         val store = FakeStore()
         val importer = LegacyRoomMigrationImporter(store)
 
-        assertEquals(LegacyRoomMigrationImportResult.IMPORTED, importer.import(batch, 1234L))
-        assertEquals(LegacyRoomMigrationImportResult.ALREADY_IMPORTED, importer.import(batch, 9999L))
+        assertEquals(
+            LegacyRoomMigrationImportResult.IMPORTED,
+            runBlocking { importer.import(batch, 1234L) }
+        )
+        assertEquals(
+            LegacyRoomMigrationImportResult.ALREADY_IMPORTED,
+            runBlocking { importer.import(batch, 9999L) }
+        )
 
         assertEquals(1, store.insertBatchCalls)
         assertEquals(1, store.insertMarkerCalls)
@@ -139,11 +146,11 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun refusesAConflictingSourceFingerprintWithoutOverwritingExistingRows() = runBlocking {
+    fun refusesAConflictingSourceFingerprintWithoutOverwritingExistingRows() {
         val batch = batch()
         val store = FakeStore()
         val importer = LegacyRoomMigrationImporter(store)
-        importer.import(batch, 1234L)
+        runBlocking { importer.import(batch, 1234L) }
         val before = store.snapshot
         val differentSource = batch.copy(sourceFingerprint = "c".repeat(64))
 
@@ -156,7 +163,7 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun refusesToImportIntoANonEmptyDatabaseWithoutItsMarker() = runBlocking {
+    fun refusesToImportIntoANonEmptyDatabaseWithoutItsMarker() {
         val batch = batch()
         val initial = LegacyRoomDatabaseSnapshot(
             categories = listOf(CategoryEntity("Existing", 100.0, false))
@@ -173,7 +180,7 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun mismatchedReadBackRollsBackAndNeverWritesTheMarker() = runBlocking {
+    fun mismatchedReadBackRollsBackAndNeverWritesTheMarker() {
         val batch = batch()
         val store = FakeStore().apply { corruptReadBack = true }
 
@@ -187,7 +194,7 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun partialTableWriteFailureRollsBackTheWholeTransaction() = runBlocking {
+    fun partialTableWriteFailureRollsBackTheWholeTransaction() {
         val batch = batch()
         val store = FakeStore().apply { failAfterPartialBatchWrite = true }
 
@@ -200,7 +207,7 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun markerWriteFailureRollsBackRowsAndMarkerTogether() = runBlocking {
+    fun markerWriteFailureRollsBackRowsAndMarkerTogether() {
         val batch = batch()
         val store = FakeStore().apply { failMarkerWrite = true }
 
@@ -213,7 +220,7 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun refusesAnExistingMarkerWhenItsRowsNoLongerMatchTheSource() = runBlocking {
+    fun refusesAnExistingMarkerWhenItsRowsNoLongerMatchTheSource() {
         val batch = batch()
         val tampered = LegacyRoomDatabaseSnapshot(
             expenses = batch.expenses.map { it.copy(amountMinorUnits = it.amountMinorUnits + 1L) },
@@ -239,7 +246,7 @@ class LegacyRoomMigrationImporterTest {
     }
 
     @Test
-    fun rejectsMalformedFingerprintBeforeEnteringTransaction() = runBlocking {
+    fun rejectsMalformedFingerprintBeforeEnteringTransaction() {
         val store = FakeStore()
         val invalid = batch().copy(sourceFingerprint = "not-a-sha256")
 
