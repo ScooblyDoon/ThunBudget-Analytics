@@ -543,25 +543,6 @@ internal class BudgetStore(context: Context) {
             val sourcePreferencesFingerprint =
                 LegacyRoomMigrationPreflightFingerprint.calculate(sourcePreferences)
 
-            val incomeEntriesRaw = sourcePreferences[IncomeLedgerRepository.ENTRIES_KEY] as? String
-                ?: throw IllegalArgumentException("Канонический журнал доходов отсутствует.")
-            LegacyRoomMigrationRawValidator.validateIncomeEntryRows(
-                migrationJsonObjectRows(incomeEntriesRaw, IncomeLedgerRepository.ENTRIES_KEY)
-            )
-            val recurringPaymentsRaw = sourcePreferences["recurring_payments_v1"] as? String ?: "[]"
-            LegacyRoomMigrationRawValidator.validateRecurringPaymentRows(
-                migrationJsonObjectRows(recurringPaymentsRaw, "recurring_payments_v1")
-            )
-            val reportingFirstStartDay = migrationReportingDay(
-                sourcePreferences, "reporting_first_start_day", 9
-            )
-            val reportingFirstEndDay = migrationReportingDay(
-                sourcePreferences, "reporting_first_end_day", 23
-            )
-            LegacyRoomMigrationRawValidator.validateReportingPeriodDays(
-                reportingFirstStartDay, reportingFirstEndDay
-            )
-
             val backupJson = exportBackup()
             require(isBackupSnapshotValid(backupJson)) {
                 "Текущая резервная копия не прошла проверку целостности. Перенос остановлен."
@@ -587,6 +568,28 @@ internal class BudgetStore(context: Context) {
 
             val migrationCompleted =
                 sourcePreferences[IncomeLedgerRepository.MIGRATION_KEY] as? Boolean ?: false
+
+            // Persist the validated backup above before parsing legacy JSON
+            // that may contain malformed optional flags or completion arrays.
+            val incomeEntriesRaw = sourcePreferences[IncomeLedgerRepository.ENTRIES_KEY] as? String
+                ?: throw IllegalArgumentException("Канонический журнал доходов отсутствует.")
+            LegacyRoomMigrationRawValidator.validateIncomeEntryRows(
+                migrationJsonObjectRows(incomeEntriesRaw, IncomeLedgerRepository.ENTRIES_KEY)
+            )
+            val recurringPaymentsRaw = sourcePreferences["recurring_payments_v1"] as? String ?: "[]"
+            LegacyRoomMigrationRawValidator.validateRecurringPaymentRows(
+                migrationJsonObjectRows(recurringPaymentsRaw, "recurring_payments_v1")
+            )
+            val reportingFirstStartDay = migrationReportingDay(
+                sourcePreferences, "reporting_first_start_day", 9
+            )
+            val reportingFirstEndDay = migrationReportingDay(
+                sourcePreferences, "reporting_first_end_day", 23
+            )
+            LegacyRoomMigrationRawValidator.validateReportingPeriodDays(
+                reportingFirstStartDay, reportingFirstEndDay
+            )
+
             require(migrationCompleted) {
                 "Сначала необходимо завершить существующий перенос legacy-журнала доходов."
             }
