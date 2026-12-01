@@ -467,7 +467,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 confirmed?.expense
             )
             assertTrue(confirmed?.payment?.completedMonths?.contains("2026-11") == true)
-            assertEquals(8_905L, database.expenseDao().getById(1081L)?.amountMinorUnits)
+            assertEquals(89_050L, database.expenseDao().getById(1081L)?.amountMinorUnits)
             assertEquals(
                 RecurringPaymentCompletionEntity(payment.id, "2026-11"),
                 database.recurringPaymentCompletionDao().get(payment.id, "2026-11")
