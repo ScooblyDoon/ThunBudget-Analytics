@@ -164,7 +164,10 @@ object IncomeLedgerMigration {
                     val take = minOf(candidateAmount, reclassifyNeeded)
                     if (take == candidateAmount) {
                         // Retain the old ID and all descriptive data.
-                        result[candidateIndex] = candidate.copy(isAdditional = true)
+                        result[candidateIndex] = candidate.copy(
+                            title = "Дополнительные поступления старого периода",
+                            isAdditional = true
+                        )
                     } else {
                         // Keep the remaining base-income part under its old ID
                         // and represent the additional part as a new dated row.
@@ -306,22 +309,37 @@ class IncomeLedgerRepository(private val preferences: SharedPreferences) {
     fun migrateLegacyIfNeeded(): Boolean {
         if (preferences.getBoolean(MIGRATION_KEY, false)) return true
         return runCatching {
+            // Decode the canonical journal first. Older period summaries may
+            // predate the additionalAmount mirror field even though their
+            // canonical rows already identify voice receipts as additional.
+            val currentRaw = preferences.getString(ENTRIES_KEY, "[]") ?: "[]"
+            val current = decodeEntries(currentRaw)
             val legacyRaw = preferences.getString(LEGACY_KEY, "[]") ?: "[]"
             val legacyJson = JSONArray(legacyRaw)
             val legacy = (0 until legacyJson.length()).map { index ->
                 val item = legacyJson.getJSONObject(index)
+                val start = item.getString("start")
+                val end = item.getString("end")
                 val amount = strictLegacyNumber(item, "amount", null)
+                val additionalFallbackMinorUnits = current
+                    .asSequence()
+                    .filter { it.periodStart == start && it.periodEnd == end && it.isAdditional }
+                    .fold(0L) { total, entry ->
+                        Math.addExact(total, Money.fromLegacyRubles(entry.amount).minorUnits)
+                    }
                 LegacyPeriodIncome(
-                    start = item.getString("start"),
-                    end = item.getString("end"),
+                    start = start,
+                    end = end,
                     amount = amount,
                     earnedAmount = strictLegacyNumber(item, "earnedAmount", amount),
                     carryoverAmount = strictLegacyNumber(item, "carryoverAmount", 0.0),
-                    additionalAmount = strictLegacyNumber(item, "additionalAmount", 0.0)
+                    additionalAmount = strictLegacyNumber(
+                        item,
+                        "additionalAmount",
+                        Money(additionalFallbackMinorUnits).toLegacyRubles()
+                    )
                 )
             }
-            val currentRaw = preferences.getString(ENTRIES_KEY, "[]") ?: "[]"
-            val current = decodeEntries(currentRaw)
             val migrated = IncomeLedgerMigration.migrate(legacy, current)
             val editor = preferences.edit()
                 .putString(ENTRIES_KEY, encodeEntries(migrated))
