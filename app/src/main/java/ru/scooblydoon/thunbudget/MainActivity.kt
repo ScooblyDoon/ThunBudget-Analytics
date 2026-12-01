@@ -1897,7 +1897,7 @@ private fun ThunBudgetApp() {
         renamedNames: Map<String, String> = emptyMap(),
         currentPeriodStart: String? = periodStart,
         currentPeriodEnd: String? = periodEnd,
-        manualAllocationSnapshot: List<BudgetCategory>? = null,
+        manualAllocationBaseline: List<BudgetCategory>? = null,
         onSuccess: (CategoryWriteResult) -> Unit = {}
     ) {
         categories = updated
@@ -1910,7 +1910,7 @@ private fun ThunBudgetApp() {
                         renamedNames = renamedNames,
                         currentPeriodStart = currentPeriodStart,
                         currentPeriodEnd = currentPeriodEnd,
-                        manualAllocationSnapshot = manualAllocationSnapshot
+                        manualAllocationSnapshot = manualAllocationBaseline
                     )
                 }.onSuccess { result ->
                     if (writeVersion == categoryWriteVersion) {
@@ -4246,7 +4246,7 @@ private fun ThunBudgetApp() {
             onSave = { updated ->
                 launchCategoryWrite(
                     updated = updated,
-                    manualAllocationSnapshot = categories,
+                    manualAllocationBaseline = categories,
                     onSuccess = { showAllocationDialog = false }
                 )
             }
@@ -4266,7 +4266,7 @@ private fun ThunBudgetApp() {
             onSave = { updated ->
                 launchCategoryWrite(
                     updated = updated,
-                    manualAllocationSnapshot = categories,
+                    manualAllocationBaseline = categories,
                     onSuccess = { showDynamicAllocationDialog = false }
                 )
             }
