@@ -66,12 +66,21 @@ internal class RoomBudgetRepository(
         )
     }
 
-    suspend fun readDomainSnapshot(): RoomBudgetDomainSnapshot =
-        RoomBudgetDomainMapper.toDomain(readSnapshot())
+    suspend fun migrationMarker(): LegacyMigrationMarkerEntity? =
+        database.legacyMigrationMarkerDao().get(LegacyRoomMigrationMapper.MIGRATION_KEY)
+
+    suspend fun isMigrationComplete(): Boolean = migrationMarker() != null
+
+    suspend fun readDomainSnapshot(): RoomBudgetDomainSnapshot {
+        val snapshot = readSnapshot()
+        requireCompletedMigration(snapshot)
+        return RoomBudgetDomainMapper.toDomain(snapshot)
+    }
 
     suspend fun replaceExpenses(items: List<Expense>) {
         val rows = RoomBudgetDomainMapper.toExpenseEntities(items)
         database.withTransaction {
+            requireMigrationComplete()
             database.expenseDao().clear()
             database.expenseDao().upsertAll(rows)
         }
@@ -80,6 +89,7 @@ internal class RoomBudgetRepository(
     suspend fun replaceIncomeEntries(items: List<IncomeEntry>) {
         val rows = RoomBudgetDomainMapper.toIncomeEntities(items)
         database.withTransaction {
+            requireMigrationComplete()
             database.incomeEntryDao().clear()
             database.incomeEntryDao().upsertAll(rows)
         }
@@ -88,6 +98,7 @@ internal class RoomBudgetRepository(
     suspend fun replaceCategories(items: List<BudgetCategory>) {
         val rows = RoomBudgetDomainMapper.toCategoryEntities(items)
         database.withTransaction {
+            requireMigrationComplete()
             database.categoryDao().clear()
             database.categoryDao().upsertAll(rows)
         }
@@ -98,6 +109,7 @@ internal class RoomBudgetRepository(
     ) {
         val rows = RoomBudgetDomainMapper.toPeriodCategoryPlanEntities(plans)
         database.withTransaction {
+            requireMigrationComplete()
             database.periodCategoryPlanDao().clear()
             database.periodCategoryPlanDao().upsertAll(rows)
         }
@@ -106,6 +118,7 @@ internal class RoomBudgetRepository(
     suspend fun replaceRecurringPayments(items: List<RecurringPayment>) {
         val (payments, completions) = RoomBudgetDomainMapper.toRecurringPaymentTables(items)
         database.withTransaction {
+            requireMigrationComplete()
             // Child confirmation rows must be deleted before their parent rows.
             database.recurringPaymentCompletionDao().clear()
             database.recurringPaymentDao().clear()
@@ -117,6 +130,7 @@ internal class RoomBudgetRepository(
     suspend fun replaceFlexiblePeriods(items: List<FlexiblePeriodDefinition>) {
         val rows = RoomBudgetDomainMapper.toFlexiblePeriodEntities(items)
         database.withTransaction {
+            requireMigrationComplete()
             database.flexiblePeriodDao().clear()
             database.flexiblePeriodDao().upsertAll(rows)
         }
@@ -130,9 +144,13 @@ internal class RoomBudgetRepository(
     suspend fun replaceManualCategoryAllocations(items: List<BudgetCategory>?) {
         val rows = RoomBudgetDomainMapper.toManualAllocationEntities(items)
         database.withTransaction {
+            requireMigrationComplete()
             database.manualCategoryAllocationDao().clear()
             database.manualCategoryAllocationDao().upsertAll(rows)
             val settings = database.budgetSettingsDao().get(BudgetSettingsEntity.SINGLETON_ID)
+            require(settings != null || items == null) {
+                "Сначала необходимо сохранить основные настройки бюджета."
+            }
             if (settings != null) {
                 database.budgetSettingsDao().upsert(
                     settings.copy(manualCategoryAllocationSnapshotPresent = items != null)
@@ -146,6 +164,7 @@ internal class RoomBudgetRepository(
     ) {
         val rows = RoomBudgetDomainMapper.toBudgetRedistributionTransferEntities(items)
         database.withTransaction {
+            requireMigrationComplete()
             database.budgetRedistributionTransferDao().clear()
             database.budgetRedistributionTransferDao().upsertAll(rows)
         }
@@ -155,25 +174,95 @@ internal class RoomBudgetRepository(
         require(settings.settingsId == BudgetSettingsEntity.SINGLETON_ID) {
             "Настройки бюджета должны использовать единственную системную запись."
         }
-        database.budgetSettingsDao().upsert(settings)
+        validateBudgetSettings(settings)
+        database.withTransaction {
+            requireMigrationComplete()
+            database.budgetSettingsDao().upsert(settings)
+        }
     }
 
     suspend fun deleteExpense(id: Long) {
+        requireMigrationComplete()
         database.expenseDao().deleteById(id)
     }
 
     suspend fun deleteIncomeEntry(id: String) {
+        requireMigrationComplete()
         database.incomeEntryDao().deleteById(id)
     }
 
     suspend fun periodIncomeMinorUnits(start: String, end: String): Long {
-        LocalDate.parse(start)
-        LocalDate.parse(end).also { require(!it.isBefore(LocalDate.parse(start))) }
+        val startDate = LocalDate.parse(start)
+        val endDate = LocalDate.parse(end)
+        require(!endDate.isBefore(startDate))
+        requireMigrationComplete()
         return database.incomeEntryDao().sumMinorUnitsForPeriod(start, end)
     }
 
-    suspend fun categoryExpenseMinorUnits(categoryName: String): Long =
-        database.expenseDao().sumMinorUnitsForCategory(categoryName)
+    suspend fun categoryExpenseMinorUnits(categoryName: String): Long {
+        requireMigrationComplete()
+        return database.expenseDao().sumMinorUnitsForCategory(categoryName)
+    }
+
+    private suspend fun requireMigrationComplete() {
+        val marker = migrationMarker()
+        check(marker != null) {
+            "Room пока не содержит подтверждённый перенос пользовательских данных."
+        }
+        check(marker.sourceFingerprint.matches(Regex("^[0-9a-f]{64}$")) &&
+            marker.completedAtEpochMillis >= 0L) {
+            "Маркер Room-миграции повреждён. Доступ к данным остановлен."
+        }
+    }
+
+    private fun requireCompletedMigration(snapshot: RoomBudgetSnapshot) {
+        check(snapshot.migrationMarkers.size == 1) {
+            "Room не содержит единственный подтверждённый маркер миграции."
+        }
+        val marker = snapshot.migrationMarkers.single()
+        check(
+            marker.migrationKey == LegacyRoomMigrationMapper.MIGRATION_KEY &&
+                marker.sourceFingerprint.matches(Regex("^[0-9a-f]{64}$")) &&
+                marker.completedAtEpochMillis >= 0L
+        ) {
+            "Маркер Room-миграции повреждён. Доступ к данным остановлен."
+        }
+    }
+
+    private fun validateBudgetSettings(settings: BudgetSettingsEntity) {
+        require(settings.baseIncomeMinorUnits == null || settings.baseIncomeMinorUnits > 0L) {
+            "Базовый доход должен быть положительной суммой."
+        }
+        require(
+            settings.savingsGoalPercent == null ||
+                (settings.savingsGoalPercent.isFinite() && settings.savingsGoalPercent in 0.0..100.0)
+        ) {
+            "Процент цели накоплений должен находиться в диапазоне 0–100."
+        }
+        val startDay = settings.reportingFirstStartDay
+        val endDay = settings.reportingFirstEndDay
+        require((startDay == null) == (endDay == null)) {
+            "Границы первого отчётного окна должны быть заданы одновременно."
+        }
+        if (startDay != null && endDay != null) {
+            require(startDay in 1..31 && endDay in startDay..31) {
+                "Некорректные границы отчётного окна."
+            }
+        }
+        val periodStart = settings.currentPeriodStartIso
+        val periodEnd = settings.currentPeriodEndIso
+        require((periodStart == null) == (periodEnd == null)) {
+            "Границы текущего отчётного периода должны быть заданы одновременно."
+        }
+        if (periodStart != null && periodEnd != null) {
+            require(!LocalDate.parse(periodEnd).isBefore(LocalDate.parse(periodStart))) {
+                "Окончание отчётного периода раньше его начала."
+            }
+        }
+        require(settings.selectedReportingPeriod == null || settings.selectedReportingPeriod in -1..1) {
+            "Некорректный индекс выбранного отчётного периода."
+        }
+    }
 }
 
 internal object RoomBudgetDomainMapper {
