@@ -623,7 +623,8 @@ internal class BudgetStore(context: Context) {
         planEnd: String? = null,
         manualAllocationSnapshot: List<BudgetCategory>? = null,
         budgetSettings: BudgetSettingsMutation? = null,
-        preserveExactShares: Boolean = false
+        preserveExactShares: Boolean = false,
+        expensesOverride: List<Expense>? = null
     ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
         require((planStart == null) == (planEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."
@@ -737,10 +738,11 @@ internal class BudgetStore(context: Context) {
         }
 
         val renameRequested = renameByOldName.isNotEmpty()
-        val updatedExpenses = if (renameRequested) loadExpenses().map { expense ->
+        val expenseBase = expensesOverride ?: if (renameRequested) loadExpenses() else null
+        val updatedExpenses = expenseBase?.map { expense ->
             val category = renamedCategoryName(expense.category)
             if (category == expense.category) expense else expense.copy(category = category)
-        } else null
+        }
 
         val updatedRecurring = if (renameRequested) loadRecurringPayments().map { payment ->
             val category = renamedCategoryName(payment.category)
@@ -1968,6 +1970,7 @@ private fun ThunBudgetApp() {
         manualAllocationBaseline: List<BudgetCategory>? = null,
         budgetSettings: BudgetSettingsMutation? = null,
         preserveExactShares: Boolean = false,
+        expenseCollectionOverride: List<Expense>? = null,
         onSuccess: (CategoryWriteResult) -> Unit = {}
     ) {
         categories = updated
@@ -1982,7 +1985,8 @@ private fun ThunBudgetApp() {
                         currentPeriodEnd = currentPeriodEnd,
                         manualAllocationSnapshot = manualAllocationBaseline,
                         budgetSettings = budgetSettings,
-                        preserveExactShares = preserveExactShares
+                        preserveExactShares = preserveExactShares,
+                        expenseCollectionOverride = expenseCollectionOverride
                     )
                 }.onSuccess { result ->
                     if (writeVersion == categoryWriteVersion) {
@@ -2880,23 +2884,42 @@ private fun ThunBudgetApp() {
     }
     val excelImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            backupMessage = runCatching {
-                val imported = XlsxImporter.readExpenses({ selected -> context.contentResolver.openInputStream(selected) }, uri)
-                val existing = expenses.map { "${it.date}| ${it.title.trim().lowercase(Locale.ROOT)}|${it.category.trim().lowercase(Locale.ROOT)}|${it.amount}" }.toSet()
-                val fresh = imported.filterNot { "${it.date}| ${it.title.trim().lowercase(Locale.ROOT)}|${it.category.trim().lowercase(Locale.ROOT)}|${it.amount}" in existing }
-                if (fresh.isNotEmpty()) {
-                    store.prepareUndoSnapshot()
-                    canUndo = true
-                    val newCategoryNames = fresh.map { it.category }.distinct().filterNot { name -> categories.any { it.name.equals(name, true) } }
-                    if (newCategoryNames.isNotEmpty()) {
-                        categories = categories + newCategoryNames.map { BudgetCategory(it, 0.0) }
-                        store.saveCategories(categories, periodStart, periodEnd); categories=store.loadCategories()
+            screenDataScope.launch {
+                runCatching {
+                    val imported = withContext(Dispatchers.IO) {
+                        XlsxImporter.readExpenses(
+                            { selected -> context.contentResolver.openInputStream(selected) },
+                            uri
+                        )
                     }
-                    expenses = (expenses + fresh).distinctBy { it.id }.sortedByDescending { it.date }
-                    store.saveExpenses(expenses)
+                    val existing = expenses.map {
+                        "${it.date}| ${it.title.trim().lowercase(Locale.ROOT)}|${it.category.trim().lowercase(Locale.ROOT)}|${it.amount}"
+                    }.toSet()
+                    val fresh = imported.filterNot {
+                        "${it.date}| ${it.title.trim().lowercase(Locale.ROOT)}|${it.category.trim().lowercase(Locale.ROOT)}|${it.amount}" in existing
+                    }
+                    if (fresh.isEmpty()) {
+                        backupMessage = "Импортировано операций: 0. Пропущено повторов: ${imported.size}."
+                    } else {
+                        val newCategoryNames = fresh.map { it.category }.distinct()
+                            .filterNot { name -> categories.any { it.name.equals(name, true) } }
+                        val updatedCategories = categories +
+                            newCategoryNames.map { BudgetCategory(it, 0.0) }
+                        val updatedExpenses = (expenses + fresh)
+                            .distinctBy { it.id }
+                            .sortedByDescending { it.date }
+                        launchCategoryWrite(
+                            updated = updatedCategories,
+                            expenseCollectionOverride = updatedExpenses,
+                            onSuccess = {
+                                backupMessage = "Импортировано операций: ${fresh.size}. Пропущено повторов: ${imported.size - fresh.size}."
+                            }
+                        )
+                    }
+                }.onFailure { error ->
+                    backupMessage = "Не удалось импортировать Excel: ${error.message ?: "проверь формат файла"}"
                 }
-                "Импортировано операций: ${fresh.size}. Пропущено повторов: ${imported.size - fresh.size}."
-            }.getOrElse { "Не удалось импортировать Excel: ${it.message ?: "проверь формат файла"}" }
+            }
         }
     }
     var externalBackupFolder by remember { mutableStateOf(store.externalBackupFolder()) }
@@ -3146,8 +3169,42 @@ private fun ThunBudgetApp() {
                                 ) { Text(if (showPeriodDetails) "Отчётный период ▲" else "Отчётный период ▼") }
                                 if (showPeriodDetails) {
                                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                                        SegmentedButton(selected=selectedPeriod==0,onClick={selectedPeriod=0;store.saveSelectedPeriod(0);periodStart=firstPeriodStart.toString();periodEnd=firstPeriodEnd.toString();store.savePeriod(periodStart,periodEnd)},shape=SegmentedButtonDefaults.itemShape(0,2)) { Text("$firstPeriodStartDay–$firstPeriodEndDay") }
-                                        SegmentedButton(selected=selectedPeriod==1,onClick={selectedPeriod=1;store.saveSelectedPeriod(1);periodStart=secondPeriodStart.toString();periodEnd=secondPeriodEnd.toString();store.savePeriod(periodStart,periodEnd)},shape=SegmentedButtonDefaults.itemShape(1,2)) { Text("${secondPeriodStart.dayOfMonth}–${secondPeriodEnd.dayOfMonth}") }
+                                        SegmentedButton(
+                                            selected = selectedPeriod == 0,
+                                            onClick = {
+                                                val start = firstPeriodStart.toString()
+                                                val end = firstPeriodEnd.toString()
+                                                launchCategoryWrite(
+                                                    updated = categories,
+                                                    currentPeriodStart = start,
+                                                    currentPeriodEnd = end,
+                                                    budgetSettings = currentBudgetSettingsMutation(
+                                                        currentPeriodStart = start,
+                                                        currentPeriodEnd = end,
+                                                        selectedReportingPeriod = 0
+                                                    )
+                                                )
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(0, 2)
+                                        ) { Text("$firstPeriodStartDay–$firstPeriodEndDay") }
+                                        SegmentedButton(
+                                            selected = selectedPeriod == 1,
+                                            onClick = {
+                                                val start = secondPeriodStart.toString()
+                                                val end = secondPeriodEnd.toString()
+                                                launchCategoryWrite(
+                                                    updated = categories,
+                                                    currentPeriodStart = start,
+                                                    currentPeriodEnd = end,
+                                                    budgetSettings = currentBudgetSettingsMutation(
+                                                        currentPeriodStart = start,
+                                                        currentPeriodEnd = end,
+                                                        selectedReportingPeriod = 1
+                                                    )
+                                                )
+                                            },
+                                            shape = SegmentedButtonDefaults.itemShape(1, 2)
+                                        ) { Text("${secondPeriodStart.dayOfMonth}–${secondPeriodEnd.dayOfMonth}") }
                                     }
                                     TextButton(onClick={showPeriodEditor=true},modifier=Modifier.fillMaxWidth()) { Text("Изменить отчётный период вручную") }
                                     Text("${LocalDate.parse(periodStart).format(formatter)} — ${LocalDate.parse(periodEnd).format(formatter)}",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -4520,7 +4577,17 @@ private fun ThunBudgetApp() {
         )
     }
     if(showPeriodEditor) PeriodEditorDialog(periodStart,periodEnd,onDismiss={showPeriodEditor=false},onSave={from,to->
-        periodStart=from; periodEnd=to; store.savePeriod(from,to); selectedPeriod=-1; store.saveSelectedPeriod(-1); showPeriodEditor=false
+        launchCategoryWrite(
+            updated = categories,
+            currentPeriodStart = from,
+            currentPeriodEnd = to,
+            budgetSettings = currentBudgetSettingsMutation(
+                currentPeriodStart = from,
+                currentPeriodEnd = to,
+                selectedReportingPeriod = -1
+            ),
+            onSuccess = { showPeriodEditor = false }
+        )
     })
     if (showCategoryManager) CategoryManagerDialog(
         categories = categories,

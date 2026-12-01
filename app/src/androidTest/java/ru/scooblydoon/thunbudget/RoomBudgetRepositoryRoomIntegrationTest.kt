@@ -270,7 +270,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
 
     @Test
-    fun categoryConfigurationUpdatesBudgetSettingsAndManualBaselineAtomically() = runBlocking {
+    fun categoryConfigurationUpdatesSettingsBaselineAndImportedExpensesAtomically() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
             context,
@@ -302,12 +302,20 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 BudgetCategory("Продукты", 45.0),
                 BudgetCategory("Транспорт", 55.0)
             )
+            val importedExpense = Expense(
+                id = 7601L,
+                title = "Импорт из Excel",
+                category = "Транспорт",
+                amount = 125.50,
+                date = "2026-11-18"
+            )
 
             val updated = repository.saveCategoryConfiguration(
                 items = categories,
                 currentPeriodStart = "2026-11-10",
                 currentPeriodEnd = "2026-11-24",
                 manualAllocationSnapshot = manualBaseline,
+                expensesOverride = listOf(importedExpense),
                 budgetSettings = BudgetSettingsMutation(
                     monthlyIncome = 120_000.0,
                     savingsGoalPercent = 15.0,
@@ -323,6 +331,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             assertEquals(categories, updated.categories)
             assertEquals(manualBaseline, updated.manualCategoryAllocations)
+            assertEquals(listOf(importedExpense), updated.expenses)
             assertEquals(12_000_000L, updated.budgetSettings?.baseIncomeMinorUnits ?: 0L)
             assertEquals(15.0, updated.budgetSettings?.savingsGoalPercent ?: -1.0, 0.0001)
             assertEquals(10, updated.budgetSettings?.reportingFirstStartDay)

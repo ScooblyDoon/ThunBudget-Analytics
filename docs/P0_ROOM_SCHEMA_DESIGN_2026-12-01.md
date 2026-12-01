@@ -362,3 +362,11 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - SharedPreferences uses one editor commit; Room applies categories, manual baseline, period plan and BudgetSettingsEntity through a single `updateDomainSnapshot` transaction.
 - The undo snapshot now preserves typed Boolean and integer preferences as well as strings, including reporting-window bounds, selected period and the two automatic-allocation flags.
 - Added SQLite integration coverage for settings + category + manual baseline consistency and exact-share restoration. Device/emulator execution remains part of final acceptance after migration.
+
+## 28. Compound Excel import and reporting-period selection writes (2026-12-02)
+
+- Extended the category/configuration transaction with an optional replacement expense collection. Excel imports can add missing categories and imported expenses together; the Room repository applies both inside one domain-snapshot transaction, while the active SharedPreferences adapter uses one editor commit.
+- Excel file parsing now runs on `Dispatchers.IO`. Duplicate operations are still filtered before the transaction, and the UI message is shown only after the combined write succeeds.
+- The two standard reporting-period selectors and manual period editor now persist current bounds and selected-period state through the structured budget settings contract, removing paired synchronous `savePeriod` / `saveSelectedPeriod` writes from those direct UI actions.
+- Added SQLite coverage proving that imported expenses, category configuration, budget settings and manual allocation baseline are visible together after one Room transaction.
+- Backup restore, undo, reset and the automatic redistribution ledger remain separate workflows and are not switched by this increment.

@@ -55,7 +55,8 @@ internal interface CategoryWriteDataSource {
         currentPeriodEnd: String?,
         manualAllocationSnapshot: List<BudgetCategory>? = null,
         budgetSettings: BudgetSettingsMutation? = null,
-        preserveExactShares: Boolean = false
+        preserveExactShares: Boolean = false,
+        expenseCollectionOverride: List<Expense>? = null
     ): CategoryWriteResult
 }
 
@@ -70,7 +71,8 @@ internal class SharedPreferencesCategoryWriteDataSource(
         currentPeriodEnd: String?,
         manualAllocationSnapshot: List<BudgetCategory>?,
         budgetSettings: BudgetSettingsMutation?,
-        preserveExactShares: Boolean
+        preserveExactShares: Boolean,
+        expenseCollectionOverride: List<Expense>?
     ): CategoryWriteResult = withContext(Dispatchers.IO) {
         val warning = store.saveCategoryConfigurationAtomically(
             items = categories,
@@ -79,7 +81,8 @@ internal class SharedPreferencesCategoryWriteDataSource(
             planEnd = currentPeriodEnd,
             manualAllocationSnapshot = manualAllocationSnapshot,
             budgetSettings = budgetSettings,
-            preserveExactShares = preserveExactShares
+            preserveExactShares = preserveExactShares,
+            expensesOverride = expenseCollectionOverride
         )
         CategoryWriteResult(
             snapshot = SharedPreferencesBudgetScreenDataSource(store).load(),
@@ -99,7 +102,8 @@ internal class RoomCategoryWriteDataSource(
         currentPeriodEnd: String?,
         manualAllocationSnapshot: List<BudgetCategory>?,
         budgetSettings: BudgetSettingsMutation?,
-        preserveExactShares: Boolean
+        preserveExactShares: Boolean,
+        expenseCollectionOverride: List<Expense>?
     ): CategoryWriteResult = provider.withReadyRepository { repository ->
         val snapshot = repository.saveCategoryConfiguration(
             items = categories,
@@ -108,7 +112,8 @@ internal class RoomCategoryWriteDataSource(
             currentPeriodEnd = currentPeriodEnd,
             manualAllocationSnapshot = manualAllocationSnapshot,
             budgetSettings = budgetSettings,
-            preserveExactShares = preserveExactShares
+            preserveExactShares = preserveExactShares,
+            expensesOverride = expenseCollectionOverride
         )
         CategoryWriteResult(BudgetScreenDataMapper.fromRoom(snapshot))
     }

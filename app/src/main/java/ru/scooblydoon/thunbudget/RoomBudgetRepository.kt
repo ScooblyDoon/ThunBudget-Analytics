@@ -509,7 +509,8 @@ internal class RoomBudgetRepository(
         currentPeriodEnd: String? = null,
         manualAllocationSnapshot: List<BudgetCategory>? = null,
         budgetSettings: BudgetSettingsMutation? = null,
-        preserveExactShares: Boolean = false
+        preserveExactShares: Boolean = false,
+        expensesOverride: List<Expense>? = null
     ): RoomBudgetDomainSnapshot {
         require((currentPeriodStart == null) == (currentPeriodEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."
@@ -582,7 +583,7 @@ internal class RoomBudgetRepository(
                     it.key.equals(value, ignoreCase = true)
                 }?.value ?: value
 
-            val updatedExpenses = current.expenses.map { expense ->
+            val updatedExpenses = (expensesOverride ?: current.expenses).map { expense ->
                 val nextCategory = renamedCategoryName(expense.category)
                 if (nextCategory == expense.category) expense
                 else expense.copy(category = nextCategory)
