@@ -56,6 +56,67 @@ internal object LegacyRoomMigrationRawValidator {
         }
     }
 
+    /**
+     * Validates the old period_incomes summary as a reconciliation source.
+     * additionalAmount is a subset of earnedAmount; amount is earned plus
+     * carryover. This summary is never imported as a second income ledger.
+     */
+    fun validateLegacyPeriodIncomeRows(rows: List<Map<String, Any?>>) {
+        val knownPeriods = mutableSetOf<Pair<String, String>>()
+
+        rows.forEachIndexed { index, row ->
+            val prefix = "period_incomes[$index]"
+            val start = requiredString(row, "start", prefix)
+            val end = requiredString(row, "end", prefix)
+            val startDate = try {
+                LocalDate.parse(start)
+            } catch (error: Exception) {
+                throw IllegalArgumentException("$prefix.start содержит некорректную дату.", error)
+            }
+            val endDate = try {
+                LocalDate.parse(end)
+            } catch (error: Exception) {
+                throw IllegalArgumentException("$prefix.end содержит некорректную дату.", error)
+            }
+            require(!endDate.isBefore(startDate)) {
+                "$prefix содержит обратный диапазон отчётного периода."
+            }
+            require(knownPeriods.add(start to end)) {
+                "$prefix содержит повторяющийся отчётный период."
+            }
+
+            val amount = nonNegativeMoney(row["amount"], "$prefix.amount")
+            val earned = if (row.containsKey("earnedAmount")) {
+                nonNegativeMoney(row["earnedAmount"], "$prefix.earnedAmount")
+            } else {
+                amount
+            }
+            val carryover = if (row.containsKey("carryoverAmount")) {
+                nonNegativeMoney(row["carryoverAmount"], "$prefix.carryoverAmount")
+            } else {
+                0L
+            }
+            val additional = if (row.containsKey("additionalAmount")) {
+                nonNegativeMoney(row["additionalAmount"], "$prefix.additionalAmount")
+            } else {
+                0L
+            }
+
+            require(amount == Math.addExact(earned, carryover)) {
+                "$prefix.amount не совпадает с earnedAmount + carryoverAmount."
+            }
+            require(additional <= earned) {
+                "$prefix.additionalAmount не может превышать earnedAmount."
+            }
+        }
+    }
+
+    private fun nonNegativeMoney(value: Any?, label: String): Long {
+        val decimal = decimal(value, label)
+        require(decimal.signum() >= 0) { "$label не может быть отрицательной суммой." }
+        return Money.fromLegacyRubles(decimal.toDouble()).minorUnits
+    }
+
     fun validateRecurringPaymentRows(rows: List<Map<String, Any?>>) {
         val knownIds = mutableSetOf<String>()
 
