@@ -353,10 +353,23 @@ internal object LegacyBackupV1RoomAdapter {
                 while (keys.hasNext()) {
                     val key = keys.next()
                     val value = row.get(key)
-                    put(key, if (value === JSONObject.NULL) null else value)
+                    put(key, jsonValue(value))
                 }
             }
         }
+    }
+
+    private fun jsonValue(value: Any?): Any? = when {
+        value == null || value === JSONObject.NULL -> null
+        value is JSONArray -> (0 until value.length()).map { index -> jsonValue(value.get(index)) }
+        value is JSONObject -> buildMap<String, Any?> {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, jsonValue(value.get(key)))
+            }
+        }
+        else -> value
     }
 
     private fun objectRow(array: JSONArray, index: Int, label: String): JSONObject =
@@ -413,10 +426,6 @@ internal object LegacyBackupV1RoomAdapter {
 
     private fun optionalBoolean(data: JSONObject, key: String, default: Boolean): Boolean =
         if (!data.has(key)) default else data.get(key) as? Boolean
-            ?: throw IllegalArgumentException("Поле «$key» должно быть логическим значением.")
-
-    private fun optionalBoolean(row: JSONObject, key: String, default: Boolean): Boolean =
-        if (!row.has(key)) default else row.get(key) as? Boolean
             ?: throw IllegalArgumentException("Поле «$key» должно быть логическим значением.")
 
     private fun nullableBoolean(row: JSONObject, key: String): Boolean? =

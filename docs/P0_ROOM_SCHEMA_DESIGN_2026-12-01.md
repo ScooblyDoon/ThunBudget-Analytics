@@ -191,3 +191,14 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - The production factory places safety files under `Context.filesDir/room-backup-v2-safety`. The coordinator is not wired to Settings, automatic backup workers, or import/export UI yet. Those call sites remain on v1 until repository cutover is approved and complete.
 - Added storage tests for tampering, metadata mismatch, path traversal, invalid payloads, latest-valid selection, and retention; added a Room SQLite instrumentation test for external backup restore followed by rollback. Current CI compiles the instrumentation test source but does not execute it on an emulator/device.
 
+
+
+## 13. Legacy backup v1 to Room conversion adapter (2026-12-01)
+
+- Added LegacyBackupV1RoomAdapter, a pure conversion boundary from the portable v1 JSON archive to the existing LegacyRoomMigrationSnapshot and deterministic LegacyRoomMigrationBatch.
+- It accepts the v1 backup header, enforces the historical key/type allowlist, ignores the archived notification-permission prompt flag, and retains only preferences that are explicitly portable in v2.
+- It converts expenses, categories, historical reporting-period allocation plans, recurring templates and completion months, flexible periods, manual allocation snapshots, budget redistribution history, and budget settings.
+- income_entries is decoded as the canonical ledger. When an older archive has only period_incomes, the adapter uses IncomeLedgerMigration to reconstruct missing legacy aggregate rows. When both forms exist, the summary is reconciled against the canonical ledger; contradictory or duplicate income is rejected rather than imported twice.
+- The adapter does not use a temporary SharedPreferences instance and does not modify the active v1 store. It does not create a Room migration marker or write to the database. The existing v1 restore UI remains unchanged.
+- JVM tests cover a populated v1 archive, older summary-only archives, income reconciliation and no-double-counting, retained preferences/device-local exclusions, and rejection of unknown keys or invalid rows.
+- Next: connect the validated batch to the v2 coordinator/import flow only after the remaining persistence callers, preflight and cutover/rollback orchestration are ready. Keep active SharedPreferences restore available until that point.
