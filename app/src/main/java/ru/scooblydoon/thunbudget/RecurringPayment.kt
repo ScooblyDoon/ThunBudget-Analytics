@@ -94,11 +94,14 @@ internal fun renameRecurringPaymentCategories(
 }
 
 class RecurringPaymentStore(context: Context) {
+    companion object {
+        const val KEY = "recurring_payments_v1"
+    }
+
     private val prefs = context.applicationContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
-    private val key = "recurring_payments_v1"
 
     fun load(): List<RecurringPayment> = runCatching {
-        val array = JSONArray(prefs.getString(key, "[]") ?: "[]")
+        val array = JSONArray(prefs.getString(KEY, "[]") ?: "[]")
         (0 until array.length()).map { index ->
             val row = array.getJSONObject(index)
             val completed = row.optJSONArray("completedMonths") ?: JSONArray()
@@ -125,7 +128,7 @@ class RecurringPaymentStore(context: Context) {
                 .put("category", item.category).put("dayOfMonth", item.dayOfMonth)
                 .put("active", item.active).put("completedMonths", completed))
         }
-        check(prefs.edit().putString(key, array.toString()).commit()) { "Не удалось сохранить регулярные платежи." }
+        check(prefs.edit().putString(KEY, array.toString()).commit()) { "Не удалось сохранить регулярные платежи." }
     }
 
     fun pendingFor(date: LocalDate): List<RecurringPayment> = load().filter {

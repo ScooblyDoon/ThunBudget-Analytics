@@ -48,7 +48,9 @@ internal data class RoomBudgetDomainSnapshot(
 internal data class RoomRecurringPaymentConfirmationResult(
     /** null means an identical expense was already present and was not duplicated. */
     val expense: Expense?,
-    val payment: RecurringPayment
+    val payment: RecurringPayment,
+    /** Existing matching manual expense or newly created expense, for UI reconciliation. */
+    val recordedExpense: Expense
 )
 
 /**
@@ -707,6 +709,11 @@ internal class RoomBudgetRepository(
         } else {
             null
         }
+        val recordedExpense = if (identicalExpense == null) {
+            proposedExpense
+        } else {
+            RoomBudgetDomainMapper.toDomainExpenses(listOf(identicalExpense)).single()
+        }
 
         val completion = RecurringPaymentCompletionEntity(paymentId, periodKey)
         database.recurringPaymentCompletionDao().upsert(completion)
@@ -716,7 +723,8 @@ internal class RoomBudgetRepository(
 
         RoomRecurringPaymentConfirmationResult(
             expense = createdExpense,
-            payment = payment.copy(completedMonths = payment.completedMonths + periodKey)
+            payment = payment.copy(completedMonths = payment.completedMonths + periodKey),
+            recordedExpense = recordedExpense
         )
     }
 

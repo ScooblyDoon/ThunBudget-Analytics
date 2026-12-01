@@ -76,6 +76,7 @@ internal class BudgetStore(context: Context) {
     companion object {
         const val AUTO_REDISTRIBUTION_ENABLED_KEY = "budget_auto_redistribution_enabled"
         const val REDISTRIBUTION_LEDGER_KEY = "budget_redistribution_ledger_v1"
+        private val LEGACY_FINANCIAL_MUTATION_LOCK = Any()
     }
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
@@ -484,7 +485,115 @@ internal class BudgetStore(context: Context) {
         saveAutomaticBackup()
     }
     fun loadRecurringPayments(): List<RecurringPayment> = RecurringPaymentStore(appContext).load()
-    fun saveRecurringPayments(items: List<RecurringPayment>) { RecurringPaymentStore(appContext).save(items); saveAutomaticBackup() }
+    fun saveRecurringPayments(items: List<RecurringPayment>) {
+        RecurringPaymentStore(appContext).save(items)
+        saveAutomaticBackup()
+    }
+
+    /**
+     * Legacy equivalent of the Room confirmation transaction. Expenses and the
+     * recurring-payment completion state share one SharedPreferences file, so a
+     * single Editor commit makes both keys visible together.
+     */
+    fun confirmRecurringPaymentAtomically(
+        paymentId: String,
+        month: YearMonth,
+        expenseId: Long,
+        today: LocalDate
+    ): RecurringPaymentWriteConfirmationResult? =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            val currentPayments = loadRecurringPayments()
+            val payment = currentPayments.firstOrNull { it.id == paymentId }
+                ?: return@synchronized null
+            if (!payment.canConfirm(month, today)) return@synchronized null
+
+            val dueDate = payment.dueDate(month).toString()
+            val currentExpenses = loadExpenses()
+            val expectedAmountMinorUnits = Money.fromLegacyRubles(payment.amount).minorUnits
+            val matchingExpense = currentExpenses.firstOrNull { expense ->
+                expense.date == dueDate &&
+                    expense.title.equals(payment.title, ignoreCase = true) &&
+                    expense.category.equals(payment.category, ignoreCase = true) &&
+                    runCatching { Money.fromLegacyRubles(expense.amount).minorUnits }
+                        .getOrNull() == expectedAmountMinorUnits
+            }
+            val createdExpense = if (matchingExpense == null) {
+                check(currentExpenses.none { it.id == expenseId }) {
+                    "Идентификатор нового расхода уже используется."
+                }
+                Expense(
+                    id = expenseId,
+                    title = payment.title,
+                    category = payment.category,
+                    amount = payment.amount,
+                    date = dueDate
+                )
+            } else {
+                null
+            }
+            val recordedExpense = matchingExpense ?: requireNotNull(createdExpense)
+            val updatedPayments = currentPayments.map { item ->
+                if (item.id == paymentId) {
+                    item.copy(completedMonths = item.completedMonths + month.toString())
+                } else {
+                    item
+                }
+            }
+            val updatedPayment = updatedPayments.single { it.id == paymentId }
+            val updatedExpenses = if (createdExpense == null) currentExpenses
+                else (currentExpenses + createdExpense).sortedByDescending { it.date }
+
+            val expensesJson = JSONArray().apply {
+                updatedExpenses.forEach { expense ->
+                    put(
+                        JSONObject()
+                            .put("id", expense.id)
+                            .put("title", expense.title)
+                            .put("category", expense.category)
+                            .put("amount", expense.amount)
+                            .put("date", expense.date)
+                    )
+                }
+            }
+            val paymentsJson = JSONArray().apply {
+                updatedPayments.forEach { item ->
+                    val completed = JSONArray()
+                    item.completedMonths.sorted().forEach(completed::put)
+                    put(
+                        JSONObject()
+                            .put("id", item.id)
+                            .put("title", item.title)
+                            .put("amount", item.amount)
+                            .put("category", item.category)
+                            .put("dayOfMonth", item.dayOfMonth)
+                            .put("active", item.active)
+                            .put("completedMonths", completed)
+                    )
+                }
+            }
+
+            // Keep the existing undo semantics, then commit both domain keys at once.
+            prepareUndoSnapshot()
+            check(
+                prefs.edit()
+                    .putString("expenses", expensesJson.toString())
+                    .putString(RecurringPaymentStore.KEY, paymentsJson.toString())
+                    .commit()
+            ) {
+                "Не удалось атомарно подтвердить регулярный платёж."
+            }
+
+            // The financial transaction is already committed. A backup-rotation
+            // failure must not make the UI report that the payment itself failed.
+            val backupWarning = runCatching { saveAutomaticBackup() }
+                .exceptionOrNull()?.message
+            RecurringPaymentWriteConfirmationResult(
+                createdExpense = createdExpense,
+                recordedExpense = recordedExpense,
+                payment = updatedPayment,
+                backupWarning = backupWarning
+            )
+        }
 
     fun loadFlexiblePeriods(): List<FlexiblePeriodDefinition> = flexiblePeriodRepository.load()
     fun saveFlexiblePeriods(items: List<FlexiblePeriodDefinition>) {
@@ -1088,6 +1197,11 @@ private fun ThunBudgetApp() {
     }
     val flexiblePeriodWriteMutex = remember { Mutex() }
     var flexiblePeriodWriteVersion by remember { mutableStateOf(0L) }
+    val recurringPaymentWriteDataSource = remember(store) {
+        SharedPreferencesRecurringPaymentWriteDataSource(store)
+    }
+    val recurringPaymentWriteMutex = remember { Mutex() }
+    var recurringPaymentWriteVersion by remember { mutableStateOf(0L) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -1390,6 +1504,34 @@ private fun ThunBudgetApp() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    fun saveRecurringPaymentTemplates(updated: List<RecurringPayment>) {
+        recurringPayments = updated
+        val writeVersion = ++recurringPaymentWriteVersion
+        screenDataScope.launch {
+            recurringPaymentWriteMutex.withLock {
+                runCatching {
+                    recurringPaymentWriteDataSource.saveTemplates(updated)
+                }.onSuccess { persisted ->
+                    if (writeVersion == recurringPaymentWriteVersion) {
+                        recurringPayments = persisted
+                    }
+                }.onFailure { error ->
+                    if (writeVersion == recurringPaymentWriteVersion) {
+                        recurringPayments = withContext(Dispatchers.IO) {
+                            store.loadRecurringPayments()
+                        }
+                    }
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Не удалось сохранить регулярные платежи.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
     val plansForAnalytics = if (autoAllocationEnabled) reportingPeriodCategoryPlans else emptyMap()
     val selectedOverviewPeriodCategoryPlan = ReportingPeriodCategoryPlanCalculator.periodPlan(
         currentShares = currentCategoryShares,
@@ -3219,22 +3361,61 @@ private fun ThunBudgetApp() {
                     payments = recurringPayments,
                     categories = categories,
                     onAdd = { payment ->
-                        recurringPayments = recurringPayments + payment; store.saveRecurringPayments(recurringPayments)
+                        saveRecurringPaymentTemplates(recurringPayments + payment)
                         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     },
                     onUpdate = { payment ->
-                        recurringPayments = recurringPayments.map { if (it.id == payment.id) payment else it }
-                        store.saveRecurringPayments(recurringPayments)
+                        saveRecurringPaymentTemplates(
+                            recurringPayments.map { if (it.id == payment.id) payment else it }
+                        )
                     },
-                    onToggle = { payment -> recurringPayments = recurringPayments.map { if (it.id == payment.id) it.copy(active = !it.active) else it }; store.saveRecurringPayments(recurringPayments) },
-                    onDelete = { payment -> recurringPayments = recurringPayments.filterNot { it.id == payment.id }; store.saveRecurringPayments(recurringPayments) },
+                    onToggle = { payment ->
+                        saveRecurringPaymentTemplates(
+                            recurringPayments.map {
+                                if (it.id == payment.id) it.copy(active = !it.active) else it
+                            }
+                        )
+                    },
+                    onDelete = { payment ->
+                        saveRecurringPaymentTemplates(recurringPayments.filterNot { it.id == payment.id })
+                    },
                     onConfirm = { payment, paymentMonth ->
-                        val due = payment.dueDate(paymentMonth)
-                        store.prepareUndoSnapshot(); canUndo = true
-                        expenses = (expenses + Expense(System.currentTimeMillis(), payment.title, payment.category, payment.amount, due.toString())).sortedByDescending { it.date }
-                        store.saveExpenses(expenses)
-                        recurringPayments = recurringPayments.map { if (it.id == payment.id) it.copy(completedMonths = it.completedMonths + paymentMonth.toString()) else it }
-                        store.saveRecurringPayments(recurringPayments)
+                        screenDataScope.launch {
+                            recurringPaymentWriteMutex.withLock {
+                                runCatching {
+                                    recurringPaymentWriteDataSource.confirm(
+                                        paymentId = payment.id,
+                                        month = paymentMonth,
+                                        expenseId = System.currentTimeMillis(),
+                                        today = LocalDate.now()
+                                    )
+                                }.onSuccess { result ->
+                                    if (result != null) {
+                                        expenses = (
+                                            expenses.filterNot { it.id == result.recordedExpense.id } +
+                                                result.recordedExpense
+                                            ).sortedByDescending { it.date }
+                                        recurringPayments = recurringPayments.map {
+                                            if (it.id == result.payment.id) result.payment else it
+                                        }
+                                        canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                                        result.backupWarning?.let { warning ->
+                                            Toast.makeText(
+                                                context,
+                                                "Платёж подтверждён, но резервная копия не обновлена: $warning",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }.onFailure { error ->
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "Не удалось подтвердить регулярный платёж.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        }
                     }
                     )
                 }

@@ -313,3 +313,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Strengthened `RoomBudgetRepository.replaceFlexiblePeriods` with in-transaction read-back verification. A mismatch aborts the transaction instead of allowing an unverified list to commit.
 - Added SQLite-backed integration coverage for valid replacement, rejected non-contiguous periods without losing the last good sequence, and clearing all flexible periods. CI compiles this instrumentation source; device/emulator execution remains deferred until the end-of-migration acceptance gate.
 - Only flexible-period writes use this contract in this increment. SharedPreferences remains authoritative for production, and no global Room cutover is performed.
+
+## 23. Unified recurring-payment persistence contract (2026-12-01)
+
+- Added `RecurringPaymentWriteDataSource` for template updates and single-occurrence confirmation. The active SharedPreferences adapter and future Room adapter implement the same suspend contract.
+- The legacy confirmation path prepares undo state, then commits the expense ledger and the recurring template's completion-month set through one SharedPreferences editor. The two financial keys share the same preference file, so they become visible together rather than through two sequential commits.
+- Confirmation is idempotent and uses the same eligibility rules as the Room repository: missing, inactive, future-due, or already-completed occurrences are rejected. An identical manually entered expense is reused using exact integer-kopeck comparison; it is not inserted again.
+- The result identifies the recorded expense whether newly created or reused. The UI reconciles that expense and the completed template from the committed result; template CRUD and confirmation are serialized through one coroutine mutex.
+- A backup-rotation failure after the financial commit is returned as a warning rather than reporting the already-committed payment as failed. The previous good backup is not deleted by the normal backup writer on failure.
+- The Room confirmation result now also returns the matching manual expense so both backends expose the same write result. SQLite coverage asserts both newly created and reused expense paths while retaining the existing retry/idempotency and completion-preservation coverage.
+- Active application persistence remains on SharedPreferences. Room templates and confirmation are implemented behind `RoomBudgetRepositoryProvider`; they are not selected in production until the remaining persistence callers, backup/cutover orchestration and acceptance checks are complete.

@@ -796,6 +796,10 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 Expense(1081L, payment.title, payment.category, 890.50, "2026-11-10"),
                 confirmed?.expense
             )
+            assertEquals(
+                Expense(1081L, payment.title, payment.category, 890.50, "2026-11-10"),
+                confirmed?.recordedExpense
+            )
             assertTrue(confirmed?.payment?.completedMonths?.contains("2026-11") == true)
             assertEquals(89_050L, database.expenseDao().getById(1081L)?.amountMinorUnits)
             assertEquals(
@@ -883,6 +887,10 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 today = LocalDate.parse("2026-11-12")
             )
             assertEquals(null, confirmed?.expense)
+            assertEquals(
+                Expense(2081L, "Аренда", "Жильё", 25_000.0, "2026-11-01"),
+                confirmed?.recordedExpense
+            )
             assertEquals(1, database.expenseDao().getAll().size)
             assertTrue(confirmed?.payment?.isCompleted(java.time.YearMonth.of(2026, 11)) == true)
 
