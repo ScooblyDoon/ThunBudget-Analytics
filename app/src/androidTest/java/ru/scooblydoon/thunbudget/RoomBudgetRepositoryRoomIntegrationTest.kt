@@ -1087,11 +1087,13 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             val factoryCalls = AtomicInteger(0)
             val factoryThread = AtomicReference<Thread?>()
             val blockThread = AtomicReference<Thread?>()
-            val provider = RoomBudgetRepositoryProvider {
-                factoryCalls.incrementAndGet()
-                factoryThread.set(Thread.currentThread())
-                database
-            }
+            val provider = RoomBudgetRepositoryProvider(
+                databaseFactory = {
+                    factoryCalls.incrementAndGet()
+                    factoryThread.set(Thread.currentThread())
+                    database
+                }
+            )
 
             repeat(2) {
                 provider.withReadyRepository { repository ->
@@ -1118,10 +1120,12 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
         try {
             val factoryCalls = AtomicInteger(0)
-            val provider = RoomBudgetRepositoryProvider {
-                factoryCalls.incrementAndGet()
-                database
-            }
+            val provider = RoomBudgetRepositoryProvider(
+                databaseFactory = {
+                    factoryCalls.incrementAndGet()
+                    database
+                }
+            )
             var blockExecuted = false
 
             val rejected = runCatching {

@@ -21,8 +21,9 @@ import kotlinx.coroutines.withContext
  * the repository, so the legacy SharedPreferences store remains authoritative.
  */
 internal class RoomBudgetRepositoryProvider(
-    private val databaseFactory: () -> ThunBudgetDatabase,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    // Keep the factory last so Kotlin trailing-lambda calls bind to this function parameter.
+    private val databaseFactory: () -> ThunBudgetDatabase
 ) {
     private val mutex = Mutex()
     @Volatile

@@ -274,6 +274,7 @@ Added RoomBudgetRepositoryProvider as the single asynchronous entry point for fu
 
 - Constructing the provider does not open the database. Database creation is deferred until a caller explicitly invokes suspend withReadyRepository from a lifecycle or background coroutine.
 - Database creation, migration-marker verification, initial Room domain snapshot validation and the supplied repository operation execute on Dispatchers.IO by default.
+- The database factory is the final constructor parameter so Kotlin trailing-lambda syntax is unambiguous. Production and instrumentation-test call sites also use the named `databaseFactory` argument to make the factory binding explicit.
 - The provider caches a repository only after the migration marker is valid, the complete domain snapshot can be decoded, and required budget settings are present. Failed attempts are not cached; the legacy SharedPreferences source remains authoritative.
 - A Mutex and a volatile cache prevent duplicate initialization when a screen, widget and worker attempt first access concurrently.
 - This is infrastructure only. It is not created in Application/Activity, does not alter the manifest, and is not yet called by production screens, widgets, alarms, backup workers or import/export actions.
