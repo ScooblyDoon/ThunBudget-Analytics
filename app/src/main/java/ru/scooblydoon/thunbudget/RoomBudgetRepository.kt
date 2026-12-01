@@ -26,6 +26,12 @@ internal data class RoomBudgetSnapshot(
     val migrationMarkers: List<LegacyMigrationMarkerEntity>
 )
 
+internal data class RoomBackupV2RestoreResult(
+    val migrationMarker: LegacyMigrationMarkerEntity,
+    val retainedPreferences: Map<String, Any>,
+    val backupCreatedAt: String
+)
+
 internal data class RoomBudgetDomainSnapshot(
     val expenses: List<Expense>,
     val incomeEntries: List<IncomeEntry>,
@@ -51,30 +57,115 @@ internal class RoomBudgetRepository(
     private val database: ThunBudgetDatabase
 ) {
     suspend fun readSnapshot(): RoomBudgetSnapshot = database.withTransaction {
-        RoomBudgetSnapshot(
-            expenses = database.expenseDao().getAll(),
-            incomeEntries = database.incomeEntryDao().getAll(),
-            categories = database.categoryDao().getAll(),
-            periodCategoryPlans = database.periodCategoryPlanDao().getAll(),
-            recurringPayments = database.recurringPaymentDao().getAll(),
-            recurringPaymentCompletions = database.recurringPaymentCompletionDao().getAll(),
-            flexiblePeriods = database.flexiblePeriodDao().getAll(),
-            manualCategoryAllocations = database.manualCategoryAllocationDao().getAll(),
-            budgetRedistributionTransfers = database.budgetRedistributionTransferDao().getAll(),
-            budgetSettings = database.budgetSettingsDao().get(BudgetSettingsEntity.SINGLETON_ID),
-            migrationMarkers = database.legacyMigrationMarkerDao().getAll()
-        )
+        readSnapshotFromDaos()
     }
+
+    private suspend fun readSnapshotFromDaos(): RoomBudgetSnapshot = RoomBudgetSnapshot(
+        expenses = database.expenseDao().getAll(),
+        incomeEntries = database.incomeEntryDao().getAll(),
+        categories = database.categoryDao().getAll(),
+        periodCategoryPlans = database.periodCategoryPlanDao().getAll(),
+        recurringPayments = database.recurringPaymentDao().getAll(),
+        recurringPaymentCompletions = database.recurringPaymentCompletionDao().getAll(),
+        flexiblePeriods = database.flexiblePeriodDao().getAll(),
+        manualCategoryAllocations = database.manualCategoryAllocationDao().getAll(),
+        budgetRedistributionTransfers = database.budgetRedistributionTransferDao().getAll(),
+        budgetSettings = database.budgetSettingsDao().get(BudgetSettingsEntity.SINGLETON_ID),
+        migrationMarkers = database.legacyMigrationMarkerDao().getAll()
+    )
 
     suspend fun migrationMarker(): LegacyMigrationMarkerEntity? =
         database.legacyMigrationMarkerDao().get(LegacyRoomMigrationMapper.MIGRATION_KEY)
 
-    suspend fun isMigrationComplete(): Boolean = migrationMarker() != null
+    suspend fun isMigrationComplete(): Boolean {
+        val markers = database.legacyMigrationMarkerDao().getAll()
+        if (markers.size != 1) return false
+        val marker = markers.single()
+        return marker.migrationKey == LegacyRoomMigrationMapper.MIGRATION_KEY &&
+            marker.sourceFingerprint.matches(Regex("^[0-9a-f]{64}$")) &&
+            marker.completedAtEpochMillis >= 0L
+    }
 
     suspend fun readDomainSnapshot(): RoomBudgetDomainSnapshot {
         val snapshot = readSnapshot()
         requireCompletedMigration(snapshot)
         return RoomBudgetDomainMapper.toDomain(snapshot)
+    }
+
+    /**
+     * Restores a previously verified v2 backup in one Room transaction.
+     *
+     * The caller must first persist and verify an app-private safety backup of
+     * the current Room state and pass the exact snapshot read before that backup
+     * was created. The equality check prevents applying a restore over data
+     * changed concurrently while the backup was being prepared.
+     *
+     * Portable preferences are returned to the caller; this method deliberately
+     * does not mutate SharedPreferences or Android device-local state.
+     */
+    suspend fun restoreBackupV2(
+        json: String,
+        expectedCurrentSnapshot: RoomBudgetSnapshot,
+        restoredAtEpochMillis: Long
+    ): RoomBackupV2RestoreResult {
+        require(restoredAtEpochMillis >= 0L) {
+            "Время восстановления не может быть отрицательным."
+        }
+        val payload = RoomBackupV2Codec.decode(json)
+        val restoredMarker = LegacyMigrationMarkerEntity(
+            migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
+            sourceFingerprint = sha256(json),
+            completedAtEpochMillis = restoredAtEpochMillis
+        )
+
+        database.withTransaction {
+            val current = readSnapshotFromDaos()
+            check(current == expectedCurrentSnapshot) {
+                "Данные Room изменились после создания защитной копии. Восстановление остановлено."
+            }
+
+            // Child confirmation rows reference recurring-payment templates.
+            database.recurringPaymentCompletionDao().clear()
+            database.recurringPaymentDao().clear()
+
+            database.expenseDao().clear()
+            database.incomeEntryDao().clear()
+            database.categoryDao().clear()
+            database.periodCategoryPlanDao().clear()
+            database.flexiblePeriodDao().clear()
+            database.manualCategoryAllocationDao().clear()
+            database.budgetRedistributionTransferDao().clear()
+            database.budgetSettingsDao().clear()
+            database.legacyMigrationMarkerDao().clear()
+
+            val source = payload.snapshot
+            database.expenseDao().upsertAll(source.expenses)
+            database.incomeEntryDao().upsertAll(source.incomeEntries)
+            database.categoryDao().upsertAll(source.categories)
+            database.periodCategoryPlanDao().upsertAll(source.periodCategoryPlans)
+            database.recurringPaymentDao().upsertAll(source.recurringPayments)
+            database.recurringPaymentCompletionDao().upsertAll(source.recurringPaymentCompletions)
+            database.flexiblePeriodDao().upsertAll(source.flexiblePeriods)
+            database.manualCategoryAllocationDao().upsertAll(source.manualCategoryAllocations)
+            database.budgetRedistributionTransferDao().upsertAll(source.budgetRedistributionTransfers)
+            source.budgetSettings?.let { database.budgetSettingsDao().upsert(it) }
+
+            // A backup from another installation cannot carry proof that this
+            // installation completed its own import. Write a fresh local marker.
+            database.legacyMigrationMarkerDao().upsert(restoredMarker)
+
+            val after = readSnapshotFromDaos()
+            val expectedRestored = source.copy(migrationMarkers = listOf(restoredMarker))
+            check(roomSnapshotsMatch(after, expectedRestored)) {
+                "Сверка Room после восстановления не совпала. Транзакция будет отменена."
+            }
+        }
+
+        return RoomBackupV2RestoreResult(
+            migrationMarker = restoredMarker,
+            retainedPreferences = payload.retainedPreferences,
+            backupCreatedAt = payload.createdAt
+        )
     }
 
     suspend fun replaceExpenses(items: List<Expense>) {
@@ -205,12 +296,16 @@ internal class RoomBudgetRepository(
     }
 
     private suspend fun requireMigrationComplete() {
-        val marker = migrationMarker()
-        check(marker != null) {
-            "Room пока не содержит подтверждённый перенос пользовательских данных."
+        val markers = database.legacyMigrationMarkerDao().getAll()
+        check(markers.size == 1) {
+            "Room не содержит единственный подтверждённый маркер миграции."
         }
-        check(marker.sourceFingerprint.matches(Regex("^[0-9a-f]{64}$")) &&
-            marker.completedAtEpochMillis >= 0L) {
+        val marker = markers.single()
+        check(
+            marker.migrationKey == LegacyRoomMigrationMapper.MIGRATION_KEY &&
+                marker.sourceFingerprint.matches(Regex("^[0-9a-f]{64}$")) &&
+                marker.completedAtEpochMillis >= 0L
+        ) {
             "Маркер Room-миграции повреждён. Доступ к данным остановлен."
         }
     }
@@ -263,6 +358,28 @@ internal class RoomBudgetRepository(
             "Некорректный индекс выбранного отчётного периода."
         }
     }
+}
+
+private fun roomSnapshotsMatch(
+    actual: RoomBudgetSnapshot,
+    expected: RoomBudgetSnapshot
+): Boolean =
+    actual.expenses.toSet() == expected.expenses.toSet() &&
+        actual.incomeEntries.toSet() == expected.incomeEntries.toSet() &&
+        actual.categories.toSet() == expected.categories.toSet() &&
+        actual.periodCategoryPlans.toSet() == expected.periodCategoryPlans.toSet() &&
+        actual.recurringPayments.toSet() == expected.recurringPayments.toSet() &&
+        actual.recurringPaymentCompletions.toSet() == expected.recurringPaymentCompletions.toSet() &&
+        actual.flexiblePeriods.toSet() == expected.flexiblePeriods.toSet() &&
+        actual.manualCategoryAllocations.toSet() == expected.manualCategoryAllocations.toSet() &&
+        actual.budgetRedistributionTransfers.toSet() == expected.budgetRedistributionTransfers.toSet() &&
+        actual.budgetSettings == expected.budgetSettings &&
+        actual.migrationMarkers.toSet() == expected.migrationMarkers.toSet()
+
+private fun sha256(value: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
 }
 
 internal object RoomBudgetDomainMapper {
