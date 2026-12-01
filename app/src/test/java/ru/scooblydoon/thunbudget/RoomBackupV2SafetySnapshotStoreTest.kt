@@ -48,7 +48,7 @@ class RoomBackupV2SafetySnapshotStoreTest {
     @Test
     fun refusesInvalidBackupBeforeCreatingAnySnapshotFile() = withTempDirectory { root ->
         val directory = File(root, "not-created")
-        val strict = RoomBackupV2SafetySnapshotStore(directory) { false }
+        val strict = RoomBackupV2SafetySnapshotStore(directory, { false })
 
         assertThrows(IllegalArgumentException::class.java) {
             strict.save(payload, createdAtEpochMillis = 1234L)
