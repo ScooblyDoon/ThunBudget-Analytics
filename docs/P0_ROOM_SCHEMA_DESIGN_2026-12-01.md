@@ -7,7 +7,7 @@
 
 ## 1. Цель текущего инкремента
 
-Добавить проверяемый Room 2.x слой локальной базы, схему, DAO и KSP генерацию, не подключая его к действующему `BudgetStore`. До отдельного PR с миграцией все пользовательские данные продолжают читаться и записываться через текущие SharedPreferences/JSON. Новая база пока не открывается приложением.
+Добавить Room 2.x слой локальной базы, сущности и DAO, не подключая его к действующему `BudgetStore`. До отдельного PR с миграцией все пользовательские данные продолжают читаться и записываться через текущие SharedPreferences/JSON. Новая база пока не открывается приложением.
 
 ## 2. Совместимость сборки и региона
 
@@ -16,7 +16,7 @@
 - Использовать существующие `google()` и `mavenCentral()` в Gradle settings.
 - Не использовать Firebase, Google Play Services, Google аккаунт, облачную базу или сетевую передачу финансовых данных.
 - Сборка остаётся в GitHub Actions; Gradle dependency cache помогает последующим сборкам при кратковременной недоступности репозиториев.
-- Включить Room Gradle Plugin и экспорт schema JSON в `app/schemas`; схемы хранить в Git.
+- Временно **не включать экспорт Room schema JSON**: текущая связка Room 2.8.5 + KSP/Kotlin compiler падает при сериализации `FieldBundle` с `AbstractMethodError` (`GeneratedSerializer.typeParametersSerializers`). Попытка закрепить `kotlinx-serialization` в обычных Gradle-конфигурациях не исправляет внутренний classpath Kotlin compiler/KSP. Не понижать Kotlin ради обхода. Повторно проверить экспорт после официального исправления AndroidX Room/KSP; до этого вести структурный контракт схемы в этом документе и не использовать AutoMigration.
 - Не подменять репозиторий зависимостей непроверенным зеркалом. Резервный mirror может быть добавлен только после сверки checksum и юридической/операционной пригодности.
 
 ## 3. Целевой принцип хранения денег
@@ -128,8 +128,16 @@
 ## 8. Критерии приёмки схемы
 
 - Gradle resolves Room 2.8.5 + matching KSP with current Kotlin/AGP/Gradle.
-- KSP generates Room implementation and versioned schema JSON.
+- KSP generates Room implementation and DAO code for Debug and Release without schema serialization.
+- Exported Room schema JSON remains a **blocked follow-up**, not an acceptance criterion for this scaffold. Before the database is opened for user data or any Room version upgrade is shipped, export and commit a versioned schema using a toolchain where Room schema serialization is verified; migrations must have explicit regression tests.
 - Debug unit-test and signed Release build succeed; established release certificate remains unchanged.
 - All money columns are Long minor units; percentage/statistics fields remain Double.
 - No live app code opens the new database at this stage.
 - Schema JSON is uploaded in CI and committed into version control.
+
+
+## 9. Временное ограничение Room schema export (2026-12-01)
+
+Текущая CI-ошибка совпадает с публично описанным несовместимым вызовом `FieldBundle$$serializer` и интерфейса `GeneratedSerializer`: KSP загружает сериализатор Room вместе с runtime Kotlin compiler, поэтому обычный Gradle force сериализации не гарантирует исправление. В официальном стабильном канале AndroidX последняя указанная стабильная ветка Room — 2.8.5; переход на другой major или понижение Kotlin без отдельной проверки не делается.
+
+На этом этапе применяется временный безопасный режим: `@Database(exportSchema = false)`, Room Gradle Plugin/schemaDirectory отключены. Это не отключает генерацию Room entities/DAO и не создаёт/открывает файл `thunbudget.db`. До Room-live этапа необходимо повторно проверить стабильный Room/KSP toolchain, вернуть экспорт схемы и сохранить JSON в Git. Пока экспорт выключен, запрещены AutoMigration и выпуск обновления с изменением версии уже пользовательской Room-базы. Для ручных SQL migrations потребуется отдельный versioned SQLite fixture и тест открытия/валидации базы.
