@@ -170,6 +170,12 @@ internal class BudgetStore(context: Context) {
         prefs.edit().putString("period_incomes",a.toString()).commit()
     }
 
+    private fun requireCanonicalIncomeJournal() {
+        check(incomeLedger.migrateLegacyIfNeeded()) {
+            "Не удалось безопасно завершить перенос старого журнала доходов. Запись отменена."
+        }
+    }
+
     /**
      * Writes the canonical journal, its compatibility period summary and
      * optionally the expense ledger in one SharedPreferences commit.
@@ -225,6 +231,7 @@ internal class BudgetStore(context: Context) {
         linkedExpenseId: Long? = null,
         isAdditional: Boolean = false
     ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+        requireCanonicalIncomeJournal()
         require(title.isNotBlank() && amount.isFinite() && amount > 0.0)
         val parsedDate = LocalDate.parse(date)
         val parsedStart = LocalDate.parse(start)
@@ -251,6 +258,7 @@ internal class BudgetStore(context: Context) {
         expense: Expense,
         entry: IncomeEntry
     ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+        requireCanonicalIncomeJournal()
         require(entry.isCarryover && !entry.isAdditional && entry.linkedExpenseId == expense.id) {
             "Перенос должен быть связан с расходом того же идентификатора."
         }
@@ -271,6 +279,7 @@ internal class BudgetStore(context: Context) {
 
     fun updateIncomeEntryAtomically(entry: IncomeEntry): String? =
         synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            requireCanonicalIncomeJournal()
             val currentEntries = incomeLedger.load()
             require(currentEntries.any { it.id == entry.id }) { "Запись дохода не найдена." }
             val updatedEntries = currentEntries.map { if (it.id == entry.id) entry else it }
@@ -290,6 +299,7 @@ internal class BudgetStore(context: Context) {
 
     fun deleteIncomeEntryAtomically(id: String): String? =
         synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            requireCanonicalIncomeJournal()
             val currentEntries = incomeLedger.load()
             val target = currentEntries.firstOrNull { it.id == id }
                 ?: error("Запись дохода не найдена.")
@@ -304,6 +314,7 @@ internal class BudgetStore(context: Context) {
 
     fun setPeriodIncomeTotalAtomically(start: String, end: String, amount: Double): String? =
         synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            requireCanonicalIncomeJournal()
             val updatedEntries = IncomeLedgerRules.replacePrimaryIncome(
                 incomeLedger.load(), start, end, amount
             )
