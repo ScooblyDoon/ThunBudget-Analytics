@@ -5,6 +5,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 
 /**
  * Fully decoded snapshot of the existing SharedPreferences/JSON store.
@@ -152,7 +153,7 @@ internal object LegacyRoomMigrationMapper {
     }
 
     private fun mapSettings(source: LegacyRoomMigrationSettings): BudgetSettingsEntity {
-        require(source.monthlyIncomeRubles.isFinite() && source.monthlyIncomeRubles > 0.0) {
+        require(source.monthlyIncomeRubles.isFinite() && source.monthlyIncomeRubles >= 0.0) {
             "Месячный базовый доход должен быть положительной конечной суммой."
         }
         require(source.savingsGoalPercent.isFinite() && source.savingsGoalPercent in 0.0..100.0) {
@@ -249,7 +250,7 @@ internal object LegacyRoomMigrationMapper {
                 percent = it.percent,
                 protectedFromRedistribution = it.protectedFromRedistribution
             )
-        }.sortedBy { it.name.lowercase() }
+        }.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
     private fun mapPeriodCategoryPlans(
@@ -272,7 +273,7 @@ internal object LegacyRoomMigrationMapper {
     }.sortedWith(
         compareBy<PeriodCategoryPlanEntity> { it.periodStartIso }
             .thenBy { it.periodEndIso }
-            .thenBy { it.categoryName.lowercase() }
+            .thenBy { it.categoryName.lowercase(Locale.ROOT) }
     )
 
     private fun mapRecurringPayments(source: List<RecurringPayment>): List<RecurringPaymentEntity> {
@@ -325,7 +326,7 @@ internal object LegacyRoomMigrationMapper {
 
     private fun mapManualAllocations(source: List<BudgetCategory>?): List<ManualCategoryAllocationEntity> {
         if (source == null) return emptyList()
-        require(source.map { it.name.trim().lowercase() }.distinct().size == source.size) {
+        require(source.map { it.name.trim().lowercase(Locale.ROOT) }.distinct().size == source.size) {
             "Ручной снимок распределения содержит повторяющиеся категории."
         }
         source.forEach {
@@ -339,7 +340,7 @@ internal object LegacyRoomMigrationMapper {
                 percent = it.percent,
                 protectedFromRedistribution = it.protectedFromRedistribution
             )
-        }.sortedBy { it.categoryName.lowercase() }
+        }.sortedBy { it.categoryName.lowercase(Locale.ROOT) }
     }
 
     private fun mapBudgetTransfers(
@@ -364,7 +365,7 @@ internal object LegacyRoomMigrationMapper {
     }
 
     private fun validateCategoryNamesAndShares(rows: List<BudgetCategory>, label: String) {
-        require(rows.map { it.name.trim().lowercase() }.distinct().size == rows.size) {
+        require(rows.map { it.name.trim().lowercase(Locale.ROOT) }.distinct().size == rows.size) {
             "$label содержит повторяющиеся категории."
         }
         var total = 0.0
@@ -384,7 +385,11 @@ internal object LegacyRoomMigrationMapper {
         require(amountRubles.isFinite() && amountRubles > 0.0) {
             "$label должен иметь положительную конечную сумму."
         }
-        return Money.fromLegacyRubles(amountRubles).minorUnits
+        val minorUnits = Money.fromLegacyRubles(amountRubles).minorUnits
+        require(minorUnits > 0L) {
+            "$label после округления до копеек не может быть нулём."
+        }
+        return minorUnits
     }
 
     private fun parseDate(raw: String, label: String): LocalDate = try {
