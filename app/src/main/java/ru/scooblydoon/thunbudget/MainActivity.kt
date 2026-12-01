@@ -1202,6 +1202,11 @@ private fun ThunBudgetApp() {
     }
     val recurringPaymentWriteMutex = remember { Mutex() }
     var recurringPaymentWriteVersion by remember { mutableStateOf(0L) }
+    val expenseWriteDataSource = remember(store) {
+        SharedPreferencesExpenseWriteDataSource(store)
+    }
+    val expenseWriteMutex = remember { Mutex() }
+    var expenseWriteVersion by remember { mutableStateOf(0L) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -1525,6 +1530,43 @@ private fun ThunBudgetApp() {
                     Toast.makeText(
                         context,
                         error.message ?: "Не удалось сохранить регулярные платежи.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * Persists the expense ledger through the same suspend boundary used by the
+     * future Room-backed screen. The returned snapshot also reconciles linked
+     * carryover income when the Room repository removes or adjusts a linked row.
+     */
+    fun saveExpenseCollection(updated: List<Expense>) {
+        expenses = updated
+        val writeVersion = ++expenseWriteVersion
+        screenDataScope.launch {
+            expenseWriteMutex.withLock {
+                runCatching {
+                    expenseWriteDataSource.save(updated)
+                }.onSuccess { snapshot ->
+                    if (writeVersion == expenseWriteVersion) {
+                        expenses = snapshot.expenses
+                        incomeEntries = snapshot.incomeEntries
+                        periodIncomes = snapshot.periodIncomes
+                    }
+                }.onFailure { error ->
+                    if (writeVersion == expenseWriteVersion) {
+                        val legacySnapshot = withContext(Dispatchers.IO) {
+                            SharedPreferencesBudgetScreenDataSource(store).load()
+                        }
+                        expenses = legacySnapshot.expenses
+                        incomeEntries = legacySnapshot.incomeEntries
+                        periodIncomes = legacySnapshot.periodIncomes
+                    }
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Не удалось сохранить расход.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -3631,8 +3673,7 @@ private fun ThunBudgetApp() {
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
                         store.prepareUndoSnapshot(); canUndo=true
-                        expenses = expenses.filterNot { it.id == targetId }
-                        store.saveExpenses(expenses)
+                        saveExpenseCollection(expenses.filterNot { it.id == targetId })
                         voiceMessage = "Операция «${target.title}» от ${target.date} на ${money(target.amount)} удалена."
                     }
                     draft.isEdit -> {
@@ -3640,8 +3681,10 @@ private fun ThunBudgetApp() {
                         store.prepareUndoSnapshot(); canUndo=true
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
-                        expenses = expenses.map { if (it.id == targetId) it.copy(amount = amount, date = confirmedDate) else it }.sortedByDescending { it.date }
-                        store.saveExpenses(expenses)
+                        saveExpenseCollection(
+                            expenses.map { if (it.id == targetId) it.copy(amount = amount, date = confirmedDate) else it }
+                                .sortedByDescending { it.date }
+                        )
                         voiceMessage = "Операция «${target.title}» от ${target.date} изменена: ${money(target.amount)} → ${money(amount)}."
                     }
                     draft.isCategoryAdd -> {
@@ -3683,7 +3726,7 @@ private fun ThunBudgetApp() {
                         val amount = confirmedAmount ?: return@Button
                         store.prepareUndoSnapshot(); canUndo=true
                         val updated=(listOf(Expense(System.currentTimeMillis(),draft.title,draft.category,amount,confirmedDate))+expenses).sortedByDescending { it.date }
-                        expenses=updated; store.saveExpenses(expenses)
+                        saveExpenseCollection(updated)
                         val cap = overviewCategoryBudget(draft.category)
                         val spent=updated.filter { it.category==draft.category && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
                         voiceMessage = "Расход ${money(amount)} в категории «${draft.category}» сохранён."
@@ -3994,7 +4037,7 @@ private fun ThunBudgetApp() {
         val updated=(listOf(Expense(System.currentTimeMillis(),title,category,amount,date))+expenses).sortedByDescending { it.date }
         val spentAfter=updated.filter { it.category==category && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
         val cap = overviewCategoryBudget(category)
-        expenses=updated; store.saveExpenses(expenses); showAdd=false; addFromCategory=null
+        saveExpenseCollection(updated); showAdd=false; addFromCategory=null
         if(spentAfter>cap) OverspendNotifier.notify(context, "Превышение бюджета", "Категория «$category»: превышение ${money(spentAfter-cap)} за выбранный период.")
     })
     selectedIncomeEntry?.let { selected ->
@@ -4017,11 +4060,13 @@ private fun ThunBudgetApp() {
     selectedExpense?.let { selected ->
         ExpenseEditDialog(selected,categories,onDismiss={selectedExpense=null},onSave={edited->
             store.prepareUndoSnapshot(); canUndo=true
-            expenses=expenses.map { if(it.id==selected.id) edited else it }.sortedByDescending { it.date }
-            store.saveExpenses(expenses); selectedExpense=null
+            saveExpenseCollection(
+                expenses.map { if(it.id==selected.id) edited else it }.sortedByDescending { it.date }
+            )
+            selectedExpense=null
         },onDelete={
             store.prepareUndoSnapshot(); canUndo=true
-            expenses=expenses.filterNot { it.id==selected.id }; store.saveExpenses(expenses); selectedExpense=null
+            saveExpenseCollection(expenses.filterNot { it.id==selected.id }); selectedExpense=null
         })
     }
     if(showSettings) SettingsDialog(income,savingsGoal,categories,periodStart,periodEnd,darkTheme=darkTheme,onThemeChange={ darkTheme=it; store.saveDarkTheme(it) },onRequestReset={showResetConfirmation=true},hasPreviousRestoreBackup=store.hasPreviousRestoreBackup(),hasAutomaticBackup=store.hasAutomaticBackup(),externalBackupFolder=externalBackupFolder,externalBackupLastSuccess=store.externalBackupLastSuccess(),externalBackupLastError=store.externalBackupLastError(),onChooseExternalFolder={ externalBackupFolderLauncher.launch(null) },onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },onClearExternalFolder={

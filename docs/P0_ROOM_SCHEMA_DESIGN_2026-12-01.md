@@ -323,3 +323,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - A backup-rotation failure after the financial commit is returned as a warning rather than reporting the already-committed payment as failed. The previous good backup is not deleted by the normal backup writer on failure.
 - The Room confirmation result now also returns the matching manual expense so both backends expose the same write result. SQLite coverage asserts both newly created and reused expense paths while retaining the existing retry/idempotency and completion-preservation coverage.
 - Active application persistence remains on SharedPreferences. Room templates and confirmation are implemented behind `RoomBudgetRepositoryProvider`; they are not selected in production until the remaining persistence callers, backup/cutover orchestration and acceptance checks are complete.
+
+
+## 24. Expense-ledger write contract for direct user operations (2026-12-01)
+
+- Added `ExpenseWriteDataSource` with active SharedPreferences and gated Room implementations. Both return the unified main-screen snapshot after persistence so the UI reconciles expenses and the income ledger together.
+- Routed direct expense add/edit/delete actions in the Add Expense dialog, selected-expense editor, and voice assistant through the suspend write contract. Validation, persistence and backup work execute off the Compose main thread; serialized writes prevent out-of-order commits.
+- On successful persistence, the UI refreshes expenses and canonical/period income from the same returned snapshot. This matters because the Room repository reconciles carryover income rows linked to expenses within the same transaction.
+- On failure, the UI reloads the last persisted legacy snapshot and reports the error instead of leaving optimistic state visible as saved.
+- Excel import, category rename/configuration, carryover creation, and other compound workflows remain on their existing paths in this increment; they must be migrated as coordinated multi-entity operations rather than blindly redirected through a single-table save.
+- SharedPreferences remains the active backend. Room writes are only available through the verified provider gate; this change does not activate Room for users.
