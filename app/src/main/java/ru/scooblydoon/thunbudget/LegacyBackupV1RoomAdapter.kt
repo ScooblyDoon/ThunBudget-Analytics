@@ -3,6 +3,7 @@ package ru.scooblydoon.thunbudget
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
 import java.util.Locale
 
@@ -137,6 +138,43 @@ internal object LegacyBackupV1RoomAdapter {
         return LegacyBackupV1RoomPayload(
             batch = LegacyRoomMigrationMapper.map(snapshot),
             retainedPreferences = retainedPreferences(data)
+        )
+    }
+
+    /**
+     * Converts a validated portable v1 archive into the complete v2 Room
+     * document. A local marker is generated for the converted batch; the v2
+     * restore repository will replace it with a fresh installation-local marker.
+     */
+    fun convertToRoomBackupV2(
+        json: String,
+        createdAt: Instant = Instant.now()
+    ): String = encodeToRoomBackupV2(decode(json), createdAt)
+
+    internal fun encodeToRoomBackupV2(
+        payload: LegacyBackupV1RoomPayload,
+        createdAt: Instant
+    ): String {
+        val completedAt = createdAt.toEpochMilli()
+        require(completedAt >= 0L) { "Время преобразования резервной копии не может быть отрицательным." }
+        val batch = payload.batch
+        val snapshot = RoomBudgetSnapshot(
+            expenses = batch.expenses,
+            incomeEntries = batch.incomeEntries,
+            categories = batch.categories,
+            periodCategoryPlans = batch.periodCategoryPlans,
+            recurringPayments = batch.recurringPayments,
+            recurringPaymentCompletions = batch.recurringPaymentCompletions,
+            flexiblePeriods = batch.flexiblePeriods,
+            manualCategoryAllocations = batch.manualCategoryAllocations,
+            budgetRedistributionTransfers = batch.budgetRedistributionTransfers,
+            budgetSettings = batch.budgetSettings,
+            migrationMarkers = listOf(batch.migrationMarker(completedAt))
+        )
+        return RoomBackupV2Codec.encode(
+            snapshot = snapshot,
+            retainedPreferences = payload.retainedPreferences,
+            createdAt = createdAt
         )
     }
 

@@ -202,3 +202,13 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - The adapter does not use a temporary SharedPreferences instance and does not modify the active v1 store. It does not create a Room migration marker or write to the database. The existing v1 restore UI remains unchanged.
 - JVM tests cover a populated v1 archive, older summary-only archives, income reconciliation and no-double-counting, retained preferences/device-local exclusions, and rejection of unknown keys or invalid rows.
 - Next: connect the validated batch to the v2 coordinator/import flow only after the remaining persistence callers, preflight and cutover/rollback orchestration are ready. Keep active SharedPreferences restore available until that point.
+
+
+## 14. V1 archive restore bridge for the future Room-live phase (2026-12-01)
+
+- Added a deterministic conversion entry point that takes a fully validated v1 archive and produces a complete v2 document. All legacy money is normalized into integer kopecks through the existing migration mapper; period-income summaries are reconciled and never imported as a second ledger.
+- The converted document carries a temporary validated migration marker so it satisfies the v2 portable document contract. The Room restore repository replaces it with a fresh marker for the receiving installation inside its restore transaction.
+- Added LegacyBackupV1RoomRestoreCoordinator as the future live-Room bridge. It converts the archive and delegates to RoomBackupV2Coordinator, which saves and verifies the current Room state as an app-private safety copy before restore.
+- The bridge returns the imported reconciliation summary and the metadata of the pre-restore safety image.
+- This bridge is not connected to Settings, the current v1 restore action, app startup, or automatic backups. It is only valid after Room contains a verified migrated snapshot; the current SharedPreferences v1 path remains authoritative until the full call-site migration and cutover gate are complete.
+- Added a JVM regression test for v1-to-v2 document conversion, integer-kopeck amounts, required Room settings/marker, portable preferences and exclusion of notification-permission state.

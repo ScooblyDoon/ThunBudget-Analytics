@@ -8,6 +8,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class LegacyBackupV1RoomAdapterTest {
 
@@ -146,6 +147,36 @@ class LegacyBackupV1RoomAdapterTest {
         assertEquals(true, payload.retainedPreferences["dark_theme"])
         assertEquals(false, payload.retainedPreferences["widget_hide_amounts"])
         assertNotNull(payload.retainedPreferences["assistant_memory_v1"])
+        assertFalse(payload.retainedPreferences.containsKey("payment_notification_permission_requested"))
+    }
+
+    @Test
+    fun convertsValidatedV1ArchiveIntoCompleteRoomV2Document() {
+        val data = baseData().put(
+            "expenses",
+            JSONArray().put(
+                JSONObject()
+                    .put("id", 99L)
+                    .put("title", "Обед")
+                    .put("category", "Продукты")
+                    .put("amount", 350.75)
+                    .put("date", "2026-11-12")
+            ).toString()
+        ).put("dark_theme", true)
+            .put("payment_notification_permission_requested", true)
+
+        val createdAt = Instant.parse("2026-12-01T10:45:00Z")
+        val converted = LegacyBackupV1RoomAdapter.convertToRoomBackupV2(
+            backup(data),
+            createdAt
+        )
+        val payload = RoomBackupV2Codec.decode(converted)
+
+        assertEquals(35075L, payload.snapshot.expenses.single().amountMinorUnits)
+        assertEquals(5_000_000L, payload.snapshot.budgetSettings?.baseIncomeMinorUnits)
+        assertEquals(1, payload.snapshot.migrationMarkers.size)
+        assertEquals(createdAt.toString(), payload.createdAt)
+        assertEquals(true, payload.retainedPreferences["dark_theme"])
         assertFalse(payload.retainedPreferences.containsKey("payment_notification_permission_requested"))
     }
 
