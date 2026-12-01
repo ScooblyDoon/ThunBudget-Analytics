@@ -510,12 +510,23 @@ internal class BudgetStore(context: Context) {
     }
 
     private fun migrationLegacyPeriodIncomes(
-        rows: List<Map<String, Any?>>
+        rows: List<Map<String, Any?>>,
+        existingIncomeEntries: List<IncomeEntry>
     ): List<LegacyPeriodIncome> = rows.map { row ->
+        val start = row["start"] as String
+        val end = row["end"] as String
         val amount = (row["amount"] as Number).toDouble()
+        val additionalFallbackMinorUnits = existingIncomeEntries
+            .asSequence()
+            .filter {
+                it.periodStart == start && it.periodEnd == end && it.isAdditional
+            }
+            .fold(0L) { total, entry ->
+                Math.addExact(total, Money.fromLegacyRubles(entry.amount).minorUnits)
+            }
         LegacyPeriodIncome(
-            start = row["start"] as String,
-            end = row["end"] as String,
+            start = start,
+            end = end,
             amount = amount,
             earnedAmount = if (row.containsKey("earnedAmount")) {
                 (row["earnedAmount"] as Number).toDouble()
@@ -530,7 +541,7 @@ internal class BudgetStore(context: Context) {
             additionalAmount = if (row.containsKey("additionalAmount")) {
                 (row["additionalAmount"] as Number).toDouble()
             } else {
-                0.0
+                Money(additionalFallbackMinorUnits).toLegacyRubles()
             }
         )
     }
@@ -609,11 +620,14 @@ internal class BudgetStore(context: Context) {
             LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(
                 legacyPeriodIncomeRows
             )
-            val legacyPeriodIncomes =
-                migrationLegacyPeriodIncomes(legacyPeriodIncomeRows)
+            val canonicalIncomeEntries = incomeLedger.load()
+            val legacyPeriodIncomes = migrationLegacyPeriodIncomes(
+                rows = legacyPeriodIncomeRows,
+                existingIncomeEntries = canonicalIncomeEntries
+            )
             val normalizedIncomeEntries = IncomeLedgerMigration.migrate(
                 legacy = legacyPeriodIncomes,
-                existing = incomeLedger.load()
+                existing = canonicalIncomeEntries
             )
             val recurringPaymentsRaw = sourcePreferences["recurring_payments_v1"] as? String ?: "[]"
             LegacyRoomMigrationRawValidator.validateRecurringPaymentRows(
