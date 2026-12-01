@@ -508,12 +508,7 @@ internal class BudgetStore(context: Context) {
     fun exportBackup(): String {
         val data = JSONObject()
         prefs.all.forEach { (key, value) ->
-            if (!key.startsWith("_auto_backup") && key != "_pre_restore_backup" && key != "_undo_snapshot" && key != ExternalBackupSettings.URI_KEY && key != ExternalBackupSettings.LAST_SUCCESS_KEY && key != ExternalBackupSettings.LAST_ERROR_KEY) {
-                when (value) {
-                    is String -> data.put(key, value)
-                    is Boolean -> data.put(key, value)
-                }
-            }
+            if (BackupKeyPolicy.isSupported(key, value)) data.put(key, value)
         }
         if (!data.has("expenses")) data.put("expenses", "[]")
         if (!data.has("income")) data.put("income", "100000")
@@ -579,7 +574,10 @@ internal class BudgetStore(context: Context) {
         val externalFolder = prefs.getString(ExternalBackupSettings.URI_KEY, null)
         val externalLastSuccess = prefs.getString(ExternalBackupSettings.LAST_SUCCESS_KEY, null)
         val externalLastError = prefs.getString(ExternalBackupSettings.LAST_ERROR_KEY, null)
-        val editor = prefs.edit().clear().putString("_pre_restore_backup", safetyBackup)
+        val permissionRequestedOnThisDevice = prefs.getBoolean("payment_notification_permission_requested", false)
+        val editor = prefs.edit().clear()
+            .putString("_pre_restore_backup", safetyBackup)
+            .putBoolean("payment_notification_permission_requested", permissionRequestedOnThisDevice)
         retainedAutoBackups.forEach { (key, value) -> editor.putString(key, value) }
         if (!externalFolder.isNullOrBlank()) editor.putString(ExternalBackupSettings.URI_KEY, externalFolder)
         if (!externalLastSuccess.isNullOrBlank()) editor.putString(ExternalBackupSettings.LAST_SUCCESS_KEY, externalLastSuccess)
@@ -587,13 +585,17 @@ internal class BudgetStore(context: Context) {
         val keys = data.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            require(key in setOf("expenses", "categories", "income", "savings", "period_start", "period_end", "period_incomes", "income_entries", "income_ledger_migration_v1", "dark_theme", "recurring_payments_v1", FlexiblePeriodRepository.KEY, "reporting_period_category_plans_v1", AUTO_REDISTRIBUTION_ENABLED_KEY, REDISTRIBUTION_LEDGER_KEY)) {
-                "В резервной копии обнаружено неизвестное поле."
-            }
             val value = data.get(key)
+            // Backups created by older builds may contain this device-specific flag.
+            // Ignore the old archived value and preserve the current device state above.
+            if (BackupKeyPolicy.isLegacyDeviceOnlyKey(key, value)) continue
+            require(BackupKeyPolicy.isSupported(key, value)) {
+                "В резервной копии обнаружено неизвестное поле или неподдерживаемый тип данных."
+            }
             when (value) {
-                is String -> if (key != "_pre_restore_backup") editor.putString(key, value)
-                is Boolean -> if (key == "dark_theme" || key == IncomeLedgerRepository.MIGRATION_KEY || key == AUTO_REDISTRIBUTION_ENABLED_KEY) editor.putBoolean(key, value) else error("Некорректный формат данных резервной копии.")
+                is String -> editor.putString(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
                 else -> error("Некорректный формат данных резервной копии.")
             }
         }
