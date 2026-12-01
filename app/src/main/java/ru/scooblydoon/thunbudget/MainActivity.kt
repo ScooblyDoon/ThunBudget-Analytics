@@ -610,6 +610,185 @@ internal class BudgetStore(context: Context) {
     }
 
     /**
+     * Saves the active category configuration and all data references changed
+     * by explicit renames with one SharedPreferences commit.
+     *
+     * Historical period plans remain untouched. Only the current plan is
+     * refreshed when the category allocation itself changes.
+     */
+    fun saveCategoryConfigurationAtomically(
+        items: List<BudgetCategory>,
+        renamedNames: Map<String, String> = emptyMap(),
+        planStart: String? = null,
+        planEnd: String? = null
+    ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+        require((planStart == null) == (planEnd == null)) {
+            "Для обновления плана нужно передать обе границы отчётного периода."
+        }
+        val previousCategories = loadCategories()
+        val normalizedPairs = BudgetAllocationCalculator.withReserve(items.map { it.name to it.percent })
+        val normalized = normalizedPairs.map { pair ->
+            val source = items.firstOrNull {
+                it.name.trim().equals(pair.first.trim(), ignoreCase = true)
+            }
+            BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+        }
+
+        val renameByOldName = linkedMapOf<String, String>()
+        val requestedSources = mutableSetOf<String>()
+        renamedNames.forEach { (rawOldName, rawNewName) ->
+            val oldKey = rawOldName.trim().lowercase(Locale.ROOT)
+            val newName = rawNewName.trim()
+            require(oldKey.isNotEmpty() && newName.isNotEmpty()) {
+                "Переименование содержит пустое название категории."
+            }
+            require(requestedSources.add(oldKey)) {
+                "Одна категория указана для переименования несколько раз."
+            }
+            val existing = previousCategories.firstOrNull {
+                it.name.trim().equals(rawOldName.trim(), ignoreCase = true)
+            } ?: error("Категория для переименования не найдена.")
+            val target = normalized.firstOrNull {
+                it.name.trim().equals(newName, ignoreCase = true)
+            } ?: error("Новое название отсутствует в обновлённом списке категорий.")
+            renameByOldName[existing.name] = target.name
+        }
+
+        val sourceKeys = renameByOldName.keys.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        val destinationKeys = renameByOldName.values.map { it.trim().lowercase(Locale.ROOT) }
+        require(destinationKeys.distinct().size == destinationKeys.size) {
+            "Несколько категорий нельзя переименовать в одно название."
+        }
+        renameByOldName.values.forEach { targetName ->
+            val conflictingCategory = previousCategories.firstOrNull {
+                it.name.equals(targetName, ignoreCase = true) &&
+                    it.name.trim().lowercase(Locale.ROOT) !in sourceKeys
+            }
+            require(conflictingCategory == null) {
+                "Категория с таким названием уже существует. Объединение категорий не выполняется автоматически."
+            }
+        }
+
+        fun renamedCategoryName(value: String): String =
+            renameByOldName.entries.firstOrNull { it.key.equals(value, ignoreCase = true) }?.value ?: value
+
+        fun encodeCategories(values: List<BudgetCategory>): String {
+            val array = JSONArray()
+            values.forEach { category ->
+                require(category.name.isNotBlank() && category.percent.isFinite() && category.percent >= 0.0)
+                val row = JSONObject().put("name", category.name).put("percent", category.percent)
+                category.protectedFromRedistribution?.let { row.put("protectedFromRedistribution", it) }
+                array.put(row)
+            }
+            return array.toString()
+        }
+
+        fun encodeRecurringPayments(values: List<RecurringPayment>): String {
+            require(values.map { it.id }.distinct().size == values.size)
+            val array = JSONArray()
+            values.forEach { payment ->
+                val completed = JSONArray()
+                payment.completedMonths.sorted().forEach(completed::put)
+                array.put(
+                    JSONObject()
+                        .put("id", payment.id)
+                        .put("title", payment.title)
+                        .put("amount", payment.amount)
+                        .put("category", payment.category)
+                        .put("dayOfMonth", payment.dayOfMonth)
+                        .put("active", payment.active)
+                        .put("completedMonths", completed)
+                )
+            }
+            return array.toString()
+        }
+
+        fun encodePeriodPlans(values: Map<Pair<String, String>, Map<String, Double>>): String {
+            val array = JSONArray()
+            values.entries.sortedBy { it.key.first }.forEach { (range, shares) ->
+                val shareArray = JSONArray()
+                shares.forEach { (name, percent) ->
+                    shareArray.put(JSONObject().put("name", name).put("percent", percent))
+                }
+                array.put(
+                    JSONObject()
+                        .put("start", range.first)
+                        .put("end", range.second)
+                        .put("shares", shareArray)
+                )
+            }
+            return array.toString()
+        }
+
+        val renameRequested = renameByOldName.isNotEmpty()
+        val updatedExpenses = if (renameRequested) loadExpenses().map { expense ->
+            val category = renamedCategoryName(expense.category)
+            if (category == expense.category) expense else expense.copy(category = category)
+        } else null
+
+        val updatedRecurring = if (renameRequested) loadRecurringPayments().map { payment ->
+            val category = renamedCategoryName(payment.category)
+            if (category == payment.category) payment else payment.copy(category = category)
+        } else null
+
+        val manualRaw = prefs.getString("analytics_manual_allocation_snapshot", null)
+        val updatedManual = if (renameRequested && manualRaw != null) {
+            val manual = loadManualAllocationSnapshot()
+                ?: error("Сохранённый ручной снимок категорий повреждён; переименование отменено.")
+            manual.map { category ->
+                val name = renamedCategoryName(category.name)
+                if (name == category.name) category else category.copy(name = name)
+            }
+        } else null
+
+        val updatedTransfers = if (renameRequested) {
+            loadBudgetRedistributionLedger().map { transfer ->
+                transfer.copy(
+                    fromCategory = renamedCategoryName(transfer.fromCategory),
+                    toCategory = renamedCategoryName(transfer.toCategory)
+                )
+            }
+        } else null
+        require(updatedTransfers.orEmpty().none {
+            it.fromCategory.equals(it.toCategory, ignoreCase = true)
+        }) {
+            "Переименование превратило бы исторический перенос в перевод категории самой в себя."
+        }
+
+        fun planShares(values: List<BudgetCategory>) = values
+            .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+            .associate { it.name.lowercase(Locale.ROOT) to it.percent }
+        val previousPlan = planShares(previousCategories)
+        val nextPlan = planShares(normalized)
+        val planActuallyChanged =
+            previousPlan.any { (name, previousPercent) ->
+                val nextPercent = nextPlan[name]
+                nextPercent == null || kotlin.math.abs(nextPercent - previousPercent) > 0.0001
+            } || nextPlan.any { (name, nextPercent) ->
+                name !in previousPlan && nextPercent > 0.0001
+            }
+
+        val updatedPlans = if (planActuallyChanged && planStart != null && planEnd != null) {
+            val start = LocalDate.parse(planStart)
+            val end = LocalDate.parse(planEnd)
+            require(!end.isBefore(start)) { "Границы текущего отчётного периода заданы неверно." }
+            loadReportingPeriodCategoryPlans().toMutableMap().apply {
+                put(start.toString() to end.toString(), normalized.associate { it.name to it.percent })
+            }
+        } else null
+
+        prepareUndoSnapshot()
+        val editor = prefs.edit().putString("categories", encodeCategories(normalized))
+        updatedExpenses?.let { editor.putString("expenses", encodeExpensesForPersistence(it)) }
+        updatedRecurring?.let { editor.putString(RecurringPaymentStore.KEY, encodeRecurringPayments(it)) }
+        updatedManual?.let { editor.putString("analytics_manual_allocation_snapshot", encodeCategories(it)) }
+        updatedTransfers?.let { editor.putString(REDISTRIBUTION_LEDGER_KEY, BudgetRedistributionLedgerCodec.encode(it)) }
+        updatedPlans?.let { editor.putString("reporting_period_category_plans_v1", encodePeriodPlans(it)) }
+        check(editor.commit()) { "Не удалось атомарно сохранить настройки категорий." }
+        runCatching { saveAutomaticBackup() }.exceptionOrNull()?.message
+    }
+
+    /**
      * Restores a previously saved manual allocation verbatim. Unlike saveCategories(),
      * this must not recalculate the reserve: the snapshot is the source of truth.
      */
@@ -993,7 +1172,7 @@ internal class BudgetStore(context: Context) {
     }
 
     fun prepareUndoSnapshot() {
-        val keys = listOf("expenses", "categories", "period_incomes", "income_entries", "income", "savings", "period_start", "period_end", "recurring_payments_v1", FlexiblePeriodRepository.KEY, "reporting_period_category_plans_v1", REDISTRIBUTION_LEDGER_KEY)
+        val keys = listOf("expenses", "categories", "period_incomes", "income_entries", "income", "savings", "period_start", "period_end", "recurring_payments_v1", FlexiblePeriodRepository.KEY, "reporting_period_category_plans_v1", REDISTRIBUTION_LEDGER_KEY, "analytics_manual_allocation_snapshot")
         val snapshot = JSONObject()
         keys.forEach { key ->
             val value = prefs.getString(key, null)
