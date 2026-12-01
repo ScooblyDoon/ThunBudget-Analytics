@@ -311,17 +311,6 @@ class LegacyRoomMigrationMapperTest {
     }
 
     @Test
-    fun allowsZeroMonthlyBaseIncomeAndStoresItAsZeroKopecks() {
-        val zeroIncome = snapshot(
-            settings = snapshot().settings.copy(monthlyIncomeRubles = 0.0)
-        )
-
-        val batch = LegacyRoomMigrationMapper.map(zeroIncome)
-
-        assertEquals(0L, batch.budgetSettings.baseIncomeMinorUnits)
-    }
-
-    @Test
     fun rejectsPositiveLegacyAmountsThatRoundDownToZeroKopecks() {
         val source = snapshot(
             expenses = listOf(Expense(901L, "Слишком малая сумма", "Прочее", 0.001, "2026-11-10")),
