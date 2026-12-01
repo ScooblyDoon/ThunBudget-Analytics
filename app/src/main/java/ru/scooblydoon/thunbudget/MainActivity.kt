@@ -789,7 +789,7 @@ internal class BudgetStore(context: Context) {
                 name !in previousPlan && nextPercent > 0.0001
             }
 
-        val updatedPlans = if (planActuallyChanged && planStart != null && planEnd != null) {
+        val updatedPlans = if ((planActuallyChanged || preserveExactShares) && planStart != null && planEnd != null) {
             val start = LocalDate.parse(planStart)
             val end = LocalDate.parse(planEnd)
             require(!end.isBefore(start)) { "Границы текущего отчётного периода заданы неверно." }
