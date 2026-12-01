@@ -258,6 +258,9 @@ interface CategoryDao {
 
 @Dao
 interface PeriodCategoryPlanDao {
+    @Query("SELECT * FROM period_category_plans ORDER BY periodStartIso, periodEndIso, categoryName COLLATE NOCASE")
+    suspend fun getAll(): List<PeriodCategoryPlanEntity>
+
     @Query(
         """SELECT * FROM period_category_plans
            WHERE periodStartIso = :periodStartIso AND periodEndIso = :periodEndIso
@@ -292,6 +295,9 @@ interface RecurringPaymentDao {
 
 @Dao
 interface RecurringPaymentCompletionDao {
+    @Query("SELECT * FROM recurring_payment_completions ORDER BY paymentId, yearMonth")
+    suspend fun getAll(): List<RecurringPaymentCompletionEntity>
+
     @Query(
         """SELECT * FROM recurring_payment_completions
            WHERE paymentId = :paymentId ORDER BY yearMonth"""
@@ -331,6 +337,9 @@ interface ManualCategoryAllocationDao {
 
 @Dao
 interface BudgetRedistributionTransferDao {
+    @Query("SELECT * FROM budget_redistribution_transfers ORDER BY appliedAtIso, id")
+    suspend fun getAll(): List<BudgetRedistributionTransferEntity>
+
     @Query(
         """SELECT * FROM budget_redistribution_transfers
            WHERE periodStartIso = :start AND periodEndIso = :end
@@ -356,6 +365,9 @@ interface BudgetSettingsDao {
 
 @Dao
 interface LegacyMigrationMarkerDao {
+    @Query("SELECT * FROM legacy_migration_markers ORDER BY migrationKey")
+    suspend fun getAll(): List<LegacyMigrationMarkerEntity>
+
     @Query("SELECT * FROM legacy_migration_markers WHERE migrationKey = :key LIMIT 1")
     suspend fun get(key: String): LegacyMigrationMarkerEntity?
 
