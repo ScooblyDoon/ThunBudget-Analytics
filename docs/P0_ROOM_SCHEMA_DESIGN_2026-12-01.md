@@ -165,3 +165,16 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 3. Add a temporary read/write parity mechanism and reconcile legacy and Room snapshots after each controlled step.
 4. Only after all callers use the repository, activate first-start preflight/import behind a UI-blocking migration gate.
 5. Keep SharedPreferences and the verified safety snapshot intact until the first Room-backed release has passed acceptance and rollback checks.
+
+
+## 11. Room backup v2 restore foundation (2026-12-01)
+
+- Added `RoomBackupV2Codec` with an explicit JSON schema version, Room schema version, exact integer kopeck fields, portable device-preference allowlist, and SHA-256 integrity check.
+- Decode validates the complete payload before it can reach the database: all required tables, unique IDs/keys, income dates and carryover flags, category and per-period allocations, recurring-payment parent/completion references, flexible-period sequence, redistribution fingerprints, settings, and the original source migration marker.
+- Added `RoomBudgetRepository.restoreBackupV2`. It compares the live Room snapshot with the exact snapshot the caller captured before preparing its safety backup, then replaces every Room table in one transaction. Completion rows are cleared before recurring-payment parents; parent rows are inserted before completions.
+- Restore creates a fresh local `shared_preferences_to_room_v1` marker from the backup payload hash. The source device's marker is validated but is not reused as proof that this installation completed a local import.
+- After writing, all tables and the new marker are read back and reconciled before the transaction commits. A stale expected snapshot fails before any rows are changed.
+- Portable preferences are returned by the repository restore method; it does not mutate SharedPreferences or Android permission/backup-folder state.
+- The active v1 export/restore code is unchanged. The v2 codec and Room restore primitive are not connected to the settings UI or automatic backups yet; a v2 app-private safety-snapshot coordinator and UI/worker wiring remain required before user-facing cutover.
+- CI 1060 passed 375 JVM unit tests, compiled SQLite instrumentation test sources, built the signed Release APK and verified its signature. The newly added SQLite restore integration test is compiled by CI but remains unexecuted pending the planned end-of-migration device acceptance gate.
+
