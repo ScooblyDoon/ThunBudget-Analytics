@@ -98,7 +98,9 @@ internal object LegacyRoomMigrationMapper {
             "Сначала необходимо завершить legacy-перенос журнала доходов."
         }
 
-        val settings = mapSettings(snapshot.settings)
+        val settings = mapSettings(snapshot.settings).copy(
+            manualCategoryAllocationSnapshotPresent = snapshot.manualCategoryAllocations != null
+        )
         val expenses = mapExpenses(snapshot.expenses)
         val incomeEntries = mapIncomeEntries(snapshot.incomeEntries)
         val categories = mapCategories(snapshot.categories)
@@ -180,7 +182,8 @@ internal object LegacyRoomMigrationMapper {
             currentPeriodEndIso = end,
             selectedReportingPeriod = source.selectedReportingPeriod,
             autoRedistributionEnabled = source.autoRedistributionEnabled,
-            analyticsAutoAllocationEnabled = source.analyticsAutoAllocationEnabled
+            analyticsAutoAllocationEnabled = source.analyticsAutoAllocationEnabled,
+            manualCategoryAllocationSnapshotPresent = false
         )
     }
 
@@ -346,7 +349,7 @@ internal object LegacyRoomMigrationMapper {
         return source.map { row ->
             val start = row.periodStart.toString()
             val end = row.periodEnd.toString()
-            val appliedAt = Instant.parse(row.appliedAt).toString()
+            Instant.parse(row.appliedAt) // validate without normalizing the source representation
             BudgetRedistributionTransferEntity(
                 id = deterministicTransferId(row),
                 periodStartIso = start,
@@ -355,7 +358,7 @@ internal object LegacyRoomMigrationMapper {
                 toCategoryName = row.toCategory,
                 amountMinorUnits = toPositiveMinorUnits(row.amount, "Перераспределение бюджета"),
                 proposalFingerprint = row.proposalFingerprint,
-                appliedAtIso = appliedAt
+                appliedAtIso = row.appliedAt
             )
         }.sortedBy { it.id }
     }
@@ -399,7 +402,7 @@ internal object LegacyRoomMigrationMapper {
             row.toCategory,
             Money.fromLegacyRubles(row.amount).minorUnits.toString(),
             row.proposalFingerprint,
-            Instant.parse(row.appliedAt).toString()
+            row.appliedAt
         )
         return "legacy-${sha256(canonical)}"
     }
@@ -509,7 +512,8 @@ internal object LegacyRoomMigrationMapper {
                 budgetSettings.currentPeriodEndIso,
                 budgetSettings.selectedReportingPeriod?.toString(),
                 budgetSettings.autoRedistributionEnabled?.toString(),
-                budgetSettings.analyticsAutoAllocationEnabled?.toString()
+                budgetSettings.analyticsAutoAllocationEnabled?.toString(),
+                budgetSettings.manualCategoryAllocationSnapshotPresent.toString()
             )
         }
         return sha256(canonical)
