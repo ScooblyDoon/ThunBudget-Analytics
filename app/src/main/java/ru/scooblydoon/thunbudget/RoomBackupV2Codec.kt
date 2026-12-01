@@ -126,7 +126,7 @@ internal object RoomBackupV2Codec {
                 require(isSupportedPreference(key, value)) {
                     "В резервной копии обнаружена неподдерживаемая настройка устройства."
                 }
-                put(key, value)
+                put(key, value as Any)
             }
         }
 
@@ -272,7 +272,7 @@ internal object RoomBackupV2Codec {
     private fun <T> rows(
         data: JSONObject,
         key: String,
-        noinline decode: (JSONObject) -> T
+        decode: (JSONObject) -> T
     ): List<T> {
         val array = data.getJSONArray(key)
         return (0 until array.length()).map { index ->
@@ -294,9 +294,12 @@ internal object RoomBackupV2Codec {
 
     private fun integer(value: JSONObject, key: String): Int {
         val raw = value.get(key)
-        require(raw is Number && raw.toLong() in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
-        require(raw.toDouble() == raw.toLong().toDouble())
-        return raw.toInt()
+        require(raw is Number)
+        return try {
+            java.math.BigDecimal(raw.toString()).intValueExact()
+        } catch (error: ArithmeticException) {
+            throw IllegalArgumentException("Поле «$key» должно быть целым числом.", error)
+        }
     }
 
     private fun long(value: JSONObject, key: String): Long {
