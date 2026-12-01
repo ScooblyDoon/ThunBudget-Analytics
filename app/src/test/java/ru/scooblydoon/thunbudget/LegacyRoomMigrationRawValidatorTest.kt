@@ -23,9 +23,9 @@ class LegacyRoomMigrationRawValidatorTest {
         put("periodStart", "2026-11-09")
         put("periodEnd", "2026-11-23")
         if (includeFlags) {
-            isLegacyAggregate?.let { put("isLegacyAggregate", it) }
-            isCarryover?.let { put("isCarryover", it) }
-            isAdditional?.let { put("isAdditional", it) }
+            put("isLegacyAggregate", isLegacyAggregate)
+            put("isCarryover", isCarryover)
+            put("isAdditional", isAdditional)
         }
         if (linkedExpenseId != null) put("linkedExpenseId", linkedExpenseId)
     }
