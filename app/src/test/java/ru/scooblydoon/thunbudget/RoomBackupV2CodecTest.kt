@@ -104,6 +104,47 @@ class RoomBackupV2CodecTest {
     }
 
     @Test
+    fun rejectsRoomSnapshotsThatBreakDomainInvariants() {
+        val source = sampleSnapshot()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(source.copy(budgetSettings = null), emptyMap())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(
+                    categories = listOf(
+                        CategoryEntity("Продукты", 50.0, null),
+                        CategoryEntity(" продукты ", 50.0, null)
+                    )
+                ),
+                emptyMap()
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(
+                    incomeEntries = listOf(
+                        source.incomeEntries.single().copy(dateIso = "2026-12-20")
+                    )
+                ),
+                emptyMap()
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(
+                    flexiblePeriods = listOf(
+                        FlexiblePeriodEntity("part-1", "Первый", "2026-12-01", "2026-12-05"),
+                        FlexiblePeriodEntity("part-2", "Второй", "2026-12-07", "2026-12-10")
+                    )
+                ),
+                emptyMap()
+            )
+        }
+    }
+
+    @Test
     fun rejectsDanglingRecurringPaymentCompletion() {
         val source = sampleSnapshot().copy(
             recurringPaymentCompletions = listOf(
