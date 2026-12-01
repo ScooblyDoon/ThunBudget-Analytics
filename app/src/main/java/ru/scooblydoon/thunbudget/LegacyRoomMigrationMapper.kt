@@ -153,7 +153,7 @@ internal object LegacyRoomMigrationMapper {
     }
 
     private fun mapSettings(source: LegacyRoomMigrationSettings): BudgetSettingsEntity {
-        require(source.monthlyIncomeRubles.isFinite() && source.monthlyIncomeRubles >= 0.0) {
+        require(source.monthlyIncomeRubles.isFinite() && source.monthlyIncomeRubles > 0.0) {
             "Месячный базовый доход должен быть положительной конечной суммой."
         }
         require(source.savingsGoalPercent.isFinite() && source.savingsGoalPercent in 0.0..100.0) {
@@ -261,7 +261,7 @@ internal object LegacyRoomMigrationMapper {
         require(!end.isBefore(start)) { "Исторический план имеет обратный диапазон дат." }
         require(shares.isNotEmpty()) { "Исторический план периода не содержит долей категорий." }
         val entries = shares.entries.map { BudgetCategory(it.key, it.value) }
-        validateCategoryNamesAndShares(entries, "Исторический план")
+        validateCategoryNamesAndShares(entries, "Исторический план", maxTotalPercent = 100.0001)
         entries.map { share ->
             PeriodCategoryPlanEntity(
                 periodStartIso = start.toString(),
@@ -364,7 +364,11 @@ internal object LegacyRoomMigrationMapper {
         }.sortedBy { it.id }
     }
 
-    private fun validateCategoryNamesAndShares(rows: List<BudgetCategory>, label: String) {
+    private fun validateCategoryNamesAndShares(
+        rows: List<BudgetCategory>,
+        label: String,
+        maxTotalPercent: Double = 100.0
+    ) {
         require(rows.map { it.name.trim().lowercase(Locale.ROOT) }.distinct().size == rows.size) {
             "$label содержит повторяющиеся категории."
         }
@@ -376,7 +380,7 @@ internal object LegacyRoomMigrationMapper {
             }
             total += row.percent
         }
-        require(total.isFinite() && total <= 100.0001) {
+        require(total.isFinite() && total <= maxTotalPercent) {
             "$label содержит сумму долей больше 100%."
         }
     }
