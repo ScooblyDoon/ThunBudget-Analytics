@@ -1,0 +1,199 @@
+package ru.scooblydoon.thunbudget
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+
+class RoomBackupV2CodecTest {
+
+    @Test
+    fun roundTripPreservesAllRoomTablesAndPortablePreferencesExactly() {
+        val source = sampleSnapshot()
+        val preferences = mapOf(
+            "dark_theme" to true,
+            "widget_hide_amounts" to false,
+            "dashboard_order" to "[\"period\",\"budget\",\"income\"]",
+            "assistant_memory_v1" to "{\"schemaVersion\":1}"
+        )
+        val createdAt = Instant.parse("2026-12-01T10:15:30Z")
+
+        val json = RoomBackupV2Codec.encode(source, preferences, createdAt)
+        val restored = RoomBackupV2Codec.decode(json)
+
+        assertEquals(RoomBackupV2Codec.SCHEMA_VERSION, JSONObject(json).getInt("schemaVersion"))
+        assertEquals(source, restored.snapshot)
+        assertEquals(preferences, restored.retainedPreferences)
+        assertEquals(createdAt.toString(), restored.createdAt)
+    }
+
+    @Test
+    fun preservesLongMinorUnitValuesBeyondDoubleIntegerPrecision() {
+        val largeAmount = 9_007_199_254_740_993L
+        val source = sampleSnapshot().copy(
+            expenses = listOf(
+                ExpenseEntity(
+                    id = 1L,
+                    title = "Точная сумма",
+                    categoryName = "Продукты",
+                    amountMinorUnits = largeAmount,
+                    dateIso = "2026-12-01"
+                )
+            )
+        )
+
+        val restored = RoomBackupV2Codec.decode(RoomBackupV2Codec.encode(source, emptyMap()))
+
+        assertEquals(largeAmount, restored.snapshot.expenses.single().amountMinorUnits)
+    }
+
+    @Test
+    fun rejectsUnknownAndDeviceSpecificPreferences() {
+        val source = sampleSnapshot()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(source, mapOf("unknown_preference" to "value"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source,
+                mapOf("payment_notification_permission_requested" to true)
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(source, mapOf("dark_theme" to "true"))
+        }
+    }
+
+    @Test
+    fun rejectsMissingOrInvalidMigrationMarker() {
+        val source = sampleSnapshot()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(source.copy(migrationMarkers = emptyList()), emptyMap())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(
+                    migrationMarkers = listOf(
+                        LegacyMigrationMarkerEntity(
+                            migrationKey = "shared_preferences_to_room_v1",
+                            sourceFingerprint = "not-a-fingerprint",
+                            completedAtEpochMillis = 1L
+                        )
+                    )
+                ),
+                emptyMap()
+            )
+        }
+    }
+
+    @Test
+    fun rejectsTamperedPayloadEvenWhenJsonRemainsWellFormed() {
+        val root = JSONObject(RoomBackupV2Codec.encode(sampleSnapshot(), emptyMap()))
+        val data = root.getJSONObject("data")
+        val expenses = data.getJSONArray("expenses")
+        expenses.getJSONObject(0).put("amountMinorUnits", 999_999L)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.decode(root.toString())
+        }
+    }
+
+    @Test
+    fun rejectsDanglingRecurringPaymentCompletion() {
+        val source = sampleSnapshot().copy(
+            recurringPaymentCompletions = listOf(
+                RecurringPaymentCompletionEntity(
+                    paymentId = "missing-payment",
+                    yearMonth = "2026-12"
+                )
+            )
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(source, emptyMap())
+        }
+    }
+
+    private fun sampleSnapshot(): RoomBudgetSnapshot = RoomBudgetSnapshot(
+        expenses = listOf(
+            ExpenseEntity(
+                id = 42L,
+                title = "Покупка",
+                categoryName = "Продукты",
+                amountMinorUnits = 12_345L,
+                dateIso = "2026-12-01"
+            )
+        ),
+        incomeEntries = listOf(
+            IncomeEntryEntity(
+                id = "income-1",
+                title = "Перенос средств",
+                amountMinorUnits = 5_000L,
+                dateIso = "2026-12-01",
+                periodStartIso = "2026-11-24",
+                periodEndIso = "2026-12-08",
+                isLegacyAggregate = false,
+                isCarryover = true,
+                isAdditional = false,
+                linkedExpenseId = 42L
+            )
+        ),
+        categories = listOf(
+            CategoryEntity("Продукты", 60.0, true),
+            CategoryEntity("Прочее", 40.0, null)
+        ),
+        periodCategoryPlans = listOf(
+            PeriodCategoryPlanEntity("2026-11-24", "2026-12-08", "Продукты", 55.0)
+        ),
+        recurringPayments = listOf(
+            RecurringPaymentEntity("rent", "Аренда", 25_000_00L, "Жильё", 5, true)
+        ),
+        recurringPaymentCompletions = listOf(
+            RecurringPaymentCompletionEntity("rent", "2026-12")
+        ),
+        flexiblePeriods = listOf(
+            FlexiblePeriodEntity("trip", "Поездка", "2026-12-01", "2026-12-10")
+        ),
+        manualCategoryAllocations = listOf(
+            ManualCategoryAllocationEntity("Продукты", 60.0, true),
+            ManualCategoryAllocationEntity("Прочее", 40.0, null)
+        ),
+        budgetRedistributionTransfers = listOf(
+            BudgetRedistributionTransferEntity(
+                id = "transfer-1",
+                periodStartIso = "2026-11-24",
+                periodEndIso = "2026-12-08",
+                fromCategoryName = "Прочее",
+                toCategoryName = "Продукты",
+                amountMinorUnits = 1_500L,
+                proposalFingerprint = "a".repeat(64),
+                appliedAtIso = "2026-12-01T10:00:00Z"
+            )
+        ),
+        budgetSettings = BudgetSettingsEntity(
+            settingsId = BudgetSettingsEntity.SINGLETON_ID,
+            baseIncomeMinorUnits = 12_000_000L,
+            savingsGoalPercent = 10.0,
+            reportingFirstStartDay = 9,
+            reportingFirstEndDay = 23,
+            currentPeriodStartIso = "2026-11-24",
+            currentPeriodEndIso = "2026-12-08",
+            selectedReportingPeriod = 0,
+            autoRedistributionEnabled = true,
+            analyticsAutoAllocationEnabled = false,
+            manualCategoryAllocationSnapshotPresent = true
+        ),
+        migrationMarkers = listOf(
+            LegacyMigrationMarkerEntity(
+                migrationKey = "shared_preferences_to_room_v1",
+                sourceFingerprint = "b".repeat(64),
+                completedAtEpochMillis = 1_796_123_456_000L
+            )
+        )
+    )
+}
