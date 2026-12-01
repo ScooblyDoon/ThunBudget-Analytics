@@ -185,9 +185,11 @@ internal class RoomBackupV2SafetySnapshotStore(
         val files = directory.listFiles() ?: return null
         return files.asSequence()
             .filter { FILE_NAME_PATTERN.matches(it.name) }
-            .sortedByDescending { file ->
-                FILE_NAME_PATTERN.matchEntire(file.name)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-            }
+            .sortedWith(
+                compareByDescending<File> {
+                    FILE_NAME_PATTERN.matchEntire(it.name)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                }.thenByDescending { it.lastModified() }
+            )
             .mapNotNull { file ->
                 runCatching {
                     val metadata = readMetadata(file)
@@ -233,12 +235,16 @@ internal class RoomBackupV2SafetySnapshotStore(
     private fun pruneOldSnapshots(keepFileName: String) {
         val files = directory.listFiles() ?: return
         val candidates = files.filter { FILE_NAME_PATTERN.matches(it.name) }
-            .sortedByDescending { file ->
-                FILE_NAME_PATTERN.matchEntire(file.name)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
-            }
-        candidates.drop(maxSnapshots).forEach { file ->
-            if (file.name != keepFileName) runCatching { Files.deleteIfExists(file.toPath()) }
-        }
+            .sortedWith(
+                compareByDescending<File> {
+                    FILE_NAME_PATTERN.matchEntire(it.name)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                }.thenByDescending { it.lastModified() }
+            )
+        // Always retain the file just committed, even if the device clock moved
+        // backwards and its timestamp sorts before older snapshots.
+        candidates.filterNot { it.name == keepFileName }
+            .drop((maxSnapshots - 1).coerceAtLeast(0))
+            .forEach { file -> runCatching { Files.deleteIfExists(file.toPath()) } }
     }
 
     private fun ensurePrivateDirectory() {
