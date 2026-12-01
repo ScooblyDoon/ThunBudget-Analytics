@@ -55,7 +55,11 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 internal data class PeriodIncome(
     val start: String,
@@ -1074,19 +1078,11 @@ private fun ThunBudgetApp() {
     var periodIncomes by remember { mutableStateOf(store.loadPeriodIncomes()) }
     var incomeEntries by remember { mutableStateOf(store.loadIncomeEntries()) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, store) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                // A widget Quick Entry Activity can save operations while this screen is paused.
-                expenses = store.loadExpenses()
-                periodIncomes = store.loadPeriodIncomes()
-                incomeEntries = store.loadIncomeEntries()
-                canUndo = store.hasUndoSnapshot()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    val screenDataSource = remember(store) { SharedPreferencesBudgetScreenDataSource(store) }
+    val screenDataScope = rememberCoroutineScope()
+    var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
+    var screenDataRefreshing by remember { mutableStateOf(false) }
+    var screenDataReady by remember { mutableStateOf(false) }
     var flexiblePeriods by remember { mutableStateOf(store.loadFlexiblePeriods()) }
     var selectedIncomeEntry by remember { mutableStateOf<IncomeEntry?>(null) }
     val widgetActivity = context as? Activity
@@ -1205,8 +1201,8 @@ private fun ThunBudgetApp() {
     val nextFirstMonth = baseMonth.plusMonths(1)
     val secondPeriodEnd = nextFirstMonth.atDay(firstPeriodStartDay.coerceAtMost(nextFirstMonth.lengthOfMonth())).minusDays(1)
     val isSecondPeriodToday = today.dayOfMonth < firstPeriodStartDay || today.dayOfMonth > firstPeriodEndDay
-    val savedPeriodStart = store.loadPeriodStart()
-    val savedPeriodEnd = store.loadPeriodEnd()
+    var savedPeriodStart by remember { mutableStateOf(store.loadPeriodStart()) }
+    var savedPeriodEnd by remember { mutableStateOf(store.loadPeriodEnd()) }
     val inferredSelectedPeriod = when {
         savedPeriodStart == firstPeriodStart.toString() && savedPeriodEnd == firstPeriodEnd.toString() -> 0
         savedPeriodStart == secondPeriodStart.toString() && savedPeriodEnd == secondPeriodEnd.toString() -> 1
@@ -1296,7 +1292,87 @@ private fun ThunBudgetApp() {
         }?.percent
         category.name to if (autoAllocationEnabled && manualShare != null) manualShare else category.percent
     }
-    val reportingPeriodCategoryPlans = store.loadReportingPeriodCategoryPlans()
+    var reportingPeriodCategoryPlans by remember { mutableStateOf(store.loadReportingPeriodCategoryPlans()) }
+    DisposableEffect(lifecycleOwner, screenDataSource) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && screenDataRefreshJob?.isActive != true) {
+                screenDataRefreshing = true
+                screenDataReady = false
+                screenDataRefreshJob = screenDataScope.launch {
+                    try {
+                        // One IO-bound read returns every main-screen financial collection/settings.
+                        // Applying it as one snapshot avoids the old partial ON_RESUME refresh.
+                        val snapshot = screenDataSource.load()
+                        income = snapshot.monthlyIncome
+                        savingsGoal = snapshot.savingsGoalPercent
+                        categories = snapshot.categories
+                        expenses = snapshot.expenses
+                        recurringPayments = snapshot.recurringPayments
+                        periodIncomes = snapshot.periodIncomes
+                        incomeEntries = snapshot.incomeEntries
+                        flexiblePeriods = snapshot.flexiblePeriods
+                        reportingPeriodCategoryPlans = snapshot.reportingPeriodCategoryPlans
+                        redistributionLedger = snapshot.budgetRedistributionTransfers
+                        autoRedistributionEnabled = snapshot.autoRedistributionEnabled
+                        autoAllocationEnabled = snapshot.analyticsAutoAllocationEnabled
+                        manualAllocationSnapshot = snapshot.manualCategoryAllocations ?: snapshot.categories
+                        firstPeriodStartDay = snapshot.reportingFirstStartDay
+                        firstPeriodEndDay = snapshot.reportingFirstEndDay
+                        savedPeriodStart = snapshot.currentPeriodStart
+                        savedPeriodEnd = snapshot.currentPeriodEnd
+                        canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+
+                        val refreshToday = LocalDate.now()
+                        val baseMonth = YearMonth.from(
+                            if (refreshToday.dayOfMonth < firstPeriodStartDay) refreshToday.minusMonths(1) else refreshToday
+                        )
+                        val firstStart = baseMonth.atDay(firstPeriodStartDay.coerceAtMost(baseMonth.lengthOfMonth()))
+                        val firstEnd = baseMonth.atDay(firstPeriodEndDay.coerceAtMost(baseMonth.lengthOfMonth()))
+                        val secondStart = firstEnd.plusDays(1)
+                        val nextFirstMonth = baseMonth.plusMonths(1)
+                        val secondEnd = nextFirstMonth.atDay(
+                            firstPeriodStartDay.coerceAtMost(nextFirstMonth.lengthOfMonth())
+                        ).minusDays(1)
+                        val isSecondPeriod = refreshToday.dayOfMonth < firstPeriodStartDay ||
+                            refreshToday.dayOfMonth > firstPeriodEndDay
+                        val inferredPeriod = when {
+                            savedPeriodStart == firstStart.toString() &&
+                                savedPeriodEnd == firstEnd.toString() -> 0
+                            savedPeriodStart == secondStart.toString() &&
+                                savedPeriodEnd == secondEnd.toString() -> 1
+                            savedPeriodStart != null && savedPeriodEnd != null -> -1
+                            else -> if (isSecondPeriod) 1 else 0
+                        }
+                        val refreshedSelection = snapshot.selectedReportingPeriod ?: inferredPeriod
+                        selectedPeriod = refreshedSelection
+                        periodStart = when (refreshedSelection) {
+                            0 -> firstStart.toString()
+                            1 -> secondStart.toString()
+                            else -> savedPeriodStart ?: (if (isSecondPeriod) secondStart else firstStart).toString()
+                        }
+                        periodEnd = when (refreshedSelection) {
+                            0 -> firstEnd.toString()
+                            1 -> secondEnd.toString()
+                            else -> savedPeriodEnd ?: (if (isSecondPeriod) secondEnd else firstEnd).toString()
+                        }
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        Toast.makeText(
+                            context,
+                            error.message ?: "Не удалось обновить данные бюджета.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } finally {
+                        screenDataReady = true
+                        screenDataRefreshing = false
+                        screenDataRefreshJob = null
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val plansForAnalytics = if (autoAllocationEnabled) reportingPeriodCategoryPlans else emptyMap()
     val selectedOverviewPeriodCategoryPlan = ReportingPeriodCategoryPlanCalculator.periodPlan(
         currentShares = currentCategoryShares,
@@ -1474,6 +1550,7 @@ private fun ThunBudgetApp() {
     }
 
     LaunchedEffect(
+        screenDataReady,
         autoRedistributionEnabled,
         autoAllocationEnabled,
         selectedOverviewPeriodCategoryPlan,
@@ -1486,6 +1563,7 @@ private fun ThunBudgetApp() {
         redistributionForecast.categories,
         today
     ) {
+        if (!screenDataReady) return@LaunchedEffect
         if (!BudgetRedistributionCalculator.shouldApplyAutomatically(
                 enabled = autoRedistributionEnabled,
                 proposal = currentBudgetRedistributionProposal,
@@ -3854,6 +3932,21 @@ private fun ThunBudgetApp() {
             confirmButton={Button(onClick={showDashboardArrangeDialog=false}) { Text("Готово") }},
             dismissButton={TextButton(onClick={val defaults=listOf("period","budget","income","categories");dashboardOrder=defaults;store.saveDashboardOrder(defaults)}) { Text("Сбросить") }}
         )
+    }
+    if (screenDataRefreshing) {
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+        }
     }
     }
 }

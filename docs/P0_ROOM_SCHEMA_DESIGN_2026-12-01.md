@@ -292,3 +292,12 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Device-local UI state (theme, navigation/dashboard order, collapsed sections, OS permission state and undo availability) remains outside the financial snapshot.
 - Added JVM tests for complete Room-to-screen mapping, null-vs-empty manual allocation semantics, settings, and period-income aggregation.
 - This is an adapter seam only. MainActivity, widget, alarm/worker, assistant, import/export and backup callers are not switched. SharedPreferences remains authoritative until the complete write/read caller migration and cutover checks are in place.
+
+## 21. Main-screen asynchronous SharedPreferences snapshot refresh (2026-12-01)
+
+- Connected the main screen's lifecycle resume refresh to `SharedPreferencesBudgetScreenDataSource`. The source now receives the already-created `BudgetStore` instance, avoiding a second constructor run and a second legacy income-journal migration attempt during refresh.
+- On resume, one IO-dispatched load refreshes the main financial state together: expenses, canonical income entries and period aggregates, categories, historical period plans, recurring templates, flexible periods, manual allocation snapshot, redistribution ledger, base income, savings goal, reporting-period boundaries/selection, and the two automatic-budget flags.
+- The previous partial resume refresh (expenses, period incomes, income entries only) is removed. Device-local theme, navigation/dashboard order, collapsed UI state, and undo availability remain outside the financial DTO; undo availability is refreshed separately.
+- A full-screen progress layer blocks edits while the resume snapshot is being applied. Automatic redistribution is gated until the first resume snapshot completes, preventing the startup effect from operating against partially refreshed collections.
+- Initial composition still uses the current synchronous SharedPreferences hydration as a fallback. This increment migrates the resume/return-from-widget refresh path only; replacing initial synchronous loads and converting action-handler reads/writes remain separate work.
+- SharedPreferences remains authoritative. The Room source is still gated and is not selected by production. No widget, notification worker, assistant, import/export, or backup caller is switched.

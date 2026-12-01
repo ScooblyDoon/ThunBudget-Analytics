@@ -1,6 +1,5 @@
 package ru.scooblydoon.thunbudget
 
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -33,7 +32,8 @@ internal data class BudgetScreenDataSnapshot(
 
 /**
  * The read contract used by the future asynchronous main-screen hydration path.
- * Implementations must return one internally consistent domain snapshot.
+ * Implementations return the same DTO. Room provides a transactional snapshot;
+ * the legacy SharedPreferences adapter preserves the existing read order.
  */
 internal fun interface BudgetScreenDataSource {
     suspend fun load(): BudgetScreenDataSnapshot
@@ -45,12 +45,10 @@ internal fun interface BudgetScreenDataSource {
  * exactly the same DTO that the Room source will return after cutover.
  */
 internal class SharedPreferencesBudgetScreenDataSource(
-    context: Context
+    private val store: BudgetStore
 ) : BudgetScreenDataSource {
-    private val appContext = context.applicationContext
 
     override suspend fun load(): BudgetScreenDataSnapshot = withContext(Dispatchers.IO) {
-        val store = BudgetStore(appContext)
 
         // Loading period aggregates first also completes the legacy income-journal
         // migration when an older installation still needs that compatibility step.
