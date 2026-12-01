@@ -60,9 +60,11 @@ internal class RoomBudgetRepositoryProvider(
     companion object {
         fun forContext(context: Context): RoomBudgetRepositoryProvider {
             val appContext = context.applicationContext
-            return RoomBudgetRepositoryProvider {
-                ThunBudgetDatabase.getInstance(appContext)
-            }
+            return RoomBudgetRepositoryProvider(
+                databaseFactory = {
+                    ThunBudgetDatabase.getInstance(appContext)
+                }
+            )
         }
     }
 }
