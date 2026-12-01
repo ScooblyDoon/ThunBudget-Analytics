@@ -77,13 +77,16 @@ internal object LegacyRoomMigrationRawValidator {
             }
             optionalBoolean(row, "active", true, prefix)
 
-            val completedMonths: List<*> = when {
-                !row.containsKey("completedMonths") -> emptyList()
-                row["completedMonths"] == null -> emptyList()
-                row["completedMonths"] is List<*> -> row["completedMonths"] as List<*>
-                else -> throw IllegalArgumentException(
-                    "$prefix.completedMonths должен быть JSON-массивом."
-                )
+            val completedMonths: List<*> = if (!row.containsKey("completedMonths")) {
+                emptyList<Any?>()
+            } else {
+                when (val rawMonths = row["completedMonths"]) {
+                    null -> emptyList<Any?>()
+                    is List<*> -> rawMonths
+                    else -> throw IllegalArgumentException(
+                        "$prefix.completedMonths должен быть JSON-массивом."
+                    )
+                }
             }
             val uniqueMonths = mutableSetOf<String>()
             completedMonths.forEach { rawMonth ->
