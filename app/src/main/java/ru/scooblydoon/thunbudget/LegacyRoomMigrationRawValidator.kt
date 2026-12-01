@@ -1,0 +1,179 @@
+package ru.scooblydoon.thunbudget
+
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.YearMonth
+
+/**
+ * Validates raw JSON values before invoking legacy model decoders that have
+ * permissive optBoolean/optJSONArray fallbacks for UI compatibility.
+ *
+ * Migration must not interpret a malformed persisted value as a default and
+ * silently lose a flag, recurring completion or linked income relationship.
+ */
+internal object LegacyRoomMigrationRawValidator {
+
+    fun validateIncomeEntryRows(rows: List<Map<String, Any?>>) {
+        val knownIds = mutableSetOf<String>()
+
+        rows.forEachIndexed { index, row ->
+            val prefix = "income_entries[$index]"
+            val id = requiredString(row, "id", prefix)
+            val title = requiredString(row, "title", prefix)
+            require(id.isNotBlank() && knownIds.add(id)) {
+                "$prefix содержит пустой или повторный ID."
+            }
+            require(title.isNotBlank()) { "$prefix содержит пустое описание." }
+            requirePositiveAmount(row["amount"], "$prefix.amount")
+
+            val date = requiredDate(row, "date", prefix)
+            val start = requiredDate(row, "periodStart", prefix)
+            val end = requiredDate(row, "periodEnd", prefix)
+            require(!end.isBefore(start) && !date.isBefore(start) && !date.isAfter(end)) {
+                "$prefix имеет некорректный диапазон отчётного периода."
+            }
+
+            val isLegacyAggregate = optionalBoolean(row, "isLegacyAggregate", false, prefix)
+            val isCarryover = optionalBoolean(row, "isCarryover", false, prefix)
+            val isAdditional = optionalBoolean(
+                row,
+                "isAdditional",
+                title.equals("Голосовой доход", ignoreCase = true),
+                prefix
+            )
+            require(!(isCarryover && isAdditional)) {
+                "$prefix не может быть одновременно переносом и дополнительным доходом."
+            }
+
+            val linkedExpenseId = optionalPositiveLong(row, "linkedExpenseId", prefix)
+            require(linkedExpenseId == null || isCarryover) {
+                "$prefix содержит связь с расходом, но не отмечен как перенос."
+            }
+            // Keep the variable read so that the field is validated even when
+            // the legacy aggregate flag itself has no extra semantic rule.
+            @Suppress("UNUSED_VARIABLE")
+            val validatedLegacyAggregateFlag = isLegacyAggregate
+        }
+    }
+
+    fun validateRecurringPaymentRows(rows: List<Map<String, Any?>>) {
+        val knownIds = mutableSetOf<String>()
+
+        rows.forEachIndexed { index, row ->
+            val prefix = "recurring_payments_v1[$index]"
+            val id = requiredString(row, "id", prefix)
+            val title = requiredString(row, "title", prefix)
+            val category = requiredString(row, "category", prefix)
+            require(id.isNotBlank() && knownIds.add(id)) {
+                "$prefix содержит пустой или повторный ID."
+            }
+            require(title.isNotBlank() && category.isNotBlank()) {
+                "$prefix содержит пустое описание или категорию."
+            }
+            requirePositiveAmount(row["amount"], "$prefix.amount")
+            val dayOfMonth = exactLong(row["dayOfMonth"], "$prefix.dayOfMonth")
+            require(dayOfMonth in 1L..31L) {
+                "$prefix.dayOfMonth должен находиться в диапазоне 1–31."
+            }
+            optionalBoolean(row, "active", true, prefix)
+
+            val completedMonths = when {
+                !row.containsKey("completedMonths") -> emptyList()
+                row["completedMonths"] == null -> emptyList()
+                row["completedMonths"] is List<*> -> row["completedMonths"] as List<*>
+                else -> throw IllegalArgumentException(
+                    "$prefix.completedMonths должен быть JSON-массивом."
+                )
+            }
+            val uniqueMonths = mutableSetOf<String>()
+            completedMonths.forEach { rawMonth ->
+                val month = rawMonth as? String
+                    ?: throw IllegalArgumentException(
+                        "$prefix.completedMonths содержит значение не строкового типа."
+                    )
+                require(uniqueMonths.add(month)) {
+                    "$prefix.completedMonths содержит повторный месяц."
+                }
+                require(runCatching { YearMonth.parse(month) }.isSuccess) {
+                    "$prefix.completedMonths содержит некорректный месяц."
+                }
+            }
+        }
+    }
+
+    fun validateReportingPeriodDays(firstStartDay: Int, firstEndDay: Int) {
+        require(firstStartDay in 1..31) {
+            "Первый день отчётного периода должен находиться в диапазоне 1–31."
+        }
+        require(firstEndDay in firstStartDay..31) {
+            "Последний день первой части отчётного периода не может быть раньше первого."
+        }
+    }
+
+    private fun requiredString(
+        row: Map<String, Any?>,
+        key: String,
+        prefix: String
+    ): String = row[key] as? String
+        ?: throw IllegalArgumentException("$prefix.$key должен быть строкой.")
+
+    private fun requiredDate(
+        row: Map<String, Any?>,
+        key: String,
+        prefix: String
+    ): LocalDate {
+        val raw = requiredString(row, key, prefix)
+        return try {
+            LocalDate.parse(raw)
+        } catch (error: Exception) {
+            throw IllegalArgumentException("$prefix.$key содержит некорректную дату.", error)
+        }
+    }
+
+    private fun optionalBoolean(
+        row: Map<String, Any?>,
+        key: String,
+        defaultValue: Boolean,
+        prefix: String
+    ): Boolean {
+        if (!row.containsKey(key)) return defaultValue
+        return row[key] as? Boolean
+            ?: throw IllegalArgumentException("$prefix.$key должен быть логическим значением.")
+    }
+
+    private fun optionalPositiveLong(
+        row: Map<String, Any?>,
+        key: String,
+        prefix: String
+    ): Long? {
+        if (!row.containsKey(key) || row[key] == null) return null
+        val value = exactLong(row[key], "$prefix.$key")
+        require(value > 0L) { "$prefix.$key должен быть положительным ID." }
+        return value
+    }
+
+    private fun requirePositiveAmount(value: Any?, label: String) {
+        val decimal = decimal(value, label)
+        require(decimal.signum() > 0) { "$label должен быть положительной суммой." }
+        // Conversion to Money is also a range/kopeck-rounding gate.
+        val money = Money.fromLegacyRubles(decimal.toDouble())
+        require(money.minorUnits > 0L) {
+            "$label после округления до копеек не может быть нулём."
+        }
+    }
+
+    private fun exactLong(value: Any?, label: String): Long = try {
+        decimal(value, label).longValueExact()
+    } catch (error: ArithmeticException) {
+        throw IllegalArgumentException("$label должен быть целым числом.", error)
+    }
+
+    private fun decimal(value: Any?, label: String): BigDecimal {
+        require(value is Number) { "$label должен быть числом." }
+        return try {
+            BigDecimal(value.toString())
+        } catch (error: NumberFormatException) {
+            throw IllegalArgumentException("$label содержит некорректное число.", error)
+        }
+    }
+}
