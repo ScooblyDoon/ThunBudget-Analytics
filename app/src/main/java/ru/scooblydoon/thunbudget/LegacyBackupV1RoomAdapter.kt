@@ -222,9 +222,11 @@ internal object LegacyBackupV1RoomAdapter {
         raw: String,
         existingEntries: List<IncomeEntry>
     ): List<LegacyPeriodIncome> {
-        val rows = objectRows(raw, "period_incomes")
-        LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(rows)
-        return rows.map { row ->
+        val validatedRows = objectRows(raw, "period_incomes")
+        LegacyRoomMigrationRawValidator.validateLegacyPeriodIncomeRows(validatedRows)
+        val array = JSONArray(raw)
+        return (0 until array.length()).map { index ->
+            val row = objectRow(array, index, "сводки доходов")
             val start = string(row, "start")
             val end = string(row, "end")
             val amount = number(row, "amount")
@@ -233,17 +235,9 @@ internal object LegacyBackupV1RoomAdapter {
                 start = start,
                 end = end,
                 amount = amount,
-                earnedAmount = if (row.containsKey("earnedAmount")) {
-                    number(row, "earnedAmount")
-                } else {
-                    amount
-                },
-                carryoverAmount = if (row.containsKey("carryoverAmount")) {
-                    number(row, "carryoverAmount")
-                } else {
-                    0.0
-                },
-                additionalAmount = if (row.containsKey("additionalAmount")) {
+                earnedAmount = if (row.has("earnedAmount")) number(row, "earnedAmount") else amount,
+                carryoverAmount = if (row.has("carryoverAmount")) number(row, "carryoverAmount") else 0.0,
+                additionalAmount = if (row.has("additionalAmount")) {
                     number(row, "additionalAmount")
                 } else {
                     Money(additionalFallback).toLegacyRubles()
