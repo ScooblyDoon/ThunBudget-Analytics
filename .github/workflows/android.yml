@@ -35,6 +35,8 @@ jobs:
           gradle-version: "8.9"
       - name: Run unit tests
         run: gradle :app:testDebugUnitTest
+      - name: Compile Room SQLite instrumentation tests
+        run: gradle :app:compileDebugAndroidTestKotlin
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
