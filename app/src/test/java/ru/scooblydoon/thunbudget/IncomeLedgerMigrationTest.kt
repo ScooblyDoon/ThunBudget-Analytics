@@ -330,4 +330,117 @@ class IncomeLedgerMigrationTest {
     }
 
 
+    @Test
+    fun legacyAdditionalFallbackUsesOnlyFlaggedRowsForTheExactPeriod() {
+        val entries = listOf(
+            IncomeEntry(
+                id = "salary",
+                title = "Зарплата",
+                amount = 800.0,
+                date = "2026-11-23",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23"
+            ),
+            IncomeEntry(
+                id = "voice-additional",
+                title = "Голосовой доход",
+                amount = 200.25,
+                date = "2026-11-15",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23",
+                isAdditional = true
+            ),
+            IncomeEntry(
+                id = "other-period-additional",
+                title = "Дополнительный доход",
+                amount = 500.0,
+                date = "2026-12-10",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isAdditional = true
+            )
+        )
+
+        assertEquals(
+            20_025L,
+            additionalIncomeMinorUnitsForPeriod(
+                entries,
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23"
+            )
+        )
+    }
+
+    @Test
+    fun oldSummaryWithoutAdditionalAmountCanBeReconciledFromVoiceIncomeRows() {
+        val existing = listOf(
+            IncomeEntry(
+                id = "salary",
+                title = "Зарплата",
+                amount = 800.0,
+                date = "2026-11-23",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23"
+            ),
+            IncomeEntry(
+                id = "voice-additional",
+                title = "Голосовой доход",
+                amount = 200.25,
+                date = "2026-11-15",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23",
+                isAdditional = true
+            )
+        )
+        val legacySummary = LegacyPeriodIncome(
+            start = "2026-11-09",
+            end = "2026-11-23",
+            amount = 1000.25,
+            earnedAmount = 1000.25,
+            additionalAmount = Money(
+                additionalIncomeMinorUnitsForPeriod(existing, "2026-11-09", "2026-11-23")
+            ).toLegacyRubles()
+        )
+
+        val migrated = IncomeLedgerMigration.migrate(listOf(legacySummary), existing)
+
+        assertEquals(existing, migrated)
+        assertEquals(1000.25, migrated.sumOf { it.amount }, 0.0)
+        assertEquals(200.25, migrated.filter { it.isAdditional }.sumOf { it.amount }, 0.0)
+    }
+
+    @Test
+    fun fullLegacyAggregateReclassificationKeepsItsIdAndGetsAnAdditionalIncomeTitle() {
+        val existing = listOf(
+            IncomeEntry(
+                id = "legacy-base-to-reclassify",
+                title = "Перенесённый доход за период",
+                amount = 200.0,
+                date = "2026-11-23",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23",
+                isLegacyAggregate = true
+            )
+        )
+
+        val migrated = IncomeLedgerMigration.migrate(
+            listOf(
+                LegacyPeriodIncome(
+                    start = "2026-11-09",
+                    end = "2026-11-23",
+                    amount = 200.0,
+                    earnedAmount = 200.0,
+                    additionalAmount = 200.0
+                )
+            ),
+            existing
+        )
+
+        assertEquals(1, migrated.size)
+        assertEquals("legacy-base-to-reclassify", migrated.single().id)
+        assertTrue(migrated.single().isAdditional)
+        assertEquals("Дополнительные поступления старого периода", migrated.single().title)
+    }
+
+
 }
