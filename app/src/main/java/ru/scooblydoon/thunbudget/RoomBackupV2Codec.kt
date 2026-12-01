@@ -6,7 +6,6 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
-import java.util.Locale
 
 /**
  * Versioned, portable representation of Room-owned budget data.
@@ -133,19 +132,19 @@ internal object RoomBackupV2Codec {
 
         val settingsValue = data.get("budgetSettings")
         val snapshot = RoomBudgetSnapshot(
-            expenses = rows(data, "expenses", ExpenseEntity::fromJson),
-            incomeEntries = rows(data, "incomeEntries", IncomeEntryEntity::fromJson),
-            categories = rows(data, "categories", CategoryEntity::fromJson),
-            periodCategoryPlans = rows(data, "periodCategoryPlans", PeriodCategoryPlanEntity::fromJson),
-            recurringPayments = rows(data, "recurringPayments", RecurringPaymentEntity::fromJson),
-            recurringPaymentCompletions = rows(data, "recurringPaymentCompletions", RecurringPaymentCompletionEntity::fromJson),
-            flexiblePeriods = rows(data, "flexiblePeriods", FlexiblePeriodEntity::fromJson),
-            manualCategoryAllocations = rows(data, "manualCategoryAllocations", ManualCategoryAllocationEntity::fromJson),
-            budgetRedistributionTransfers = rows(data, "budgetRedistributionTransfers", BudgetRedistributionTransferEntity::fromJson),
+            expenses = rows(data, "expenses", ::decodeExpense),
+            incomeEntries = rows(data, "incomeEntries", ::decodeIncomeEntry),
+            categories = rows(data, "categories", ::decodeCategory),
+            periodCategoryPlans = rows(data, "periodCategoryPlans", ::decodePeriodCategoryPlan),
+            recurringPayments = rows(data, "recurringPayments", ::decodeRecurringPayment),
+            recurringPaymentCompletions = rows(data, "recurringPaymentCompletions", ::decodeRecurringPaymentCompletion),
+            flexiblePeriods = rows(data, "flexiblePeriods", ::decodeFlexiblePeriod),
+            manualCategoryAllocations = rows(data, "manualCategoryAllocations", ::decodeManualCategoryAllocation),
+            budgetRedistributionTransfers = rows(data, "budgetRedistributionTransfers", ::decodeBudgetRedistributionTransfer),
             budgetSettings = if (settingsValue === JSONObject.NULL) null else
-                BudgetSettingsEntity.fromJson(settingsValue as? JSONObject
+                decodeBudgetSettings(settingsValue as? JSONObject
                     ?: throw IllegalArgumentException("Настройки бюджета имеют некорректный формат.")),
-            migrationMarkers = rows(data, "migrationMarkers", LegacyMigrationMarkerEntity::fromJson)
+            migrationMarkers = rows(data, "migrationMarkers", ::decodeMigrationMarker)
         )
         validate(snapshot, preferences)
         return RoomBackupV2Payload(snapshot, preferences, createdAt)
@@ -270,15 +269,7 @@ internal object RoomBackupV2Codec {
         require(values.distinct().size == values.size) { "В резервной копии есть повторяющиеся записи в $label." }
     }
 
-    private fun rows(data: JSONObject, key: String, decode: (JSONObject) -> Any): List<Any> {
-        val array = data.getJSONArray(key)
-        return (0 until array.length()).map { index ->
-            decode(array.get(index) as? JSONObject
-                ?: throw IllegalArgumentException("Строка «$key» имеет некорректный формат."))
-        }
-    }
-
-    private inline fun <reified T> rows(
+    private fun <T> rows(
         data: JSONObject,
         key: String,
         noinline decode: (JSONObject) -> T
@@ -303,15 +294,17 @@ internal object RoomBackupV2Codec {
 
     private fun integer(value: JSONObject, key: String): Int {
         val raw = value.get(key)
-        require(raw is Number && raw.toLong() in Int.MIN_VALUE..Int.MAX_VALUE)
+        require(raw is Number && raw.toLong() in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong())
         require(raw.toDouble() == raw.toLong().toDouble())
         return raw.toInt()
     }
 
     private fun long(value: JSONObject, key: String): Long {
         val raw = value.get(key)
-        require(raw is Number && raw.toDouble().isFinite() && raw.toDouble() == raw.toLong().toDouble())
-        return raw.toLong()
+        require(raw is Number)
+        return try { java.math.BigDecimal(raw.toString()).longValueExact() } catch (error: ArithmeticException) {
+            throw IllegalArgumentException("Поле «$key» должно быть целым числом.", error)
+        }
     }
 
     private fun double(value: JSONObject, key: String): Double {
@@ -392,15 +385,13 @@ internal object RoomBackupV2Codec {
         .put("migrationKey", migrationKey).put("sourceFingerprint", sourceFingerprint)
         .put("completedAtEpochMillis", completedAtEpochMillis)
 
-    private fun ExpenseEntity.CompanionPlaceholder() = Unit
-
-    private fun ExpenseEntity.Companion.fromJson(value: JSONObject): ExpenseEntity {
+    private fun decodeExpense(value: JSONObject): ExpenseEntity {
         requireKeys(value, setOf("id", "title", "categoryName", "amountMinorUnits", "dateIso"), "расхода")
         return ExpenseEntity(long(value, "id"), string(value, "title"), string(value, "categoryName"),
             long(value, "amountMinorUnits"), string(value, "dateIso"))
     }
 
-    private fun IncomeEntryEntity.Companion.fromJson(value: JSONObject): IncomeEntryEntity {
+    private fun decodeIncomeEntry(value: JSONObject): IncomeEntryEntity {
         requireKeys(value, setOf("id", "title", "amountMinorUnits", "dateIso", "periodStartIso", "periodEndIso",
             "isLegacyAggregate", "isCarryover", "isAdditional", "linkedExpenseId"), "дохода")
         return IncomeEntryEntity(string(value, "id"), string(value, "title"), long(value, "amountMinorUnits"),
@@ -409,7 +400,7 @@ internal object RoomBackupV2Codec {
             nullableLong(value, "linkedExpenseId"))
     }
 
-    private fun CategoryEntity.Companion.fromJson(value: JSONObject): CategoryEntity {
+    private fun decodeCategory(value: JSONObject): CategoryEntity {
         requireKeys(value, setOf("name", "percent", "protectedFromRedistribution"), "категории")
         val protected = value.get("protectedFromRedistribution")
         require(protected === JSONObject.NULL || protected is Boolean)
@@ -417,13 +408,13 @@ internal object RoomBackupV2Codec {
             if (protected === JSONObject.NULL) null else protected as Boolean)
     }
 
-    private fun PeriodCategoryPlanEntity.Companion.fromJson(value: JSONObject): PeriodCategoryPlanEntity {
+    private fun decodePeriodCategoryPlan(value: JSONObject): PeriodCategoryPlanEntity {
         requireKeys(value, setOf("periodStartIso", "periodEndIso", "categoryName", "percent"), "плана категорий")
         return PeriodCategoryPlanEntity(string(value, "periodStartIso"), string(value, "periodEndIso"),
             string(value, "categoryName"), double(value, "percent"))
     }
 
-    private fun RecurringPaymentEntity.Companion.fromJson(value: JSONObject): RecurringPaymentEntity {
+    private fun decodeRecurringPayment(value: JSONObject): RecurringPaymentEntity {
         requireKeys(value, setOf("id", "title", "amountMinorUnits", "categoryName", "dayOfMonth", "active"),
             "регулярного платежа")
         return RecurringPaymentEntity(string(value, "id"), string(value, "title"),
@@ -431,18 +422,18 @@ internal object RoomBackupV2Codec {
             boolean(value, "active"))
     }
 
-    private fun RecurringPaymentCompletionEntity.Companion.fromJson(value: JSONObject): RecurringPaymentCompletionEntity {
+    private fun decodeRecurringPaymentCompletion(value: JSONObject): RecurringPaymentCompletionEntity {
         requireKeys(value, setOf("paymentId", "yearMonth"), "подтверждения регулярного платежа")
         return RecurringPaymentCompletionEntity(string(value, "paymentId"), string(value, "yearMonth"))
     }
 
-    private fun FlexiblePeriodEntity.Companion.fromJson(value: JSONObject): FlexiblePeriodEntity {
+    private fun decodeFlexiblePeriod(value: JSONObject): FlexiblePeriodEntity {
         requireKeys(value, setOf("id", "name", "startDateIso", "endDateIso"), "гибкого периода")
         return FlexiblePeriodEntity(string(value, "id"), string(value, "name"),
             string(value, "startDateIso"), string(value, "endDateIso"))
     }
 
-    private fun ManualCategoryAllocationEntity.Companion.fromJson(value: JSONObject): ManualCategoryAllocationEntity {
+    private fun decodeManualCategoryAllocation(value: JSONObject): ManualCategoryAllocationEntity {
         requireKeys(value, setOf("categoryName", "percent", "protectedFromRedistribution"), "ручной доли")
         val protected = value.get("protectedFromRedistribution")
         require(protected === JSONObject.NULL || protected is Boolean)
@@ -450,7 +441,7 @@ internal object RoomBackupV2Codec {
             if (protected === JSONObject.NULL) null else protected as Boolean)
     }
 
-    private fun BudgetRedistributionTransferEntity.Companion.fromJson(value: JSONObject): BudgetRedistributionTransferEntity {
+    private fun decodeBudgetRedistributionTransfer(value: JSONObject): BudgetRedistributionTransferEntity {
         requireKeys(value, setOf("id", "periodStartIso", "periodEndIso", "fromCategoryName", "toCategoryName",
             "amountMinorUnits", "proposalFingerprint", "appliedAtIso"), "перераспределения бюджета")
         return BudgetRedistributionTransferEntity(string(value, "id"), string(value, "periodStartIso"),
@@ -458,7 +449,7 @@ internal object RoomBackupV2Codec {
             long(value, "amountMinorUnits"), string(value, "proposalFingerprint"), string(value, "appliedAtIso"))
     }
 
-    private fun BudgetSettingsEntity.Companion.fromJson(value: JSONObject): BudgetSettingsEntity {
+    private fun decodeBudgetSettings(value: JSONObject): BudgetSettingsEntity {
         requireKeys(value, setOf("settingsId", "baseIncomeMinorUnits", "savingsGoalPercent",
             "reportingFirstStartDay", "reportingFirstEndDay", "currentPeriodStartIso", "currentPeriodEndIso",
             "selectedReportingPeriod", "autoRedistributionEnabled", "analyticsAutoAllocationEnabled",
@@ -482,7 +473,7 @@ internal object RoomBackupV2Codec {
         )
     }
 
-    private fun LegacyMigrationMarkerEntity.Companion.fromJson(value: JSONObject): LegacyMigrationMarkerEntity {
+    private fun decodeMigrationMarker(value: JSONObject): LegacyMigrationMarkerEntity {
         requireKeys(value, setOf("migrationKey", "sourceFingerprint", "completedAtEpochMillis"), "маркера миграции")
         return LegacyMigrationMarkerEntity(string(value, "migrationKey"), string(value, "sourceFingerprint"),
             long(value, "completedAtEpochMillis"))
