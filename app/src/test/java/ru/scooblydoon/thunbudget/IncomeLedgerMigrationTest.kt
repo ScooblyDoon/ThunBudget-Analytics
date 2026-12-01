@@ -186,4 +186,148 @@ class IncomeLedgerMigrationTest {
         assertEquals(listOf("bonus", "carry"), updated.map { it.id }.sorted())
     }
 
+    @Test
+    fun splitsLegacyAdditionalIncomeFromMissingEarnedAggregateWithoutDoubleCounting() {
+        val migrated = IncomeLedgerMigration.migrate(
+            listOf(
+                LegacyPeriodIncome(
+                    start = "2026-11-09",
+                    end = "2026-11-23",
+                    amount = 1000.0,
+                    earnedAmount = 1000.0,
+                    carryoverAmount = 0.0,
+                    additionalAmount = 200.0
+                )
+            )
+        )
+
+        assertEquals(2, migrated.size)
+        assertEquals(800.0, migrated.single { !it.isAdditional }.amount, 0.0)
+        val additional = migrated.single { it.isAdditional }
+        assertEquals(200.0, additional.amount, 0.0)
+        assertTrue(additional.isLegacyAggregate)
+        assertEquals(1000.0, migrated.sumOf { it.amount }, 0.0)
+    }
+
+    @Test
+    fun reclassifiesOnlyAnExistingLegacyAggregateAndPreservesItsId() {
+        val existing = listOf(
+            IncomeEntry(
+                id = "legacy-2026-11-09-2026-11-23-0",
+                title = "Перенесённый доход за период",
+                amount = 1000.0,
+                date = "2026-11-23",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23",
+                isLegacyAggregate = true
+            )
+        )
+
+        val migrated = IncomeLedgerMigration.migrate(
+            listOf(
+                LegacyPeriodIncome(
+                    start = "2026-11-09",
+                    end = "2026-11-23",
+                    amount = 1000.0,
+                    earnedAmount = 1000.0,
+                    additionalAmount = 200.0
+                )
+            ),
+            existing
+        )
+
+        assertEquals(2, migrated.size)
+        val retainedAggregate = migrated.single { it.id == existing.single().id }
+        assertEquals(800.0, retainedAggregate.amount, 0.0)
+        assertTrue(retainedAggregate.isLegacyAggregate)
+        assertTrue(!retainedAggregate.isAdditional)
+        val additional = migrated.single { it.isAdditional }
+        assertEquals(200.0, additional.amount, 0.0)
+        assertTrue(additional.isLegacyAggregate)
+        assertEquals(1000.0, migrated.sumOf { it.amount }, 0.0)
+    }
+
+    @Test
+    fun doesNotReclassifyAnOrdinaryIncomeEntryAsAdditional() {
+        val existing = listOf(
+            IncomeEntry(
+                id = "ordinary-salary",
+                title = "Зарплата",
+                amount = 1000.0,
+                date = "2026-11-23",
+                periodStart = "2026-11-09",
+                periodEnd = "2026-11-23"
+            )
+        )
+
+        try {
+            IncomeLedgerMigration.migrate(
+                listOf(
+                    LegacyPeriodIncome(
+                        start = "2026-11-09",
+                        end = "2026-11-23",
+                        amount = 1000.0,
+                        earnedAmount = 1000.0,
+                        additionalAmount = 200.0
+                    )
+                ),
+                existing
+            )
+            throw AssertionError("Обычная зарплатная запись не должна автоматически переименовываться в дополнительный доход.")
+        } catch (_: IllegalArgumentException) {
+            // Expected: only an explicit legacy aggregate may be reclassified.
+        }
+    }
+
+    @Test
+    fun legacyAdditionalMigrationIsIdempotent() {
+        val legacy = listOf(
+            LegacyPeriodIncome(
+                start = "2026-11-09",
+                end = "2026-11-23",
+                amount = 1000.0,
+                earnedAmount = 1000.0,
+                additionalAmount = 200.0
+            )
+        )
+
+        val first = IncomeLedgerMigration.migrate(legacy)
+        val second = IncomeLedgerMigration.migrate(legacy, first)
+
+        assertEquals(first, second)
+        assertEquals(200.0, second.filter { it.isAdditional }.sumOf { it.amount }, 0.0)
+        assertEquals(1000.0, second.sumOf { it.amount }, 0.0)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAdditionalIncomeGreaterThanEarnedIncome() {
+        IncomeLedgerMigration.migrate(
+            listOf(
+                LegacyPeriodIncome(
+                    start = "2026-11-09",
+                    end = "2026-11-23",
+                    amount = 1000.0,
+                    earnedAmount = 1000.0,
+                    additionalAmount = 1000.01
+                )
+            )
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsLegacyPeriodTotalThatDoesNotEqualEarnedPlusCarryover() {
+        IncomeLedgerMigration.migrate(
+            listOf(
+                LegacyPeriodIncome(
+                    start = "2026-11-09",
+                    end = "2026-11-23",
+                    amount = 1000.0,
+                    earnedAmount = 900.0,
+                    carryoverAmount = 50.0
+                )
+            )
+        )
+    }
+
+
 }
