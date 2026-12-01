@@ -1550,6 +1550,8 @@ private fun ThunBudgetApp() {
     val incomeWriteDataSource = remember(store) { SharedPreferencesIncomeWriteDataSource(store) }
     val incomeWriteMutex = financialWriteMutex
     var incomeWriteVersion by remember { mutableStateOf(0L) }
+    val categoryWriteDataSource = remember(store) { SharedPreferencesCategoryWriteDataSource(store) }
+    var categoryWriteVersion by remember { mutableStateOf(0L) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -1873,6 +1875,66 @@ private fun ThunBudgetApp() {
                     Toast.makeText(
                         context,
                         error.message ?: "Не удалось сохранить регулярные платежи.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * Saves categories and all references changed by explicit renames as one
+     * financial operation. The response is reconciled as a complete snapshot.
+     */
+    fun launchCategoryWrite(
+        updated: List<BudgetCategory>,
+        renamedNames: Map<String, String> = emptyMap(),
+        onSuccess: (CategoryWriteResult) -> Unit = {}
+    ) {
+        categories = updated
+        val writeVersion = ++categoryWriteVersion
+        screenDataScope.launch {
+            financialWriteMutex.withLock {
+                runCatching {
+                    categoryWriteDataSource.save(
+                        categories = updated,
+                        renamedNames = renamedNames,
+                        currentPeriodStart = periodStart,
+                        currentPeriodEnd = periodEnd
+                    )
+                }.onSuccess { result ->
+                    if (writeVersion == categoryWriteVersion) {
+                        categories = result.snapshot.categories
+                        expenses = result.snapshot.expenses
+                        recurringPayments = result.snapshot.recurringPayments
+                        manualAllocationSnapshot =
+                            result.snapshot.manualCategoryAllocations ?: result.snapshot.categories
+                        redistributionLedger = result.snapshot.budgetRedistributionTransfers
+                        reportingPeriodCategoryPlans = result.snapshot.reportingPeriodCategoryPlans
+                        onSuccess(result)
+                        result.backupWarning?.let { warning ->
+                            Toast.makeText(
+                                context,
+                                "Категории сохранены, но резервная копия не обновлена: $warning",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                    }
+                }.onFailure { error ->
+                    if (writeVersion == categoryWriteVersion) {
+                        val snapshot = withContext(Dispatchers.IO) { screenDataSource.load() }
+                        categories = snapshot.categories
+                        expenses = snapshot.expenses
+                        recurringPayments = snapshot.recurringPayments
+                        manualAllocationSnapshot =
+                            snapshot.manualCategoryAllocations ?: snapshot.categories
+                        redistributionLedger = snapshot.budgetRedistributionTransfers
+                        reportingPeriodCategoryPlans = snapshot.reportingPeriodCategoryPlans
+                    }
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Не удалось сохранить категории.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -4027,11 +4089,16 @@ private fun ThunBudgetApp() {
                         val oldName = draft.category
                         val newName = draft.title.trim()
                         if (newName.isNotBlank() && categories.none { it.name.equals(newName, true) }) {
-                            store.prepareUndoSnapshot(); canUndo=true
-                            categories = categories.map { if (it.name == oldName) it.copy(name = newName) else it }
-                            expenses = expenses.map { if (it.category == oldName) it.copy(category = newName) else it }
-                            store.saveCategories(categories, periodStart, periodEnd); store.saveExpenses(expenses)
-                            voiceMessage = "Категория «$oldName» переименована в «$newName»."
+                            val updated = categories.map {
+                                if (it.name == oldName) it.copy(name = newName) else it
+                            }
+                            launchCategoryWrite(
+                                updated = updated,
+                                renamedNames = mapOf(oldName to newName),
+                                onSuccess = {
+                                    voiceMessage = "Категория «$oldName» переименована в «$newName»."
+                                }
+                            )
                         } else {
                             voiceMessage = "Новое название пустое или такая категория уже существует."
                         }
@@ -4074,20 +4141,22 @@ private fun ThunBudgetApp() {
                         voiceMessage = "Операция «${target.title}» от ${target.date} изменена: ${money(target.amount)} → ${money(amount)}."
                     }
                     draft.isCategoryAdd -> {
-                        store.prepareUndoSnapshot(); canUndo=true
-                        if (categories.none { it.name.equals(draft.category,true) } && categories.sumOf { it.percent } + draft.amount <= 100.0) {
-                            categories = categories + BudgetCategory(draft.category,draft.amount)
-                            store.saveCategories(categories, periodStart, periodEnd)
+                        if (categories.none { it.name.equals(draft.category,true) } &&
+                            categories.sumOf { it.percent } + draft.amount <= 100.0
+                        ) {
+                            launchCategoryWrite(categories + BudgetCategory(draft.category,draft.amount))
                         } else {
                             voiceMessage = "Категория уже существует или сумма долей превысит 100%."
                         }
                     }
                     draft.isCategoryEdit -> {
-                        store.prepareUndoSnapshot(); canUndo=true
                         val old = categories.firstOrNull { it.name.equals(draft.category,true) }
-                        if (old != null && categories.filterNot { it.name==old.name }.sumOf { it.percent } + draft.amount <= 100.0) {
-                            categories = categories.map { if (it.name==old.name) it.copy(percent=draft.amount) else it }
-                            store.saveCategories(categories, periodStart, periodEnd)
+                        if (old != null &&
+                            categories.filterNot { it.name==old.name }.sumOf { it.percent } + draft.amount <= 100.0
+                        ) {
+                            launchCategoryWrite(
+                                categories.map { if (it.name==old.name) it.copy(percent=draft.amount) else it }
+                            )
                         } else {
                             voiceMessage = "Не удалось изменить долю: проверь категорию и сумму процентов (не более 100%)."
                         }
@@ -4340,31 +4409,30 @@ private fun ThunBudgetApp() {
             if (normalizedName.isBlank() || categories.any { it.name.equals(normalizedName, true) }) {
                 false
             } else {
-                store.prepareUndoSnapshot()
-                canUndo = true
-                val updatedCategories = categories + BudgetCategory(normalizedName, percent)
-                store.saveCategories(updatedCategories, periodStart, periodEnd)
-                categories = store.loadCategories()
+                launchCategoryWrite(categories + BudgetCategory(normalizedName, percent))
                 true
             }
         },
         onDelete = { cat ->
-        store.prepareUndoSnapshot(); canUndo=true
-        categories=categories.filterNot{it.name==cat.name}; store.saveCategories(categories, periodStart, periodEnd); showCategoryManager=false
-    },onEdit={cat->editingCategory=cat;showCategoryManager=false})
+            launchCategoryWrite(
+                categories.filterNot { it.name == cat.name },
+                onSuccess = { showCategoryManager = false }
+            )
+        },
+        onEdit = { cat -> editingCategory = cat; showCategoryManager = false }
+    )
     editingCategory?.let { oldCat ->
         CategoryEditDialog(oldCat,onDismiss={editingCategory=null},onSave={name,percent->
             if(categories.none{it.name.equals(name,true)&&it.name!=oldCat.name}) {
-                store.prepareUndoSnapshot(); canUndo=true
-                categories=categories.map{if(it.name==oldCat.name) it.copy(name=name,percent=percent) else it}
-                expenses=expenses.map{if(it.category==oldCat.name) it.copy(category=name) else it}
-                recurringPayments = renameRecurringPaymentCategories(recurringPayments, mapOf(oldCat.name to name))
-                store.saveRecurringPayments(recurringPayments)
-                store.renameBudgetRedistributionCategories(mapOf(oldCat.name to name))
-                redistributionLedger=store.loadBudgetRedistributionLedger()
-                store.saveCategories(categories, periodStart, periodEnd); store.saveExpenses(expenses)
+                val updated = categories.map {
+                    if(it.name==oldCat.name) it.copy(name=name,percent=percent) else it
+                }
+                launchCategoryWrite(
+                    updated = updated,
+                    renamedNames = if (oldCat.name.equals(name, true)) emptyMap() else mapOf(oldCat.name to name),
+                    onSuccess = { editingCategory = null }
+                )
             }
-            editingCategory=null
         })
     }
     selectedCategory?.let { categoryName ->
@@ -4485,16 +4553,18 @@ private fun ThunBudgetApp() {
         } else backupMessage="Не удалось восстановить предыдущую копию."
         showSettings=false
     },onSave={newIncome,newSavings,newCats,start,end,renameMap->
-        if (renameMap.isNotEmpty()) {
-            expenses = expenses.map { expense -> expense.copy(category = renameMap[expense.category] ?: expense.category) }
-            store.saveExpenses(expenses)
-            recurringPayments = renameRecurringPaymentCategories(recurringPayments, renameMap)
-            store.saveRecurringPayments(recurringPayments)
-            store.renameBudgetRedistributionCategories(renameMap)
-            redistributionLedger = store.loadBudgetRedistributionLedger()
-        }
-        income=newIncome; savingsGoal=newSavings; categories=newCats; periodStart=start; periodEnd=end; selectedPeriod=-1; store.saveSelectedPeriod(-1); store.savePeriod(start,end)
-        store.saveIncome(income); store.saveSavingsGoal(savingsGoal); store.saveCategories(categories, periodStart, periodEnd); showSettings=false    })
+        launchCategoryWrite(
+            updated = newCats,
+            renamedNames = renameMap,
+            onSuccess = {
+                income=newIncome; savingsGoal=newSavings
+                periodStart=start; periodEnd=end; selectedPeriod=-1
+                store.saveSelectedPeriod(-1); store.savePeriod(start,end)
+                store.saveIncome(income); store.saveSavingsGoal(savingsGoal)
+                showSettings=false
+            }
+        )
+    })
     if(showResetConfirmation) AppAlertDialog(
                 onDismissRequest={showResetConfirmation=false},
         title={Text("Полностью сбросить данные?")},
