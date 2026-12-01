@@ -1,5 +1,6 @@
 package ru.scooblydoon.thunbudget
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -80,3 +81,22 @@ internal data class LegacyRoomMigrationOutcome(
     val completedAtEpochMillis: Long,
     val summary: LegacyRoomMigrationSummary
 )
+
+
+/** Production wiring; Room is opened lazily only after the runner completes preflight. */
+internal fun createLegacyRoomMigrationRunner(
+    context: Context,
+    budgetStore: BudgetStore
+): LegacyRoomMigrationRunner {
+    val appContext = context.applicationContext
+    val preferences = appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+    return LegacyRoomMigrationRunner(
+        currentSourcePreferences = { preferences.all },
+        preparePreflight = { budgetStore.prepareRoomMigrationPreflight() },
+        createStore = {
+            RoomLegacyRoomMigrationStore(
+                ThunBudgetDatabase.getInstance(appContext)
+            )
+        }
+    )
+}
