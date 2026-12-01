@@ -77,7 +77,7 @@ internal object LegacyRoomMigrationRawValidator {
             }
             optionalBoolean(row, "active", true, prefix)
 
-            val completedMonths = when {
+            val completedMonths: List<*> = when {
                 !row.containsKey("completedMonths") -> emptyList()
                 row["completedMonths"] == null -> emptyList()
                 row["completedMonths"] is List<*> -> row["completedMonths"] as List<*>
