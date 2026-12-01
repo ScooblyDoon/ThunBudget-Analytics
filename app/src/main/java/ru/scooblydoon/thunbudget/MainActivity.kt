@@ -13,6 +13,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -53,6 +54,8 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal data class PeriodIncome(
     val start: String,
@@ -439,6 +442,111 @@ internal class BudgetStore(context: Context) {
         flexiblePeriodRepository.save(items)
         saveAutomaticBackup()
     }
+
+
+    /**
+     * Creates a verified, read-only migration preflight from one stable view of
+     * the existing preferences. This method never opens Room or writes to the
+     * active financial store; it only creates an app-private safety snapshot.
+     */
+    suspend fun prepareRoomMigrationPreflight(): LegacyRoomMigrationPreflightResult =
+        withContext(Dispatchers.IO) {
+            val sourcePreferences = prefs.all
+            sourcePreferences.forEach { (key, value) ->
+                if (BackupKeyPolicy.isKnownKey(key)) {
+                    require(
+                        BackupKeyPolicy.isSupported(key, value) ||
+                            BackupKeyPolicy.isLegacyDeviceOnlyKey(key, value)
+                    ) {
+                        "Поле «$key» имеет неподдерживаемый тип. Перенос остановлен без изменения данных."
+                    }
+                }
+            }
+
+            val sourcePreferencesFingerprint =
+                LegacyRoomMigrationPreflightFingerprint.calculate(sourcePreferences)
+            val backupJson = exportBackup()
+            require(isBackupSnapshotValid(backupJson)) {
+                "Текущая резервная копия не прошла проверку целостности. Перенос остановлен."
+            }
+
+            val migrationCompleted =
+                sourcePreferences[IncomeLedgerRepository.MIGRATION_KEY] as? Boolean ?: false
+            require(migrationCompleted) {
+                "Сначала необходимо завершить существующий перенос legacy-журнала доходов."
+            }
+
+            val manualSnapshotRaw = sourcePreferences["analytics_manual_allocation_snapshot"] as? String
+            val manualAllocation = if (manualSnapshotRaw == null) {
+                null
+            } else {
+                loadManualAllocationSnapshot()
+                    ?: throw IllegalArgumentException(
+                        "Ручной снимок распределения повреждён. Перенос остановлен без изменения данных."
+                    )
+            }
+
+            // Read the canonical journal strictly. Unlike the UI helper, this
+            // preflight does not replace parse failures with an empty list.
+            val source = LegacyRoomMigrationSnapshot(
+                expenses = loadExpenses(),
+                incomeEntries = incomeLedger.load(),
+                categories = loadCategories(),
+                reportingPeriodCategoryPlans = loadReportingPeriodCategoryPlans(),
+                recurringPayments = loadRecurringPayments(),
+                flexiblePeriods = loadFlexiblePeriods(),
+                manualCategoryAllocations = manualAllocation,
+                budgetRedistributionTransfers = loadBudgetRedistributionLedger(),
+                settings = LegacyRoomMigrationSettings(
+                    monthlyIncomeRubles = loadIncome(),
+                    savingsGoalPercent = loadSavingsGoal(),
+                    reportingFirstStartDay = loadFirstPeriodStartDay(),
+                    reportingFirstEndDay = loadFirstPeriodEndDay(),
+                    currentPeriodStartIso = loadPeriodStart(),
+                    currentPeriodEndIso = loadPeriodEnd(),
+                    selectedReportingPeriod = loadSelectedPeriod(),
+                    autoRedistributionEnabled = loadAutoRedistributionEnabled(),
+                    analyticsAutoAllocationEnabled = loadAutoAllocationEnabled(),
+                    incomeLedgerMigrationCompleted = migrationCompleted
+                )
+            )
+            val batch = LegacyRoomMigrationMapper.map(source)
+
+            // SharedPreferences can be edited by another thread while the
+            // models are being read. Refuse a mixed snapshot instead of
+            // importing rows assembled from different source states.
+            require(
+                LegacyRoomMigrationPreflightFingerprint.calculate(prefs.all) ==
+                    sourcePreferencesFingerprint
+            ) {
+                "Данные бюджета изменились во время проверки. Повторите preflight."
+            }
+
+            val safetyStore = LegacyRoomMigrationSafetySnapshotStore(
+                directory = File(appContext.filesDir, "migration-safety"),
+                isValidBackupSnapshot = ::isBackupSnapshotValid
+            )
+            val safetySnapshot = safetyStore.save(
+                backupJson = backupJson,
+                sourceFingerprint = batch.sourceFingerprint,
+                createdAtEpochMillis = System.currentTimeMillis()
+            )
+            require(safetyStore.read(safetySnapshot) == backupJson) {
+                "Не удалось подтвердить защитную копию перед Room-переносом."
+            }
+            require(
+                LegacyRoomMigrationPreflightFingerprint.calculate(prefs.all) ==
+                    sourcePreferencesFingerprint
+            ) {
+                "Данные бюджета изменились во время сохранения защитной копии. Room-импорт не выполнялся."
+            }
+
+            LegacyRoomMigrationPreflightResult(
+                safetySnapshot = safetySnapshot,
+                sourcePreferencesFingerprint = sourcePreferencesFingerprint,
+                batch = batch
+            )
+        }
 
     fun loadExpenses(): List<Expense> {
         val raw=prefs.getString("expenses","[]") ?: "[]"
