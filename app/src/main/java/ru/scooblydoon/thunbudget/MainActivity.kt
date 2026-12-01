@@ -516,14 +516,8 @@ internal class BudgetStore(context: Context) {
         val start = row["start"] as String
         val end = row["end"] as String
         val amount = (row["amount"] as Number).toDouble()
-        val additionalFallbackMinorUnits = existingIncomeEntries
-            .asSequence()
-            .filter {
-                it.periodStart == start && it.periodEnd == end && it.isAdditional
-            }
-            .fold(0L) { total, entry ->
-                Math.addExact(total, Money.fromLegacyRubles(entry.amount).minorUnits)
-            }
+        val additionalFallbackMinorUnits =
+            additionalIncomeMinorUnitsForPeriod(existingIncomeEntries, start, end)
         LegacyPeriodIncome(
             start = start,
             end = end,
