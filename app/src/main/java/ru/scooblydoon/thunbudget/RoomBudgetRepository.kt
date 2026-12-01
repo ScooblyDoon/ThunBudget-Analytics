@@ -260,21 +260,164 @@ internal class RoomBudgetRepository(
         )
     }
 
+    /**
+     * Replaces the expense collection while preserving the explicit carryover
+     * relationship in the canonical income ledger. A linked carryover follows
+     * an edited expense amount and is removed when its linked expense is removed.
+     */
     suspend fun replaceExpenses(items: List<Expense>) {
         val rows = RoomBudgetDomainMapper.toExpenseEntities(items)
         database.withTransaction {
             requireMigrationComplete()
+            val currentIncome = database.incomeEntryDao().getAll()
+            requireUniqueIncomeExpenseLinks(currentIncome)
+            val expensesById = rows.associateBy { it.id }
+            val reconciledIncome = currentIncome.mapNotNull { income ->
+                val linkedId = income.linkedExpenseId ?: return@mapNotNull income
+                val linkedExpense = expensesById[linkedId] ?: return@mapNotNull null
+                income.copy(amountMinorUnits = linkedExpense.amountMinorUnits)
+            }
+
+            // The ledger is cleared first so a removed linked expense cannot
+            // leave a dangling carryover reference in the same committed state.
+            database.incomeEntryDao().clear()
+            database.incomeEntryDao().upsertAll(reconciledIncome)
             database.expenseDao().clear()
             database.expenseDao().upsertAll(rows)
+
+            check(database.expenseDao().getAll().toSet() == rows.toSet()) {
+                "Сверка расходов Room после замены не совпала."
+            }
+            check(database.incomeEntryDao().getAll().toSet() == reconciledIncome.toSet()) {
+                "Сверка связанного журнала доходов Room после замены не совпала."
+            }
         }
     }
 
+    /**
+     * Replaces the canonical income ledger and reconciles every linked
+     * carryover expense in the same transaction. Removing a linked carryover
+     * removes its generated expense; changing its amount updates that expense.
+     */
     suspend fun replaceIncomeEntries(items: List<IncomeEntry>) {
         val rows = RoomBudgetDomainMapper.toIncomeEntities(items)
         database.withTransaction {
             requireMigrationComplete()
-            database.incomeEntryDao().clear()
-            database.incomeEntryDao().upsertAll(rows)
+            val existing = database.incomeEntryDao().getAll()
+            replaceIncomeEntriesWithinTransaction(rows, existing)
+        }
+    }
+
+    /** Inserts one income row. A linked carryover must point at an existing expense. */
+    suspend fun addIncomeEntry(entry: IncomeEntry) {
+        val row = RoomBudgetDomainMapper.toIncomeEntities(listOf(entry)).single()
+        database.withTransaction {
+            requireMigrationComplete()
+            val current = database.incomeEntryDao().getAll()
+            check(current.none { it.id == row.id }) {
+                "Запись дохода с таким идентификатором уже существует."
+            }
+            val combined = current + row
+            requireUniqueIncomeExpenseLinks(combined)
+            row.linkedExpenseId?.let { linkedId ->
+                val expense = database.expenseDao().getById(linkedId)
+                    ?: error("Связанный расход для переноса не найден.")
+                database.expenseDao().upsert(expense.copy(amountMinorUnits = row.amountMinorUnits))
+            }
+            database.incomeEntryDao().upsert(row)
+            check(database.incomeEntryDao().getById(row.id) == row) {
+                "Не удалось проверить сохранение дохода в Room."
+            }
+        }
+    }
+
+    /**
+     * Updates an income entry and its linked carryover expense atomically.
+     * Returns false when the income ID is not present.
+     */
+    suspend fun updateIncomeEntry(entry: IncomeEntry): Boolean {
+        val row = RoomBudgetDomainMapper.toIncomeEntities(listOf(entry)).single()
+        return database.withTransaction {
+            requireMigrationComplete()
+            val current = database.incomeEntryDao().getAll()
+            if (current.none { it.id == row.id }) return@withTransaction false
+            val combined = current.filterNot { it.id == row.id } + row
+            requireUniqueIncomeExpenseLinks(combined)
+            row.linkedExpenseId?.let { linkedId ->
+                val expense = database.expenseDao().getById(linkedId)
+                    ?: error("Связанный расход для переноса не найден.")
+                database.expenseDao().upsert(expense.copy(amountMinorUnits = row.amountMinorUnits))
+            }
+            database.incomeEntryDao().upsert(row)
+            check(database.incomeEntryDao().getById(row.id) == row) {
+                "Не удалось проверить изменение дохода в Room."
+            }
+            true
+        }
+    }
+
+    /**
+     * Changes only the primary income for a reporting period. Additional
+     * receipts and carryovers are retained by the existing ledger rules.
+     */
+    suspend fun setPeriodIncomeTotal(
+        start: String,
+        end: String,
+        amount: Double
+    ): List<IncomeEntry> = database.withTransaction {
+        requireMigrationComplete()
+        val existing = database.incomeEntryDao().getAll()
+        val domain = RoomBudgetDomainMapper.toDomainIncomeEntries(existing)
+        val updated = IncomeLedgerRules.replacePrimaryIncome(domain, start, end, amount)
+        val rows = RoomBudgetDomainMapper.toIncomeEntities(updated)
+        replaceIncomeEntriesWithinTransaction(rows, existing)
+        RoomBudgetDomainMapper.toDomainIncomeEntries(database.incomeEntryDao().getAll())
+    }
+
+    private suspend fun replaceIncomeEntriesWithinTransaction(
+        rows: List<IncomeEntryEntity>,
+        existing: List<IncomeEntryEntity>
+    ) {
+        requireUniqueIncomeExpenseLinks(rows)
+        val currentExpenses = database.expenseDao().getAll()
+        val expensesById = currentExpenses.associateBy { it.id }
+        val linkedByExpenseId = rows.mapNotNull { row ->
+            row.linkedExpenseId?.let { linkedId ->
+                require(expensesById.containsKey(linkedId)) {
+                    "Связанный расход для переноса не найден."
+                }
+                linkedId to row
+            }
+        }.toMap()
+        val retainedLinkedExpenseIds = linkedByExpenseId.keys
+        val removedLinkedExpenseIds = existing.mapNotNull { it.linkedExpenseId }
+            .toSet() - retainedLinkedExpenseIds
+
+        val updatedExpenses = currentExpenses
+            .filterNot { it.id in removedLinkedExpenseIds }
+            .map { expense ->
+                val linkedIncome = linkedByExpenseId[expense.id]
+                if (linkedIncome == null) expense
+                else expense.copy(amountMinorUnits = linkedIncome.amountMinorUnits)
+            }
+
+        removedLinkedExpenseIds.forEach { database.expenseDao().deleteById(it) }
+        database.expenseDao().upsertAll(updatedExpenses)
+        database.incomeEntryDao().clear()
+        database.incomeEntryDao().upsertAll(rows)
+
+        check(database.incomeEntryDao().getAll().toSet() == rows.toSet()) {
+            "Сверка журнала доходов Room после замены не совпала."
+        }
+        check(database.expenseDao().getAll().toSet() == updatedExpenses.toSet()) {
+            "Сверка связанных расходов Room после замены доходов не совпала."
+        }
+    }
+
+    private fun requireUniqueIncomeExpenseLinks(rows: List<IncomeEntryEntity>) {
+        val linkedIds = rows.mapNotNull { it.linkedExpenseId }
+        require(linkedIds.distinct().size == linkedIds.size) {
+            "Один расход не может быть привязан к нескольким записям переноса."
         }
     }
 
@@ -365,13 +508,25 @@ internal class RoomBudgetRepository(
     }
 
     suspend fun deleteExpense(id: Long) {
-        requireMigrationComplete()
-        database.expenseDao().deleteById(id)
+        database.withTransaction {
+            requireMigrationComplete()
+            database.incomeEntryDao().getAll()
+                .filter { it.linkedExpenseId == id }
+                .forEach { database.incomeEntryDao().deleteById(it.id) }
+            database.expenseDao().deleteById(id)
+        }
     }
 
-    suspend fun deleteIncomeEntry(id: String) {
+    suspend fun deleteIncomeEntry(id: String): Boolean = database.withTransaction {
         requireMigrationComplete()
+        val existing = database.incomeEntryDao().getById(id) ?: return@withTransaction false
         database.incomeEntryDao().deleteById(id)
+        existing.linkedExpenseId?.let { linkedId ->
+            val stillReferenced = database.incomeEntryDao().getAll()
+                .any { it.linkedExpenseId == linkedId }
+            if (!stillReferenced) database.expenseDao().deleteById(linkedId)
+        }
+        true
     }
 
     suspend fun periodIncomeMinorUnits(start: String, end: String): Long {

@@ -223,3 +223,14 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - The repository reads every table back and compares it with the requested rows before commit. Any callback, validation, SQL, or reconciliation failure aborts the transaction.
 - Added a SQLite-backed integration test covering a combined expense/income/category/plan/manual-allocation/settings update, exact kopeck persistence, marker preservation, and rejection of attempted marker mutation.
 - This is a repository capability only: no production caller is switched yet. SharedPreferences remains authoritative until the UI, widget, worker, assistant and backup call sites are migrated and cutover/rollback orchestration is ready.
+
+
+## 16. Room income-ledger mutations and carryover consistency (2026-12-01)
+
+- Added an indexed Room DAO lookup by income-entry ID and targeted repository operations for inserting, updating, deleting, and replacing income-ledger rows.
+- A carryover with a linked expense is now updated or removed together with that expense in the same SQLite transaction. A missing linked expense or duplicate link is rejected before the transaction commits.
+- Replacing the expense collection reconciles linked carryover entries: changing an expense amount updates the linked income amount, while removing the expense removes its generated carryover row. Deleting a linked expense through the repository likewise removes the carryover row.
+- Replacing the income ledger removes expenses for carryover links that were removed, updates retained linked expenses to the ledger amount, and validates all new links against the current expense table.
+- Added a Room implementation of the existing `IncomeLedgerRules.replacePrimaryIncome` behavior. Editing the base income for a period preserves additional income and carryover rows, rather than flattening or duplicating the ledger.
+- Added SQLite-backed integration coverage for insert/update/delete, missing-link rollback, amount reconciliation, carryover deletion, and preservation of additional income when the period's primary income is edited.
+- No UI, widget, worker, or backup caller is switched by this increment. SharedPreferences remains authoritative until the complete caller migration and cutover sequence is ready.

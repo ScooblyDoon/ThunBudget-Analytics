@@ -221,6 +221,9 @@ interface IncomeEntryDao {
     @Query("SELECT * FROM income_entries ORDER BY dateIso DESC, id")
     suspend fun getAll(): List<IncomeEntryEntity>
 
+    @Query("SELECT * FROM income_entries WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): IncomeEntryEntity?
+
     @Query(
         """SELECT * FROM income_entries
            WHERE periodStartIso = :periodStartIso AND periodEndIso = :periodEndIso

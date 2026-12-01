@@ -307,6 +307,135 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun carryoverIncomeInsertUpdateAndDeleteStayLinkedToTheirExpense() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.replaceExpenses(
+                listOf(Expense(401L, "Перенос остатка", "Перенос средств", 100.0, "2026-12-01"))
+            )
+
+            val carryover = IncomeEntry(
+                id = "carryover-401",
+                title = "Перенос остатка",
+                amount = 100.0,
+                date = "2026-12-01",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isCarryover = true,
+                linkedExpenseId = 401L
+            )
+            repository.addIncomeEntry(carryover)
+            assertEquals(10_000L, database.expenseDao().getById(401L)?.amountMinorUnits)
+            assertEquals(10_000L, database.incomeEntryDao().getById(carryover.id)?.amountMinorUnits)
+
+            val updated = carryover.copy(amount = 1_250.75)
+            assertTrue(repository.updateIncomeEntry(updated))
+            assertEquals(125_075L, database.expenseDao().getById(401L)?.amountMinorUnits)
+            assertEquals(125_075L, database.incomeEntryDao().getById(carryover.id)?.amountMinorUnits)
+
+            val beforeInvalidUpdate = repository.readSnapshot()
+            try {
+                repository.updateIncomeEntry(updated.copy(linkedExpenseId = 999L))
+                throw AssertionError("A carryover update must reject a missing linked expense.")
+            } catch (_: IllegalStateException) {
+                // Expected: the write must roll back without changing either row.
+            }
+            assertEquals(beforeInvalidUpdate, repository.readSnapshot())
+
+            assertTrue(repository.deleteIncomeEntry(carryover.id))
+            assertEquals(null, database.expenseDao().getById(401L))
+            assertEquals(null, database.incomeEntryDao().getById(carryover.id))
+            assertFalse(repository.deleteIncomeEntry(carryover.id))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun replacingExpensesAndIncomePreservesOrRemovesCarryoverLinksAsOneUnit() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.replaceExpenses(
+                listOf(
+                    Expense(501L, "Перенос A", "Перенос средств", 100.0, "2026-12-01"),
+                    Expense(502L, "Обычный расход", "Продукты", 200.0, "2026-12-02")
+                )
+            )
+            val carryover = IncomeEntry(
+                id = "carryover-501",
+                title = "Перенос средств",
+                amount = 100.0,
+                date = "2026-12-01",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isCarryover = true,
+                linkedExpenseId = 501L
+            )
+            val additional = IncomeEntry(
+                id = "additional-501",
+                title = "Премия",
+                amount = 500.0,
+                date = "2026-12-02",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isAdditional = true
+            )
+            val primary = IncomeEntry(
+                id = "primary-501",
+                title = "Доход за период",
+                amount = 50_000.0,
+                date = "2026-12-08",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08"
+            )
+            repository.replaceIncomeEntries(listOf(primary, additional, carryover))
+
+            // Changing the expense amount updates its linked carryover income.
+            repository.replaceExpenses(
+                listOf(
+                    Expense(501L, "Перенос A", "Перенос средств", 150.25, "2026-12-01"),
+                    Expense(502L, "Обычный расход", "Продукты", 200.0, "2026-12-02")
+                )
+            )
+            assertEquals(15_025L, database.incomeEntryDao().getById(carryover.id)?.amountMinorUnits)
+
+            // Setting base income preserves one-off receipts and carryovers.
+            val periodEntries = repository.setPeriodIncomeTotal(
+                start = "2026-11-24",
+                end = "2026-12-08",
+                amount = 60_000.0
+            )
+            assertEquals(60_000.0, periodEntries.single { it.id == "manual-2026-11-24-2026-12-08" }.amount, 0.001)
+            assertTrue(periodEntries.any { it.id == additional.id })
+            assertTrue(periodEntries.any { it.id == carryover.id })
+            assertEquals(15_025L, database.expenseDao().getById(501L)?.amountMinorUnits)
+
+            // Removing the carryover entry deletes only its generated expense.
+            repository.replaceIncomeEntries(periodEntries.filterNot { it.id == carryover.id })
+            assertEquals(null, database.expenseDao().getById(501L))
+            assertEquals(1, database.expenseDao().getAll().count { it.id == 502L })
+            assertEquals(null, database.incomeEntryDao().getById(carryover.id))
+            assertTrue(database.incomeEntryDao().getById(additional.id) != null)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun restoresV2BackupInOneTransactionAndRejectsStaleExpectedSnapshot() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
