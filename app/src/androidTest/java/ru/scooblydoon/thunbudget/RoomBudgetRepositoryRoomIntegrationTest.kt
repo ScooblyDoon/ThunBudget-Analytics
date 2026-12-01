@@ -307,6 +307,183 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun categoryRenameReconcilesCurrentReferencesAndKeepsOlderPeriodPlans() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 5_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = true,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            repository.replaceCategories(
+                listOf(
+                    BudgetCategory("Продукты", 40.0),
+                    BudgetCategory("Транспорт", 60.0)
+                )
+            )
+            repository.replaceExpenses(
+                listOf(
+                    Expense(811L, "Покупка продуктов", "Продукты", 1_250.75, "2026-11-25"),
+                    Expense(812L, "Проезд", "Транспорт", 50.0, "2026-11-26")
+                )
+            )
+            repository.replaceRecurringPayments(
+                listOf(
+                    RecurringPayment(
+                        id = "category-rename-payment",
+                        title = "Подписка",
+                        amount = 500.0,
+                        category = "Продукты",
+                        dayOfMonth = 15,
+                        active = true,
+                        completedMonths = setOf("2026-11")
+                    )
+                )
+            )
+            repository.replaceReportingPeriodCategoryPlans(
+                mapOf(
+                    ("2026-10-24" to "2026-11-08") to
+                        mapOf("Продукты" to 40.0, "Транспорт" to 60.0),
+                    ("2026-11-24" to "2026-12-08") to
+                        mapOf("Продукты" to 40.0, "Транспорт" to 60.0)
+                )
+            )
+            repository.replaceManualCategoryAllocations(
+                listOf(
+                    BudgetCategory("Продукты", 40.0),
+                    BudgetCategory("Транспорт", 60.0)
+                )
+            )
+            repository.replaceBudgetRedistributionTransfers(
+                listOf(
+                    AppliedBudgetRedistributionTransfer(
+                        periodStart = LocalDate.parse("2026-11-09"),
+                        periodEnd = LocalDate.parse("2026-11-23"),
+                        fromCategory = "Транспорт",
+                        toCategory = "Продукты",
+                        amount = 10.30,
+                        proposalFingerprint = "c".repeat(64),
+                        appliedAt = "2026-11-20T12:00:00Z"
+                    )
+                )
+            )
+
+            val before = repository.readSnapshot()
+            val updated = repository.updateCategoriesAndReconcileRenames(
+                items = listOf(
+                    BudgetCategory("Продукты и быт", 40.0),
+                    BudgetCategory("Транспорт", 60.0)
+                ),
+                renamedNames = mapOf("Продукты" to "Продукты и быт"),
+                currentPeriodStart = "2026-11-24",
+                currentPeriodEnd = "2026-12-08"
+            )
+            val after = repository.readSnapshot()
+            val domain = repository.readDomainSnapshot()
+
+            assertEquals(
+                listOf("Продукты и быт", "Транспорт"),
+                domain.categories.map { it.name }
+            )
+            assertEquals("Продукты и быт", domain.expenses.single { it.id == 811L }.category)
+            assertEquals("Транспорт", domain.expenses.single { it.id == 812L }.category)
+            assertEquals(125_075L, after.expenses.single { it.id == 811L }.amountMinorUnits)
+            assertEquals("Продукты и быт", domain.recurringPayments.single().category)
+            assertEquals(setOf("2026-11"), domain.recurringPayments.single().completedMonths)
+            assertEquals("Продукты и быт", domain.manualCategoryAllocations?.single {
+                it.name == "Продукты и быт"
+            }?.name)
+            assertEquals("Продукты и быт", domain.budgetRedistributionTransfers.single().toCategory)
+
+            val historicalPlan = domain.reportingPeriodCategoryPlans[
+                "2026-10-24" to "2026-11-08"
+            ]
+            assertEquals(40.0, historicalPlan?.get("Продукты") ?: 0.0, 0.0001)
+            assertFalse(historicalPlan?.containsKey("Продукты и быт") == true)
+            val activePlan = domain.reportingPeriodCategoryPlans[
+                "2026-11-24" to "2026-12-08"
+            ]
+            assertEquals(40.0, activePlan?.get("Продукты и быт") ?: 0.0, 0.0001)
+            assertFalse(activePlan?.containsKey("Продукты") == true)
+            assertEquals(before.migrationMarkers, after.migrationMarkers)
+            assertEquals(10_30L, after.budgetRedistributionTransfers.single().amountMinorUnits)
+            assertEquals(after.migrationMarkers, updated.migrationMarkers)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun categoryRenameIntoAnExistingCategoryRollsBackWithoutPartialChanges() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            repository.replaceCategories(
+                listOf(
+                    BudgetCategory("Категория A", 40.0),
+                    BudgetCategory("Категория B", 60.0)
+                )
+            )
+            repository.replaceExpenses(
+                listOf(Expense(813L, "Проверка", "Категория A", 100.0, "2026-12-01"))
+            )
+            val before = repository.readSnapshot()
+
+            try {
+                repository.updateCategoriesAndReconcileRenames(
+                    items = listOf(BudgetCategory("Категория B", 100.0)),
+                    renamedNames = mapOf("Категория A" to "Категория B"),
+                    currentPeriodStart = "2026-11-24",
+                    currentPeriodEnd = "2026-12-08"
+                )
+                throw AssertionError("Renaming into an existing category must be rejected.")
+            } catch (_: IllegalArgumentException) {
+                // Expected: a rename is not an implicit category merge.
+            }
+
+            assertEquals(before, repository.readSnapshot())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun carryoverIncomeInsertUpdateAndDeleteStayLinkedToTheirExpense() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(

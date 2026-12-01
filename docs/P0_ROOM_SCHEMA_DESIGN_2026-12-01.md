@@ -38,7 +38,7 @@
 - `title`, `categoryName`, `dateIso`;
 - `amountMinorUnits: Long`;
 - индексы по дате и категории.
-- Не создавать FK на категории: строковые названия могут быть переименованы/удалены, а исторические операции должны остаться.
+- Не создавать FK на категории: строковые названия хранятся как денормализованные значения. Явное пользовательское переименование может переклассифицировать расходы и активные ссылки через один repository transaction; удаление категории не запускает каскадное изменение записей.
 
 ### income_entries
 - `id: String` — сохранить существующие ID;
@@ -245,3 +245,18 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - Replacing recurring templates now preserves committed completion months for template IDs that remain present, even if a stale caller omits those months. Removing a template removes its child completion rows as required by the foreign key; already-recorded expenses remain independent history rows.
 - Added SQLite-backed integration tests for atomic confirmation, duplicate retry suppression, inactive/future template rejection, reuse of a matching manual expense, and preservation of completion markers on template edits.
 - The production UI, alarm/notification worker and widget are not switched yet. SharedPreferences remains authoritative until every caller is migrated and the cutover/rollback plan is complete.
+
+
+## 12. Атомарное обновление категорий и переименование ссылок (2026-12-01)
+
+Добавлен метод RoomBudgetRepository.updateCategoriesAndReconcileRenames(...).
+
+- Нормализует текущий набор категорий той же логикой, что и legacy BudgetStore.saveCategories(), сохраняя protectedFromRedistribution.
+- В одной транзакции обновляет справочник категорий, наименования категорий в расходах, шаблонах регулярных платежей, ручном снимке распределения и обе стороны записей журнала бюджетного перераспределения.
+- Существующие подтверждения регулярных платежей сохраняются, поскольку меняется только поле категории шаблона.
+- Для текущего отчётного периода пересоздаёт снимок долей, когда список/доли категорий действительно изменились. Старые планы других периодов остаются неизменными.
+- Переименование в уже существующую категорию не превращается в неявное объединение: операция отклоняется до записи. Проверка после преобразования также запрещает превращать перенос бюджета в перевод категории самой в себя.
+- Использует общий updateDomainSnapshot: все таблицы валидируются до записи, сохраняются в одной SQLite-транзакции и проверяются обратным чтением; marker миграции остаётся неизменным.
+- Добавлены SQLite-backed instrumentation tests на полную сверку переименования и rollback при конфликте имён. CI компилирует эти тесты; запуск на устройстве остаётся отложенным до окончания миграции и последующей приёмки.
+
+Метод пока не подключён к UI. SharedPreferences остаётся действующим хранилищем, main не изменяется.

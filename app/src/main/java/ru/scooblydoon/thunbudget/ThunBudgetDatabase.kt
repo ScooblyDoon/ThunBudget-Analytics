@@ -15,8 +15,10 @@ import androidx.room.Query
 /**
  * Local Room representation of one real cash expense.
  *
- * Monetary values are stored as integer kopecks. Category names are snapshots,
- * not foreign keys: renaming/deleting a category must not rewrite history.
+ * Monetary values are stored as integer kopecks. Category names are denormalized
+ * strings, not foreign keys. A user-requested rename explicitly reconciles these
+ * labels through one repository transaction; deleting a category never triggers
+ * an implicit cascade over recorded expenses.
  */
 @Entity(
     tableName = "expenses",

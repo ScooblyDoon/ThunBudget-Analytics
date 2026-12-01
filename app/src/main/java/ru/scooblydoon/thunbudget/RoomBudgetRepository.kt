@@ -436,6 +436,144 @@ internal class RoomBudgetRepository(
         }
     }
 
+    /**
+     * Updates the active category configuration and reconciles references affected by
+     * explicit user renames in one Room transaction. The selected period plan is
+     * refreshed only when its category allocation actually changes; older period
+     * plans remain historical snapshots.
+     *
+     * Expense labels, recurring templates, the manual allocation baseline and the
+     * budget redistribution ledger follow the same rename map as the legacy UI.
+     * A rename into a category that still exists is rejected rather than merged.
+     */
+    suspend fun updateCategoriesAndReconcileRenames(
+        items: List<BudgetCategory>,
+        renamedNames: Map<String, String>,
+        currentPeriodStart: String? = null,
+        currentPeriodEnd: String? = null
+    ): RoomBudgetDomainSnapshot {
+        require((currentPeriodStart == null) == (currentPeriodEnd == null)) {
+            "Для обновления плана нужно передать обе границы отчётного периода."
+        }
+
+        return updateDomainSnapshot { current ->
+            val normalizedPairs = BudgetAllocationCalculator.withReserve(
+                items.map { it.name to it.percent }
+            )
+            val normalized = normalizedPairs.map { pair ->
+                val source = items.firstOrNull {
+                    it.name.trim().equals(pair.first.trim(), ignoreCase = true)
+                }
+                BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+            }
+
+            val renameByOldName = linkedMapOf<String, String>()
+            val requestedSources = mutableSetOf<String>()
+            renamedNames.forEach { (rawOldName, rawNewName) ->
+                val oldKey = rawOldName.trim().lowercase(Locale.ROOT)
+                val newName = rawNewName.trim()
+                require(oldKey.isNotEmpty() && newName.isNotEmpty()) {
+                    "Переименование содержит пустое название категории."
+                }
+                require(requestedSources.add(oldKey)) {
+                    "Одна категория указана для переименования несколько раз."
+                }
+                val existing = current.categories.firstOrNull {
+                    it.name.trim().equals(rawOldName.trim(), ignoreCase = true)
+                } ?: throw IllegalArgumentException("Категория для переименования не найдена.")
+                val target = normalized.firstOrNull {
+                    it.name.trim().equals(newName, ignoreCase = true)
+                } ?: throw IllegalArgumentException("Новое название отсутствует в обновлённом списке категорий.")
+                renameByOldName[existing.name] = target.name
+            }
+
+            val sourceKeys = renameByOldName.keys.map {
+                it.trim().lowercase(Locale.ROOT)
+            }.toSet()
+            val destinationKeys = renameByOldName.values.map {
+                it.trim().lowercase(Locale.ROOT)
+            }
+            require(destinationKeys.distinct().size == destinationKeys.size) {
+                "Несколько категорий нельзя переименовать в одно название."
+            }
+            renameByOldName.values.forEach { targetName ->
+                val conflictingCategory = current.categories.firstOrNull {
+                    it.name.equals(targetName, ignoreCase = true) &&
+                        it.name.trim().lowercase(Locale.ROOT) !in sourceKeys
+                }
+                require(conflictingCategory == null) {
+                    "Категория с таким названием уже существует. Объединение категорий не выполняется автоматически."
+                }
+            }
+
+            fun renamedCategoryName(value: String): String =
+                renameByOldName.entries.firstOrNull {
+                    it.key.equals(value, ignoreCase = true)
+                }?.value ?: value
+
+            val updatedExpenses = current.expenses.map { expense ->
+                val nextCategory = renamedCategoryName(expense.category)
+                if (nextCategory == expense.category) expense
+                else expense.copy(category = nextCategory)
+            }
+            val updatedRecurringPayments = current.recurringPayments.map { payment ->
+                val nextCategory = renamedCategoryName(payment.category)
+                if (nextCategory == payment.category) payment
+                else payment.copy(category = nextCategory)
+            }
+            val updatedManualAllocations = current.manualCategoryAllocations?.map { category ->
+                val nextName = renamedCategoryName(category.name)
+                if (nextName == category.name) category
+                else category.copy(name = nextName)
+            }
+            val updatedTransfers = current.budgetRedistributionTransfers.map { transfer ->
+                transfer.copy(
+                    fromCategory = renamedCategoryName(transfer.fromCategory),
+                    toCategory = renamedCategoryName(transfer.toCategory)
+                )
+            }
+            require(updatedTransfers.none {
+                it.fromCategory.equals(it.toCategory, ignoreCase = true)
+            }) {
+                "Переименование превратило бы исторический перенос в перевод категории самой в себя."
+            }
+
+            fun planShares(categories: List<BudgetCategory>) = categories
+                .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+                .associate { it.name.lowercase(Locale.ROOT) to it.percent }
+
+            val previousPlan = planShares(current.categories)
+            val nextPlan = planShares(normalized)
+            val planActuallyChanged =
+                previousPlan.any { (name, previousPercent) ->
+                    val nextPercent = nextPlan[name]
+                    nextPercent == null || kotlin.math.abs(nextPercent - previousPercent) > 0.0001
+                } || nextPlan.any { (name, nextPercent) ->
+                    name !in previousPlan && nextPercent > 0.0001
+                }
+
+            val updatedPeriodPlans = current.reportingPeriodCategoryPlans.toMutableMap()
+            if (planActuallyChanged && currentPeriodStart != null && currentPeriodEnd != null) {
+                val start = LocalDate.parse(currentPeriodStart)
+                val end = LocalDate.parse(currentPeriodEnd)
+                require(!end.isBefore(start)) {
+                    "Границы текущего отчётного периода заданы неверно."
+                }
+                updatedPeriodPlans[start.toString() to end.toString()] =
+                    normalized.associate { it.name to it.percent }
+            }
+
+            current.copy(
+                expenses = updatedExpenses,
+                categories = normalized,
+                reportingPeriodCategoryPlans = updatedPeriodPlans,
+                recurringPayments = updatedRecurringPayments,
+                manualCategoryAllocations = updatedManualAllocations,
+                budgetRedistributionTransfers = updatedTransfers
+            )
+        }
+    }
+
     suspend fun replaceReportingPeriodCategoryPlans(
         plans: Map<Pair<String, String>, Map<String, Double>>
     ) {
