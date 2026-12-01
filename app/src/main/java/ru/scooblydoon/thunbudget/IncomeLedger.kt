@@ -65,7 +65,9 @@ data class LegacyPeriodIncome(
     val end: String,
     val amount: Double,
     val earnedAmount: Double = amount,
-    val carryoverAmount: Double = 0.0
+    val carryoverAmount: Double = 0.0,
+    /** Additional income is a subset of earnedAmount, not a second total. */
+    val additionalAmount: Double = 0.0
 )
 
 object IncomeLedgerMigration {
@@ -73,62 +75,145 @@ object IncomeLedgerMigration {
         legacy: List<LegacyPeriodIncome>,
         existing: List<IncomeEntry> = emptyList()
     ): List<IncomeEntry> {
+        require(existing.map { it.id }.distinct().size == existing.size) {
+            "В каноническом журнале доходов повторяются идентификаторы."
+        }
+
         val result = existing.toMutableList()
         val knownIds = result.mapTo(mutableSetOf()) { it.id }
-        // Legacy summaries can overlap with detailed entries already written
-        // to the new ledger. Import only the missing difference per period so
-        // migration neither duplicates an existing total nor drops a partial one.
+
+        fun exactSum(rows: Iterable<IncomeEntry>): Long =
+            rows.fold(0L) { total, row ->
+                Math.addExact(total, Money.fromLegacyRubles(row.amount).minorUnits)
+            }
+
         val earnedTotals = result.filterNot { it.isCarryover }
             .groupBy { it.periodStart to it.periodEnd }
-            .mapValues { (_, rows) -> rows.sumOf { it.amount } }
+            .mapValues { (_, rows) -> exactSum(rows) }
             .toMutableMap()
         val carryoverTotals = result.filter { it.isCarryover }
             .groupBy { it.periodStart to it.periodEnd }
-            .mapValues { (_, rows) -> rows.sumOf { it.amount } }
+            .mapValues { (_, rows) -> exactSum(rows) }
+            .toMutableMap()
+        val additionalTotals = result.filter { it.isAdditional }
+            .groupBy { it.periodStart to it.periodEnd }
+            .mapValues { (_, rows) -> exactSum(rows) }
             .toMutableMap()
 
+        val knownPeriods = mutableSetOf<Pair<String, String>>()
         legacy.forEachIndexed { index, row ->
             val start = LocalDate.parse(row.start)
             val end = LocalDate.parse(row.end)
             require(!end.isBefore(start)) { "Некорректный отчётный период." }
-            require(row.amount.isFinite() && row.amount >= 0.0 &&
-                row.earnedAmount.isFinite() && row.earnedAmount >= 0.0 &&
-                row.carryoverAmount.isFinite() && row.carryoverAmount >= 0.0
-            ) { "Некорректная сумма дохода." }
+            require(knownPeriods.add(row.start to row.end)) {
+                "Сводка старых доходов содержит повторяющийся отчётный период."
+            }
+
+            val amount = toNonNegativeMinorUnits(row.amount, "Общий доход за период")
+            val earned = toNonNegativeMinorUnits(row.earnedAmount, "Заработанный доход за период")
+            val carryover = toNonNegativeMinorUnits(row.carryoverAmount, "Перенос средств")
+            val additional = toNonNegativeMinorUnits(row.additionalAmount, "Дополнительный доход")
+
+            require(amount == Math.addExact(earned, carryover)) {
+                "Общий доход за период не совпадает с заработанным доходом и переносом."
+            }
+            require(additional <= earned) {
+                "Дополнительный доход не может превышать заработанный доход."
+            }
 
             val periodKey = row.start to row.end
-            val earnedId = "legacy-${row.start}-${row.end}-${index}"
-            val missingEarned = (row.earnedAmount - (earnedTotals[periodKey] ?: 0.0)).coerceAtLeast(0.0)
-            if (missingEarned > 0.001 && knownIds.add(earnedId)) {
+            val currentEarned = earnedTotals[periodKey] ?: 0L
+            val currentCarryover = carryoverTotals[periodKey] ?: 0L
+            val currentAdditional = additionalTotals[periodKey] ?: 0L
+
+            require(currentEarned <= earned) {
+                "Канонический журнал содержит больше заработанного дохода, чем старая сводка."
+            }
+            require(currentCarryover <= carryover) {
+                "Канонический журнал содержит больше переноса, чем старая сводка."
+            }
+            require(currentAdditional <= additional) {
+                "Канонический журнал содержит больше дополнительного дохода, чем старая сводка."
+            }
+
+            val missingEarned = earned - currentEarned
+            val missingCarryover = carryover - currentCarryover
+            val missingAdditional = additional - currentAdditional
+            require(missingAdditional <= missingEarned) {
+                "Нельзя выделить дополнительный доход из старой сводки без дублирования уже перенесённых сумм."
+            }
+
+            val missingPrimary = missingEarned - missingAdditional
+            if (missingPrimary > 0L) {
+                val id = "legacy-${row.start}-${row.end}-$index"
+                require(knownIds.add(id)) {
+                    "Идентификатор старого основного дохода уже занят другой записью."
+                }
                 result += IncomeEntry(
-                    id = earnedId,
+                    id = id,
                     title = "Перенесённый доход за период",
-                    amount = missingEarned,
+                    amount = Money(missingPrimary).toLegacyRubles(),
                     date = row.end,
                     periodStart = row.start,
                     periodEnd = row.end,
                     isLegacyAggregate = true
                 )
-                earnedTotals[periodKey] = (earnedTotals[periodKey] ?: 0.0) + missingEarned
+                earnedTotals[periodKey] = currentEarned + missingPrimary
             }
 
-            val carryoverId = "legacy-carryover-${row.start}-${row.end}-${index}"
-            val missingCarryover = (row.carryoverAmount - (carryoverTotals[periodKey] ?: 0.0)).coerceAtLeast(0.0)
-            if (missingCarryover > 0.001 && knownIds.add(carryoverId)) {
+            if (missingAdditional > 0L) {
+                val id = "legacy-additional-${row.start}-${row.end}-$index"
+                require(knownIds.add(id)) {
+                    "Идентификатор старого дополнительного дохода уже занят другой записью."
+                }
                 result += IncomeEntry(
-                    id = carryoverId,
+                    id = id,
+                    title = "Дополнительные поступления старого периода",
+                    amount = Money(missingAdditional).toLegacyRubles(),
+                    date = row.end,
+                    periodStart = row.start,
+                    periodEnd = row.end,
+                    isLegacyAggregate = true,
+                    isAdditional = true
+                )
+                earnedTotals[periodKey] = (earnedTotals[periodKey] ?: currentEarned) + missingAdditional
+                additionalTotals[periodKey] = currentAdditional + missingAdditional
+            }
+
+            if (missingCarryover > 0L) {
+                val id = "legacy-carryover-${row.start}-${row.end}-$index"
+                require(knownIds.add(id)) {
+                    "Идентификатор старого переноса уже занят другой записью."
+                }
+                result += IncomeEntry(
+                    id = id,
                     title = "Перенос средств за период",
-                    amount = missingCarryover,
+                    amount = Money(missingCarryover).toLegacyRubles(),
                     date = row.end,
                     periodStart = row.start,
                     periodEnd = row.end,
                     isLegacyAggregate = true,
                     isCarryover = true
                 )
-                carryoverTotals[periodKey] = (carryoverTotals[periodKey] ?: 0.0) + missingCarryover
+                carryoverTotals[periodKey] = currentCarryover + missingCarryover
+            }
+
+            require((earnedTotals[periodKey] ?: 0L) == earned) {
+                "Не удалось полностью сверить заработанный доход за период."
+            }
+            require((carryoverTotals[periodKey] ?: 0L) == carryover) {
+                "Не удалось полностью сверить перенос за период."
+            }
+            require((additionalTotals[periodKey] ?: 0L) == additional) {
+                "Не удалось полностью сверить дополнительные поступления за период."
             }
         }
         return result
+    }
+
+    private fun toNonNegativeMinorUnits(amount: Double, label: String): Long {
+        require(amount.isFinite() && amount >= 0.0) { "Некорректная сумма: $label." }
+        return Money.fromLegacyRubles(amount).minorUnits
     }
 }
 
