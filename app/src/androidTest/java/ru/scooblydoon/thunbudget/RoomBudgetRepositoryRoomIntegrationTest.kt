@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -351,6 +352,89 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             assertTrue(repository.readSnapshot().expenses.any { it.id == 999L })
         } finally {
             database.close()
+        }
+    }
+
+    @Test
+    fun coordinatorKeepsDurablePreRestoreCopyAndCanRestoreItBack() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+        val safetyDirectory = Files.createTempDirectory(
+            context.cacheDir.toPath(),
+            "room-v2-coordinator-test-"
+        ).toFile()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.categoryDao().upsertAll(
+                listOf(CategoryEntity("Продукты", 100.0, null))
+            )
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 3_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+
+            val repository = RoomBudgetRepository(database)
+            val safetyStore = RoomBackupV2SafetySnapshotStore(
+                directory = safetyDirectory,
+                isValidBackup = { json ->
+                    runCatching { RoomBackupV2Codec.decode(json) }.isSuccess
+                }
+            )
+            val portablePreferences = {
+                mapOf("dark_theme" to false, "widget_hide_amounts" to true)
+            }
+            val coordinator = RoomBackupV2Coordinator(
+                repository = repository,
+                safetyStore = safetyStore,
+                currentPortablePreferences = portablePreferences
+            )
+
+            val userBackup = coordinator.exportBackup()
+            val mutatedExpenses = listOf(
+                Expense(701L, "Новый расход", "Продукты", 150.25, "2026-12-01")
+            )
+            repository.replaceExpenses(mutatedExpenses)
+            val preRestoreSnapshot = repository.readSnapshot()
+
+            val firstRestore = coordinator.restoreBackup(userBackup)
+            assertEquals(emptyList<ExpenseEntity>(), repository.readSnapshot().expenses)
+            assertEquals(firstRestore.safetySnapshot, safetyStore.latest())
+            assertEquals(
+                preRestoreSnapshot,
+                RoomBackupV2Codec.decode(safetyStore.read(firstRestore.safetySnapshot)).snapshot
+            )
+            assertEquals(
+                mapOf("dark_theme" to false, "widget_hide_amounts" to true),
+                firstRestore.restored.retainedPreferences
+            )
+
+            // The rollback path saves the current state before applying the
+            // latest safety image, so undo remains reversible.
+            val undoRestore = coordinator.restoreLatestSafetyBackup()
+            assertEquals(701L, repository.readSnapshot().expenses.single().id)
+            assertEquals(
+                emptyList<ExpenseEntity>(),
+                RoomBackupV2Codec.decode(safetyStore.read(undoRestore.safetySnapshot))
+                    .snapshot.expenses
+            )
+            assertTrue(repository.isMigrationComplete())
+        } finally {
+            database.close()
+            safetyDirectory.deleteRecursively()
         }
     }
 
