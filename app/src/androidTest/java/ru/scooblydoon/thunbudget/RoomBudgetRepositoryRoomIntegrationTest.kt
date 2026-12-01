@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import java.time.Instant
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -218,6 +219,136 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             assertTrue(repository.readSnapshot().expenses.isEmpty())
             assertTrue(database.legacyMigrationMarkerDao().getAll().isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun restoresV2BackupInOneTransactionAndRejectsStaleExpectedSnapshot() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.expenseDao().upsertAll(
+                listOf(ExpenseEntity(1L, "Старые данные", "Прочее", 100L, "2026-11-30"))
+            )
+            val repository = RoomBudgetRepository(database)
+            val expectedCurrent = repository.readSnapshot()
+            val sourceMarker = LegacyMigrationMarkerEntity(
+                migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
+                sourceFingerprint = "a".repeat(64),
+                completedAtEpochMillis = 111L
+            )
+            val backupSnapshot = RoomBudgetSnapshot(
+                expenses = listOf(
+                    ExpenseEntity(501L, "Новый расход", "Продукты", 12_345L, "2026-12-01")
+                ),
+                incomeEntries = listOf(
+                    IncomeEntryEntity(
+                        id = "income-v2",
+                        title = "Доход",
+                        amountMinorUnits = 50_000_00L,
+                        dateIso = "2026-12-01",
+                        periodStartIso = "2026-11-24",
+                        periodEndIso = "2026-12-08",
+                        isLegacyAggregate = false,
+                        isCarryover = false,
+                        isAdditional = true,
+                        linkedExpenseId = null
+                    )
+                ),
+                categories = listOf(CategoryEntity("Продукты", 100.0, false)),
+                periodCategoryPlans = listOf(
+                    PeriodCategoryPlanEntity("2026-11-24", "2026-12-08", "Продукты", 100.0)
+                ),
+                recurringPayments = listOf(
+                    RecurringPaymentEntity("rent-v2", "Аренда", 80_000_00L, "Жильё", 5, true)
+                ),
+                recurringPaymentCompletions = listOf(
+                    RecurringPaymentCompletionEntity("rent-v2", "2026-12")
+                ),
+                flexiblePeriods = listOf(
+                    FlexiblePeriodEntity("trip-v2", "Поездка", "2026-12-01", "2026-12-10")
+                ),
+                manualCategoryAllocations = listOf(
+                    ManualCategoryAllocationEntity("Продукты", 100.0, false)
+                ),
+                budgetRedistributionTransfers = listOf(
+                    BudgetRedistributionTransferEntity(
+                        id = "transfer-v2",
+                        periodStartIso = "2026-11-24",
+                        periodEndIso = "2026-12-08",
+                        fromCategoryName = "Прочее",
+                        toCategoryName = "Продукты",
+                        amountMinorUnits = 1_000L,
+                        proposalFingerprint = "c".repeat(64),
+                        appliedAtIso = "2026-12-01T10:00:00Z"
+                    )
+                ),
+                budgetSettings = BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 10_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = true,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = true
+                ),
+                migrationMarkers = listOf(sourceMarker)
+            )
+            val backup = RoomBackupV2Codec.encode(
+                backupSnapshot,
+                mapOf("dark_theme" to true, "widget_hide_amounts" to false),
+                Instant.parse("2026-12-01T10:00:00Z")
+            )
+
+            val restored = repository.restoreBackupV2(
+                json = backup,
+                expectedCurrentSnapshot = expectedCurrent,
+                restoredAtEpochMillis = 9_999L
+            )
+            val actual = repository.readSnapshot()
+
+            assertEquals(1, actual.expenses.size)
+            assertEquals(501L, actual.expenses.single().id)
+            assertEquals(5_000_000L, actual.incomeEntries.single().amountMinorUnits)
+            assertEquals(1, actual.periodCategoryPlans.size)
+            assertEquals(1, actual.recurringPayments.size)
+            assertEquals(1, actual.recurringPaymentCompletions.size)
+            assertEquals(1, actual.flexiblePeriods.size)
+            assertEquals(1, actual.manualCategoryAllocations.size)
+            assertEquals(1, actual.budgetRedistributionTransfers.size)
+            assertEquals(10_000_000L, actual.budgetSettings?.baseIncomeMinorUnits)
+            assertEquals(1, actual.migrationMarkers.size)
+            assertEquals(LegacyRoomMigrationMapper.MIGRATION_KEY, restored.migrationMarker.migrationKey)
+            assertEquals(9_999L, restored.migrationMarker.completedAtEpochMillis)
+            assertTrue(restored.migrationMarker.sourceFingerprint != sourceMarker.sourceFingerprint)
+            assertEquals(true, repository.isMigrationComplete())
+            assertEquals(mapOf("dark_theme" to true, "widget_hide_amounts" to false), restored.retainedPreferences)
+            assertEquals("2026-12-01T10:00:00Z", restored.backupCreatedAt)
+            assertEquals(setOf("2026-12"), repository.readDomainSnapshot().recurringPayments.single().completedMonths)
+
+            // Simulate an app write occurring after the safety snapshot was read.
+            // A stale restore must fail without deleting or replacing that write.
+            val staleExpected = repository.readSnapshot()
+            database.expenseDao().upsert(
+                ExpenseEntity(999L, "Параллельная запись", "Продукты", 777L, "2026-12-02")
+            )
+            try {
+                repository.restoreBackupV2(backup, staleExpected, 10_000L)
+                throw AssertionError("Restore must reject a stale pre-restore snapshot.")
+            } catch (_: IllegalStateException) {
+                // Expected: the transaction must not overwrite data changed since backup preparation.
+            }
+            assertTrue(repository.readSnapshot().expenses.any { it.id == 999L })
         } finally {
             database.close()
         }
