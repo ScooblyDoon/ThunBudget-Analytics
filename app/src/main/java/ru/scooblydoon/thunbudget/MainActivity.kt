@@ -359,6 +359,49 @@ internal class BudgetStore(context: Context) {
         }
     }.getOrDefault(emptyMap())
 
+    /**
+     * Strict migration reader. The regular UI reader tolerates malformed or
+     * duplicate JSON by returning a reduced map; migration must fail instead
+     * of silently dropping a period or category share.
+     */
+    private fun loadReportingPeriodCategoryPlansForMigration(): Map<Pair<String, String>, Map<String, Double>> {
+        val raw = prefs.getString("reporting_period_category_plans_v1", "[]") ?: "[]"
+        val array = JSONArray(raw)
+        val result = linkedMapOf<Pair<String, String>, Map<String, Double>>()
+
+        for (i in 0 until array.length()) {
+            val row = array.getJSONObject(i)
+            val start = LocalDate.parse(row.getString("start"))
+            val end = LocalDate.parse(row.getString("end"))
+            require(!end.isBefore(start)) { "Исторический план имеет обратный диапазон дат." }
+            val range = start.toString() to end.toString()
+            require(!result.containsKey(range)) { "Исторический план периода повторяется." }
+
+            val sharesArray = row.getJSONArray("shares")
+            val shares = linkedMapOf<String, Double>()
+            val normalizedNames = mutableSetOf<String>()
+            var totalPercent = 0.0
+            for (j in 0 until sharesArray.length()) {
+                val share = sharesArray.getJSONObject(j)
+                val name = share.getString("name")
+                val percent = share.getDouble("percent")
+                require(name.isNotBlank() && normalizedNames.add(name.trim().lowercase(Locale.ROOT))) {
+                    "Исторический план содержит пустую или повторяющуюся категорию."
+                }
+                require(percent.isFinite() && percent in 0.0..100.0) {
+                    "Исторический план содержит долю вне диапазона 0–100."
+                }
+                totalPercent += percent
+                shares[name] = percent
+            }
+            require(totalPercent.isFinite() && totalPercent <= 100.0001) {
+                "Сумма долей исторического плана превышает 100%."
+            }
+            result[range] = shares
+        }
+        return result
+    }
+
     private fun saveReportingPeriodCategoryPlan(start: String, end: String, items: List<BudgetCategory>) {
         val from = LocalDate.parse(start)
         val to = LocalDate.parse(end)
@@ -513,7 +556,7 @@ internal class BudgetStore(context: Context) {
                 expenses = loadExpenses(),
                 incomeEntries = incomeLedger.load(),
                 categories = loadCategories(),
-                reportingPeriodCategoryPlans = loadReportingPeriodCategoryPlans(),
+                reportingPeriodCategoryPlans = loadReportingPeriodCategoryPlansForMigration(),
                 recurringPayments = loadRecurringPayments(),
                 flexiblePeriods = loadFlexiblePeriods(),
                 manualCategoryAllocations = manualAllocation,
