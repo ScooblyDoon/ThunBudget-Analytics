@@ -1,0 +1,505 @@
+package ru.scooblydoon.thunbudget
+
+import androidx.room.withTransaction
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.util.Locale
+
+/**
+ * Read-only snapshot of all application-owned Room data.
+ * The migration marker is intentionally included so callers can verify that
+ * the original SharedPreferences import remains the committed source.
+ */
+internal data class RoomBudgetSnapshot(
+    val expenses: List<ExpenseEntity>,
+    val incomeEntries: List<IncomeEntryEntity>,
+    val categories: List<CategoryEntity>,
+    val periodCategoryPlans: List<PeriodCategoryPlanEntity>,
+    val recurringPayments: List<RecurringPaymentEntity>,
+    val recurringPaymentCompletions: List<RecurringPaymentCompletionEntity>,
+    val flexiblePeriods: List<FlexiblePeriodEntity>,
+    val manualCategoryAllocations: List<ManualCategoryAllocationEntity>,
+    val budgetRedistributionTransfers: List<BudgetRedistributionTransferEntity>,
+    val budgetSettings: BudgetSettingsEntity?,
+    val migrationMarkers: List<LegacyMigrationMarkerEntity>
+)
+
+internal data class RoomBudgetDomainSnapshot(
+    val expenses: List<Expense>,
+    val incomeEntries: List<IncomeEntry>,
+    val categories: List<BudgetCategory>,
+    val reportingPeriodCategoryPlans: Map<Pair<String, String>, Map<String, Double>>,
+    val recurringPayments: List<RecurringPayment>,
+    val flexiblePeriods: List<FlexiblePeriodDefinition>,
+    val manualCategoryAllocations: List<BudgetCategory>?,
+    val budgetRedistributionTransfers: List<AppliedBudgetRedistributionTransfer>,
+    val budgetSettings: BudgetSettingsEntity?,
+    val migrationMarkers: List<LegacyMigrationMarkerEntity>
+)
+
+/**
+ * The single application-facing access layer for Room.
+ *
+ * Every collection replacement is atomic. Money conversion is centralized at
+ * the compatibility boundary; database rows and all SQL aggregates remain
+ * integer kopecks. This class is not wired into the UI until the migration and
+ * the repository call-site conversion are both ready.
+ */
+internal class RoomBudgetRepository(
+    private val database: ThunBudgetDatabase
+) {
+    suspend fun readSnapshot(): RoomBudgetSnapshot = database.withTransaction {
+        RoomBudgetSnapshot(
+            expenses = database.expenseDao().getAll(),
+            incomeEntries = database.incomeEntryDao().getAll(),
+            categories = database.categoryDao().getAll(),
+            periodCategoryPlans = database.periodCategoryPlanDao().getAll(),
+            recurringPayments = database.recurringPaymentDao().getAll(),
+            recurringPaymentCompletions = database.recurringPaymentCompletionDao().getAll(),
+            flexiblePeriods = database.flexiblePeriodDao().getAll(),
+            manualCategoryAllocations = database.manualCategoryAllocationDao().getAll(),
+            budgetRedistributionTransfers = database.budgetRedistributionTransferDao().getAll(),
+            budgetSettings = database.budgetSettingsDao().get(BudgetSettingsEntity.SINGLETON_ID),
+            migrationMarkers = database.legacyMigrationMarkerDao().getAll()
+        )
+    }
+
+    suspend fun readDomainSnapshot(): RoomBudgetDomainSnapshot =
+        RoomBudgetDomainMapper.toDomain(readSnapshot())
+
+    suspend fun replaceExpenses(items: List<Expense>) {
+        val rows = RoomBudgetDomainMapper.toExpenseEntities(items)
+        database.withTransaction {
+            database.expenseDao().clear()
+            database.expenseDao().upsertAll(rows)
+        }
+    }
+
+    suspend fun replaceIncomeEntries(items: List<IncomeEntry>) {
+        val rows = RoomBudgetDomainMapper.toIncomeEntities(items)
+        database.withTransaction {
+            database.incomeEntryDao().clear()
+            database.incomeEntryDao().upsertAll(rows)
+        }
+    }
+
+    suspend fun replaceCategories(items: List<BudgetCategory>) {
+        val rows = RoomBudgetDomainMapper.toCategoryEntities(items)
+        database.withTransaction {
+            database.categoryDao().clear()
+            database.categoryDao().upsertAll(rows)
+        }
+    }
+
+    suspend fun replaceReportingPeriodCategoryPlans(
+        plans: Map<Pair<String, String>, Map<String, Double>>
+    ) {
+        val rows = RoomBudgetDomainMapper.toPeriodCategoryPlanEntities(plans)
+        database.withTransaction {
+            database.periodCategoryPlanDao().clear()
+            database.periodCategoryPlanDao().upsertAll(rows)
+        }
+    }
+
+    suspend fun replaceRecurringPayments(items: List<RecurringPayment>) {
+        val (payments, completions) = RoomBudgetDomainMapper.toRecurringPaymentTables(items)
+        database.withTransaction {
+            // Child confirmation rows must be deleted before their parent rows.
+            database.recurringPaymentCompletionDao().clear()
+            database.recurringPaymentDao().clear()
+            database.recurringPaymentDao().upsertAll(payments)
+            database.recurringPaymentCompletionDao().upsertAll(completions)
+        }
+    }
+
+    suspend fun replaceFlexiblePeriods(items: List<FlexiblePeriodDefinition>) {
+        val rows = RoomBudgetDomainMapper.toFlexiblePeriodEntities(items)
+        database.withTransaction {
+            database.flexiblePeriodDao().clear()
+            database.flexiblePeriodDao().upsertAll(rows)
+        }
+    }
+
+    /**
+     * null means that no manual snapshot was ever saved; an empty list means
+     * the user deliberately saved an empty snapshot. The distinction is kept
+     * in budget_settings.manualCategoryAllocationSnapshotPresent.
+     */
+    suspend fun replaceManualCategoryAllocations(items: List<BudgetCategory>?) {
+        val rows = RoomBudgetDomainMapper.toManualAllocationEntities(items)
+        database.withTransaction {
+            database.manualCategoryAllocationDao().clear()
+            database.manualCategoryAllocationDao().upsertAll(rows)
+            val settings = database.budgetSettingsDao().get(BudgetSettingsEntity.SINGLETON_ID)
+            if (settings != null) {
+                database.budgetSettingsDao().upsert(
+                    settings.copy(manualCategoryAllocationSnapshotPresent = items != null)
+                )
+            }
+        }
+    }
+
+    suspend fun replaceBudgetRedistributionTransfers(
+        items: List<AppliedBudgetRedistributionTransfer>
+    ) {
+        val rows = RoomBudgetDomainMapper.toBudgetRedistributionTransferEntities(items)
+        database.withTransaction {
+            database.budgetRedistributionTransferDao().clear()
+            database.budgetRedistributionTransferDao().upsertAll(rows)
+        }
+    }
+
+    suspend fun saveBudgetSettings(settings: BudgetSettingsEntity) {
+        require(settings.settingsId == BudgetSettingsEntity.SINGLETON_ID) {
+            "Настройки бюджета должны использовать единственную системную запись."
+        }
+        database.budgetSettingsDao().upsert(settings)
+    }
+
+    suspend fun deleteExpense(id: Long) {
+        database.expenseDao().deleteById(id)
+    }
+
+    suspend fun deleteIncomeEntry(id: String) {
+        database.incomeEntryDao().deleteById(id)
+    }
+
+    suspend fun periodIncomeMinorUnits(start: String, end: String): Long {
+        LocalDate.parse(start)
+        LocalDate.parse(end).also { require(!it.isBefore(LocalDate.parse(start))) }
+        return database.incomeEntryDao().sumMinorUnitsForPeriod(start, end)
+    }
+
+    suspend fun categoryExpenseMinorUnits(categoryName: String): Long =
+        database.expenseDao().sumMinorUnitsForCategory(categoryName)
+}
+
+internal object RoomBudgetDomainMapper {
+
+    fun toExpenseEntities(items: List<Expense>): List<ExpenseEntity> {
+        require(items.map { it.id }.distinct().size == items.size) {
+            "В расходах повторяются идентификаторы."
+        }
+        return items.map { item ->
+            require(item.title.isNotBlank() && item.category.isNotBlank()) {
+                "У расхода отсутствует описание или категория."
+            }
+            ExpenseEntity(
+                id = item.id,
+                title = item.title,
+                categoryName = item.category,
+                amountMinorUnits = positiveMinorUnits(item.amount, "Расход"),
+                dateIso = LocalDate.parse(item.date).toString()
+            )
+        }.sortedWith(compareByDescending<ExpenseEntity> { it.dateIso }.thenByDescending { it.id })
+    }
+
+    fun toDomainExpenses(items: List<ExpenseEntity>): List<Expense> =
+        items.map {
+            Expense(
+                id = it.id,
+                title = it.title,
+                category = it.categoryName,
+                amount = Money(it.amountMinorUnits).toLegacyRubles(),
+                date = LocalDate.parse(it.dateIso).toString()
+            )
+        }
+
+    fun toIncomeEntities(items: List<IncomeEntry>): List<IncomeEntryEntity> {
+        require(items.map { it.id }.distinct().size == items.size) {
+            "В журнале доходов повторяются идентификаторы."
+        }
+        return items.map { item ->
+            require(item.id.isNotBlank() && item.title.isNotBlank()) {
+                "У поступления отсутствует идентификатор или описание."
+            }
+            require(!(item.isCarryover && item.isAdditional)) {
+                "Перенос средств не может одновременно быть дополнительным доходом."
+            }
+            require(item.linkedExpenseId == null || (item.isCarryover && item.linkedExpenseId > 0L)) {
+                "Некорректная связь переноса с расходом."
+            }
+            val start = LocalDate.parse(item.periodStart)
+            val end = LocalDate.parse(item.periodEnd)
+            val date = LocalDate.parse(item.date)
+            require(!end.isBefore(start) && !date.isBefore(start) && !date.isAfter(end)) {
+                "Дата поступления находится за пределами отчётного периода."
+            }
+            IncomeEntryEntity(
+                id = item.id,
+                title = item.title,
+                amountMinorUnits = positiveMinorUnits(item.amount, "Доход"),
+                dateIso = date.toString(),
+                periodStartIso = start.toString(),
+                periodEndIso = end.toString(),
+                isLegacyAggregate = item.isLegacyAggregate,
+                isCarryover = item.isCarryover,
+                isAdditional = item.isAdditional,
+                linkedExpenseId = item.linkedExpenseId
+            )
+        }.sortedBy { it.id }
+    }
+
+    fun toDomainIncomeEntries(items: List<IncomeEntryEntity>): List<IncomeEntry> =
+        items.map {
+            IncomeEntry(
+                id = it.id,
+                title = it.title,
+                amount = Money(it.amountMinorUnits).toLegacyRubles(),
+                date = LocalDate.parse(it.dateIso).toString(),
+                periodStart = LocalDate.parse(it.periodStartIso).toString(),
+                periodEnd = LocalDate.parse(it.periodEndIso).toString(),
+                isLegacyAggregate = it.isLegacyAggregate,
+                isCarryover = it.isCarryover,
+                linkedExpenseId = it.linkedExpenseId,
+                isAdditional = it.isAdditional
+            )
+        }
+
+    fun toCategoryEntities(items: List<BudgetCategory>): List<CategoryEntity> {
+        validateCategoryNames(items, "Категории")
+        require(items.all { it.percent in 0.0..100.0 }) {
+            "Доля категории должна находиться в диапазоне 0–100%."
+        }
+        require(items.sumOf { it.percent } <= 100.0001) {
+            "Сумма долей категорий превышает 100%."
+        }
+        return items.map {
+            CategoryEntity(it.name, it.percent, it.protectedFromRedistribution)
+        }.sortedBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    fun toDomainCategories(items: List<CategoryEntity>): List<BudgetCategory> =
+        items.map { BudgetCategory(it.name, it.percent, it.protectedFromRedistribution) }
+
+    fun toPeriodCategoryPlanEntities(
+        plans: Map<Pair<String, String>, Map<String, Double>>
+    ): List<PeriodCategoryPlanEntity> {
+        val ranges = mutableSetOf<Pair<String, String>>()
+        return plans.flatMap { (range, shares) ->
+            val start = LocalDate.parse(range.first)
+            val end = LocalDate.parse(range.second)
+            require(!end.isBefore(start)) { "Исторический план имеет обратный диапазон дат." }
+            require(ranges.add(start.toString() to end.toString())) {
+                "Исторический план периода повторяется."
+            }
+            val names = mutableSetOf<String>()
+            var total = 0.0
+            shares.map { (name, percent) ->
+                require(name.isNotBlank() && names.add(name.trim().lowercase(Locale.ROOT))) {
+                    "Исторический план содержит пустую или повторяющуюся категорию."
+                }
+                require(percent.isFinite() && percent in 0.0..100.0) {
+                    "Исторический план содержит долю вне диапазона 0–100."
+                }
+                total += percent
+                PeriodCategoryPlanEntity(start.toString(), end.toString(), name, percent)
+            }.also {
+                require(total.isFinite() && total <= 100.0001) {
+                    "Сумма долей исторического плана превышает 100%."
+                }
+            }
+        }.sortedWith(compareBy<PeriodCategoryPlanEntity> { it.periodStartIso }
+            .thenBy { it.periodEndIso }.thenBy { it.categoryName.lowercase(Locale.ROOT) })
+    }
+
+    fun toDomainPeriodCategoryPlans(
+        items: List<PeriodCategoryPlanEntity>
+    ): Map<Pair<String, String>, Map<String, Double>> =
+        items.groupBy { it.periodStartIso to it.periodEndIso }
+            .toSortedMap(compareBy<Pair<String, String>> { it.first }.thenBy { it.second })
+            .mapValues { (_, rows) -> rows.associate { it.categoryName to it.percent } }
+
+    fun toRecurringPaymentTables(
+        items: List<RecurringPayment>
+    ): Pair<List<RecurringPaymentEntity>, List<RecurringPaymentCompletionEntity>> {
+        require(items.map { it.id }.distinct().size == items.size) {
+            "В регулярных платежах повторяются идентификаторы."
+        }
+        val payments = items.map { item ->
+            require(item.id.isNotBlank() && item.title.isNotBlank() && item.category.isNotBlank())
+            require(item.dayOfMonth in 1..31)
+            RecurringPaymentEntity(
+                id = item.id,
+                title = item.title,
+                amountMinorUnits = positiveMinorUnits(item.amount, "Регулярный платёж"),
+                categoryName = item.category,
+                dayOfMonth = item.dayOfMonth,
+                active = item.active
+            )
+        }.sortedBy { it.id }
+        val completions = items.flatMap { item ->
+            item.completedMonths.map { month ->
+                YearMonth.parse(month)
+                RecurringPaymentCompletionEntity(item.id, month)
+            }
+        }.distinct().sortedWith(compareBy<RecurringPaymentCompletionEntity> { it.paymentId }.thenBy { it.yearMonth })
+        return payments to completions
+    }
+
+    fun toDomainRecurringPayments(
+        payments: List<RecurringPaymentEntity>,
+        completions: List<RecurringPaymentCompletionEntity>
+    ): List<RecurringPayment> {
+        val paymentIds = payments.map { it.id }.toSet()
+        require(completions.all { it.paymentId in paymentIds }) {
+            "Найдены подтверждения регулярных платежей без шаблона."
+        }
+        val completedByPayment = completions.groupBy { it.paymentId }
+            .mapValues { (_, rows) -> rows.map { YearMonth.parse(it.yearMonth).toString() }.toSet() }
+        return payments.map {
+            RecurringPayment(
+                id = it.id,
+                title = it.title,
+                amount = Money(it.amountMinorUnits).toLegacyRubles(),
+                category = it.categoryName,
+                dayOfMonth = it.dayOfMonth,
+                active = it.active,
+                completedMonths = completedByPayment[it.id].orEmpty()
+            )
+        }
+    }
+
+    fun toFlexiblePeriodEntities(
+        items: List<FlexiblePeriodDefinition>
+    ): List<FlexiblePeriodEntity> =
+        FlexiblePeriodRules.validateSequence(items).map {
+            FlexiblePeriodEntity(it.id, it.name, it.start.toString(), it.end.toString())
+        }
+
+    fun toDomainFlexiblePeriods(items: List<FlexiblePeriodEntity>): List<FlexiblePeriodDefinition> =
+        FlexiblePeriodRules.validateSequence(items.map {
+            FlexiblePeriodDefinition(
+                id = it.id,
+                name = it.name,
+                start = LocalDate.parse(it.startDateIso),
+                end = LocalDate.parse(it.endDateIso)
+            )
+        })
+
+    fun toManualAllocationEntities(
+        items: List<BudgetCategory>?
+    ): List<ManualCategoryAllocationEntity> {
+        if (items == null) return emptyList()
+        validateCategoryNames(items, "Ручной снимок распределения")
+        require(items.all { it.percent.isFinite() && it.percent in 0.0..100.0 }) {
+            "Ручной снимок распределения содержит некорректную долю."
+        }
+        return items.map {
+            ManualCategoryAllocationEntity(it.name, it.percent, it.protectedFromRedistribution)
+        }.sortedBy { it.categoryName.lowercase(Locale.ROOT) }
+    }
+
+    fun toDomainManualAllocations(
+        items: List<ManualCategoryAllocationEntity>,
+        snapshotPresent: Boolean
+    ): List<BudgetCategory>? =
+        if (!snapshotPresent) null
+        else items.map { BudgetCategory(it.categoryName, it.percent, it.protectedFromRedistribution) }
+
+    fun toBudgetRedistributionTransferEntities(
+        items: List<AppliedBudgetRedistributionTransfer>
+    ): List<BudgetRedistributionTransferEntity> {
+        require(items.map { it.proposalFingerprint to it.appliedAt }.distinct().size == items.size) {
+            "В журнале перераспределения повторяется операция."
+        }
+        return items.map { item ->
+            val start = item.periodStart.toString()
+            val end = item.periodEnd.toString()
+            require(!item.periodEnd.isBefore(item.periodStart))
+            require(item.fromCategory.isNotBlank() && item.toCategory.isNotBlank())
+            require(item.fromCategory != item.toCategory)
+            require(item.proposalFingerprint.matches(Regex("^[0-9a-f]{64}$")))
+            Instant.parse(item.appliedAt)
+            val amountMinor = positiveMinorUnits(item.amount, "Перераспределение бюджета")
+            val id = deterministicTransferId(
+                start, end, item.fromCategory, item.toCategory, amountMinor,
+                item.proposalFingerprint, item.appliedAt
+            )
+            BudgetRedistributionTransferEntity(
+                id = id,
+                periodStartIso = start,
+                periodEndIso = end,
+                fromCategoryName = item.fromCategory,
+                toCategoryName = item.toCategory,
+                amountMinorUnits = amountMinor,
+                proposalFingerprint = item.proposalFingerprint,
+                appliedAtIso = item.appliedAt
+            )
+        }.sortedBy { it.id }
+    }
+
+    fun toDomainBudgetRedistributionTransfers(
+        items: List<BudgetRedistributionTransferEntity>
+    ): List<AppliedBudgetRedistributionTransfer> =
+        items.map {
+            AppliedBudgetRedistributionTransfer(
+                periodStart = LocalDate.parse(it.periodStartIso),
+                periodEnd = LocalDate.parse(it.periodEndIso),
+                fromCategory = it.fromCategoryName,
+                toCategory = it.toCategoryName,
+                amount = Money(it.amountMinorUnits).toLegacyRubles(),
+                proposalFingerprint = it.proposalFingerprint,
+                appliedAt = Instant.parse(it.appliedAtIso).toString()
+            )
+        }
+
+    fun toDomain(snapshot: RoomBudgetSnapshot): RoomBudgetDomainSnapshot {
+        val settings = snapshot.budgetSettings
+        return RoomBudgetDomainSnapshot(
+            expenses = toDomainExpenses(snapshot.expenses),
+            incomeEntries = toDomainIncomeEntries(snapshot.incomeEntries),
+            categories = toDomainCategories(snapshot.categories),
+            reportingPeriodCategoryPlans = toDomainPeriodCategoryPlans(snapshot.periodCategoryPlans),
+            recurringPayments = toDomainRecurringPayments(
+                snapshot.recurringPayments,
+                snapshot.recurringPaymentCompletions
+            ),
+            flexiblePeriods = toDomainFlexiblePeriods(snapshot.flexiblePeriods),
+            manualCategoryAllocations = toDomainManualAllocations(
+                snapshot.manualCategoryAllocations,
+                settings?.manualCategoryAllocationSnapshotPresent == true
+            ),
+            budgetRedistributionTransfers = toDomainBudgetRedistributionTransfers(
+                snapshot.budgetRedistributionTransfers
+            ),
+            budgetSettings = settings,
+            migrationMarkers = snapshot.migrationMarkers
+        )
+    }
+
+    private fun validateCategoryNames(items: List<BudgetCategory>, label: String) {
+        require(items.map { it.name.trim().lowercase(Locale.ROOT) }.distinct().size == items.size) {
+            "$label содержит повторяющиеся категории."
+        }
+        require(items.all { it.name.isNotBlank() }) { "$label содержит пустое имя категории." }
+    }
+
+    private fun positiveMinorUnits(value: Double, label: String): Long {
+        require(value.isFinite() && value > 0.0) { "$label должна быть положительной конечной суммой." }
+        val minorUnits = Money.fromLegacyRubles(value).minorUnits
+        require(minorUnits > 0L) { "$label должна составлять не менее одной копейки." }
+        return minorUnits
+    }
+
+    private fun deterministicTransferId(
+        start: String,
+        end: String,
+        from: String,
+        to: String,
+        amountMinorUnits: Long,
+        fingerprint: String,
+        appliedAt: String
+    ): String {
+        val canonical = listOf(
+            "budget-transfer-v1", start, end, from, to,
+            amountMinorUnits.toString(), fingerprint, appliedAt
+        ).joinToString("") { value -> "${value.length}:$value" }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        val hash = digest.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "legacy-$hash"
+    }
+}
