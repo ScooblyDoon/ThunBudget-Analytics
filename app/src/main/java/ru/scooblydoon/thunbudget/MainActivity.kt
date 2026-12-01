@@ -620,7 +620,8 @@ internal class BudgetStore(context: Context) {
         items: List<BudgetCategory>,
         renamedNames: Map<String, String> = emptyMap(),
         planStart: String? = null,
-        planEnd: String? = null
+        planEnd: String? = null,
+        manualAllocationSnapshot: List<BudgetCategory>? = null
     ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
         require((planStart == null) == (planEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."
@@ -732,7 +733,12 @@ internal class BudgetStore(context: Context) {
         } else null
 
         val manualRaw = prefs.getString("analytics_manual_allocation_snapshot", null)
-        val updatedManual = if (renameRequested && manualRaw != null) {
+        val updatedManual = if (manualAllocationSnapshot != null) {
+            manualAllocationSnapshot.map { category ->
+                val name = renamedCategoryName(category.name)
+                if (name == category.name) category else category.copy(name = name)
+            }
+        } else if (renameRequested && manualRaw != null) {
             val manual = loadManualAllocationSnapshot()
                 ?: error("Сохранённый ручной снимок категорий повреждён; переименование отменено.")
             manual.map { category ->
@@ -1891,6 +1897,7 @@ private fun ThunBudgetApp() {
         renamedNames: Map<String, String> = emptyMap(),
         currentPeriodStart: String? = periodStart,
         currentPeriodEnd: String? = periodEnd,
+        manualAllocationSnapshot: List<BudgetCategory>? = null,
         onSuccess: (CategoryWriteResult) -> Unit = {}
     ) {
         categories = updated
@@ -1902,7 +1909,8 @@ private fun ThunBudgetApp() {
                         categories = updated,
                         renamedNames = renamedNames,
                         currentPeriodStart = currentPeriodStart,
-                        currentPeriodEnd = currentPeriodEnd
+                        currentPeriodEnd = currentPeriodEnd,
+                        manualAllocationSnapshot = manualAllocationSnapshot
                     )
                 }.onSuccess { result ->
                     if (writeVersion == categoryWriteVersion) {
@@ -4236,11 +4244,11 @@ private fun ThunBudgetApp() {
             expenses = expenses,
             onDismiss = { showAllocationDialog = false },
             onSave = { updated ->
-                store.prepareUndoSnapshot(); canUndo = true
-                manualAllocationSnapshot = categories; store.saveManualAllocationSnapshot(categories)
-                categories = updated
-                store.saveCategories(categories, periodStart, periodEnd)
-                showAllocationDialog = false
+                launchCategoryWrite(
+                    updated = updated,
+                    manualAllocationSnapshot = categories,
+                    onSuccess = { showAllocationDialog = false }
+                )
             }
         )
     }
@@ -4256,13 +4264,11 @@ private fun ThunBudgetApp() {
             fallbackPeriodIncome = if (effectivePeriodIncome > 0.0) effectivePeriodIncome else income / 2.0,
             onDismiss = { showDynamicAllocationDialog = false },
             onSave = { updated ->
-                store.prepareUndoSnapshot()
-                canUndo = true
-                manualAllocationSnapshot = categories
-                store.saveManualAllocationSnapshot(categories)
-                categories = updated
-                store.saveCategories(categories, periodStart, periodEnd)
-                showDynamicAllocationDialog = false
+                launchCategoryWrite(
+                    updated = updated,
+                    manualAllocationSnapshot = categories,
+                    onSuccess = { showDynamicAllocationDialog = false }
+                )
             }
         )
     }

@@ -506,7 +506,8 @@ internal class RoomBudgetRepository(
         items: List<BudgetCategory>,
         renamedNames: Map<String, String> = emptyMap(),
         currentPeriodStart: String? = null,
-        currentPeriodEnd: String? = null
+        currentPeriodEnd: String? = null,
+        manualAllocationSnapshot: List<BudgetCategory>? = null
     ): RoomBudgetDomainSnapshot {
         require((currentPeriodStart == null) == (currentPeriodEnd == null)) {
             "Для обновления плана нужно передать обе границы отчётного периода."
@@ -624,7 +625,7 @@ internal class RoomBudgetRepository(
                 categories = normalized,
                 reportingPeriodCategoryPlans = updatedPeriodPlans,
                 recurringPayments = updatedRecurringPayments,
-                manualCategoryAllocations = updatedManualAllocations,
+                manualCategoryAllocations = manualAllocationSnapshot ?: updatedManualAllocations,
                 budgetRedistributionTransfers = updatedTransfers
             )
         }

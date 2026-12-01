@@ -343,3 +343,12 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - The Room adapter uses existing transaction-safe repository methods for add/update/delete/period-total operations and a new `addCarryover` transaction for the two-row transfer.
 - Main-screen entry points migrated in this increment: voice assistant income edit/add, period income editor, additional-income editor, carryover confirmation, and income-entry edit/delete.
 - SharedPreferences remains the active backend. Room methods are still behind `RoomBudgetRepositoryProvider`; global cutover, backup/undo orchestration for Room, other compound mutations and external callers remain pending.
+
+## 26. Atomic category and manual-allocation configuration writes (2026-12-02)
+
+- Extended the category write contract to optionally persist the manual allocation baseline together with the proposed active category shares.
+- Allocation Proposal and Dynamic Allocation now save the new category configuration, its current-period plan (when shares materially change), and the previous manual baseline through one repository operation.
+- The SharedPreferences implementation writes the category list, manual baseline, and current-period plan through one editor commit; the Room implementation updates these fields in one `updateDomainSnapshot` transaction.
+- Explicit category renames continue to reconcile expense labels, recurring-payment templates, manual allocation names and redistribution endpoints in the same transaction. Historical period plans remain unchanged.
+- Added the manual allocation snapshot to the existing undo snapshot key set so this configuration can be restored together with the category and budget data.
+- The exact-manual-snapshot restore action and Excel import remain separate compatibility flows for the next migration pass.

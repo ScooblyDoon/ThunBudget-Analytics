@@ -13,7 +13,8 @@ internal interface CategoryWriteDataSource {
         categories: List<BudgetCategory>,
         renamedNames: Map<String, String>,
         currentPeriodStart: String?,
-        currentPeriodEnd: String?
+        currentPeriodEnd: String?,
+        manualAllocationSnapshot: List<BudgetCategory>? = null
     ): CategoryWriteResult
 }
 
@@ -25,13 +26,15 @@ internal class SharedPreferencesCategoryWriteDataSource(
         categories: List<BudgetCategory>,
         renamedNames: Map<String, String>,
         currentPeriodStart: String?,
-        currentPeriodEnd: String?
+        currentPeriodEnd: String?,
+        manualAllocationSnapshot: List<BudgetCategory>?
     ): CategoryWriteResult = withContext(Dispatchers.IO) {
         val warning = store.saveCategoryConfigurationAtomically(
             items = categories,
             renamedNames = renamedNames,
             planStart = currentPeriodStart,
-            planEnd = currentPeriodEnd
+            planEnd = currentPeriodEnd,
+            manualAllocationSnapshot = manualAllocationSnapshot
         )
         CategoryWriteResult(
             snapshot = SharedPreferencesBudgetScreenDataSource(store).load(),
@@ -48,13 +51,15 @@ internal class RoomCategoryWriteDataSource(
         categories: List<BudgetCategory>,
         renamedNames: Map<String, String>,
         currentPeriodStart: String?,
-        currentPeriodEnd: String?
+        currentPeriodEnd: String?,
+        manualAllocationSnapshot: List<BudgetCategory>?
     ): CategoryWriteResult = provider.withReadyRepository { repository ->
         val snapshot = repository.saveCategoryConfiguration(
             items = categories,
             renamedNames = renamedNames,
             currentPeriodStart = currentPeriodStart,
-            currentPeriodEnd = currentPeriodEnd
+            currentPeriodEnd = currentPeriodEnd,
+            manualAllocationSnapshot = manualAllocationSnapshot
         )
         CategoryWriteResult(BudgetScreenDataMapper.fromRoom(snapshot))
     }
