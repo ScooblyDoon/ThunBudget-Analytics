@@ -497,7 +497,12 @@ internal object RoomBackupV2Codec {
         }
         value is String -> JSONObject.quote(value)
         value is Boolean -> value.toString()
-        value is Number -> value.toString()
+        // JSONObject's writer can serialize 60.0 as 60. Normalize both
+        // in-memory and parsed numeric types through decimal text so a
+        // valid encode/decode round trip produces the same digest.
+        value is Number -> java.math.BigDecimal(value.toString())
+            .stripTrailingZeros()
+            .toPlainString()
         else -> throw IllegalArgumentException("Неподдерживаемое значение резервной копии.")
     }
 
