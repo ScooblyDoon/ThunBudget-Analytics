@@ -96,4 +96,12 @@ class BackupKeyPolicyTest {
         assertFalse(BackupKeyPolicy.isSupported("income", 100000))
         assertFalse(BackupKeyPolicy.isSupported("income", 100000L))
     }
+    @Test
+    fun knownBackupKeysRemainDetectableWhenTheirStoredTypesAreWrong() {
+        assertTrue(BackupKeyPolicy.isKnownKey("expenses"))
+        assertTrue(BackupKeyPolicy.isKnownKey("selected_reporting_period"))
+        assertTrue(BackupKeyPolicy.isKnownKey("payment_notification_permission_requested"))
+        assertFalse(BackupKeyPolicy.isKnownKey("future_unknown_key"))
+    }
+
 }
