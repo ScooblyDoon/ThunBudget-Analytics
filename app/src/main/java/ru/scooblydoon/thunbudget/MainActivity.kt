@@ -475,6 +475,9 @@ internal class BudgetStore(context: Context) {
             require(migrationCompleted) {
                 "Сначала необходимо завершить существующий перенос legacy-журнала доходов."
             }
+            require(sourcePreferences[IncomeLedgerRepository.ENTRIES_KEY] is String) {
+                "Канонический журнал доходов отсутствует. Room-перенос остановлен, чтобы не потерять поступления."
+            }
 
             val manualSnapshotRaw = sourcePreferences["analytics_manual_allocation_snapshot"] as? String
             val manualAllocation = if (manualSnapshotRaw == null) {
