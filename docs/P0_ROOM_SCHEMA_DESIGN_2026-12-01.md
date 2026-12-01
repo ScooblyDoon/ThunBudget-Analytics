@@ -333,3 +333,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - On failure, the UI reloads the last persisted legacy snapshot and reports the error instead of leaving optimistic state visible as saved.
 - Excel import, category rename/configuration, carryover creation, and other compound workflows remain on their existing paths in this increment; they must be migrated as coordinated multi-entity operations rather than blindly redirected through a single-table save.
 - SharedPreferences remains the active backend. Room writes are only available through the verified provider gate; this change does not activate Room for users.
+
+## 25. Unified income and carryover write contract (2026-12-02)
+
+- Added `IncomeWriteDataSource` for adding, editing and deleting income entries, setting the primary income for a reporting period, and creating a linked carryover.
+- The active SharedPreferences adapter runs persistence off the UI thread and commits the canonical income journal, legacy period-summary mirror and (for linked carryovers) the expense ledger through one editor commit. It also prepares the existing undo snapshot before the mutation and reports backup-rotation failure as a warning after the financial commit.
+- Updating a carryover changes its linked expense amount in the same commit. Deleting a carryover removes its linked expense when no remaining income entry references it. Primary-income replacement preserves additional receipts and carryovers according to `IncomeLedgerRules`.
+- Creating a carryover now inserts the source-period expense and destination-period income record atomically, with a matching integer-kopeck amount and a unique expense link.
+- The Room adapter uses existing transaction-safe repository methods for add/update/delete/period-total operations and a new `addCarryover` transaction for the two-row transfer.
+- Main-screen entry points migrated in this increment: voice assistant income edit/add, period income editor, additional-income editor, carryover confirmation, and income-entry edit/delete.
+- SharedPreferences remains the active backend. Room methods are still behind `RoomBudgetRepositoryProvider`; global cutover, backup/undo orchestration for Room, other compound mutations and external callers remain pending.

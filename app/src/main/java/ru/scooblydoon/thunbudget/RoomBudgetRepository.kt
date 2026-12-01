@@ -316,6 +316,38 @@ internal class RoomBudgetRepository(
         }
     }
 
+    /**
+     * Creates the expense and its linked carryover income row atomically.
+     * The two rows either both exist or neither does.
+     */
+    suspend fun addCarryover(expense: Expense, entry: IncomeEntry) {
+        require(entry.isCarryover && !entry.isAdditional && entry.linkedExpenseId == expense.id) {
+            "Перенос должен быть связан с расходом того же идентификатора."
+        }
+        require(Money.fromLegacyRubles(entry.amount).minorUnits == Money.fromLegacyRubles(expense.amount).minorUnits) {
+            "Сумма расхода переноса и доходной записи должна совпадать."
+        }
+        val expenseRow = RoomBudgetDomainMapper.toExpenseEntities(listOf(expense)).single()
+        val incomeRow = RoomBudgetDomainMapper.toIncomeEntities(listOf(entry)).single()
+        database.withTransaction {
+            requireMigrationComplete()
+            val currentEntries = database.incomeEntryDao().getAll()
+            val currentExpenses = database.expenseDao().getAll()
+            check(currentEntries.none { it.id == incomeRow.id }) { "Запись переноса уже существует." }
+            check(currentEntries.none { it.linkedExpenseId == expense.id }) { "Расход уже связан с другим переносом." }
+            check(currentExpenses.none { it.id == expense.id }) { "Идентификатор расхода уже используется." }
+            requireUniqueIncomeExpenseLinks(currentEntries + incomeRow)
+            database.expenseDao().upsert(expenseRow)
+            database.incomeEntryDao().upsert(incomeRow)
+            check(database.expenseDao().getById(expense.id) == expenseRow) {
+                "Не удалось проверить сохранение расхода переноса."
+            }
+            check(database.incomeEntryDao().getById(entry.id) == incomeRow) {
+                "Не удалось проверить сохранение дохода переноса."
+            }
+        }
+    }
+
     /** Inserts one income row. A linked carryover must point at an existing expense. */
     suspend fun addIncomeEntry(entry: IncomeEntry) {
         val row = RoomBudgetDomainMapper.toIncomeEntities(listOf(entry)).single()

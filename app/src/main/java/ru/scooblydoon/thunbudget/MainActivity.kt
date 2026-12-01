@@ -170,6 +170,147 @@ internal class BudgetStore(context: Context) {
         prefs.edit().putString("period_incomes",a.toString()).commit()
     }
 
+    /**
+     * Writes the canonical journal, its compatibility period summary and
+     * optionally the expense ledger in one SharedPreferences commit.
+     * Callers hold LEGACY_FINANCIAL_MUTATION_LOCK.
+     */
+    private fun commitIncomeState(
+        entries: List<IncomeEntry>,
+        expenses: List<Expense>? = null
+    ): String? {
+        val incomeJson = incomeLedger.encodeForPersistence(entries)
+        val periodRows = entries.groupBy { it.periodStart to it.periodEnd }
+            .map { (period, rows) ->
+                PeriodIncome(
+                    start = period.first,
+                    end = period.second,
+                    amount = rows.sumOf { it.amount },
+                    earnedAmount = rows.filterNot { it.isCarryover }.sumOf { it.amount },
+                    carryoverAmount = rows.filter { it.isCarryover }.sumOf { it.amount },
+                    additionalAmount = rows.filter { it.isAdditional }.sumOf { it.amount }
+                )
+            }
+            .sortedBy { it.start }
+        val periodJson = JSONArray().apply {
+            periodRows.forEach { row ->
+                put(
+                    JSONObject()
+                        .put("start", row.start)
+                        .put("end", row.end)
+                        .put("amount", row.amount)
+                        .put("earnedAmount", row.earnedAmount)
+                        .put("carryoverAmount", row.carryoverAmount)
+                        .put("additionalAmount", row.additionalAmount)
+                )
+            }
+        }.toString()
+
+        val editor = prefs.edit()
+            .putString(IncomeLedgerRepository.ENTRIES_KEY, incomeJson)
+            .putBoolean(IncomeLedgerRepository.MIGRATION_KEY, true)
+            .putString("period_incomes", periodJson)
+        expenses?.let { editor.putString("expenses", encodeExpensesForPersistence(it)) }
+        check(editor.commit()) { "Не удалось атомарно сохранить журнал доходов и связанные данные." }
+        return runCatching { saveAutomaticBackup() }.exceptionOrNull()?.message
+    }
+
+    fun addIncomeEntryAtomically(
+        title: String,
+        amount: Double,
+        date: String,
+        start: String,
+        end: String,
+        isCarryover: Boolean = false,
+        linkedExpenseId: Long? = null,
+        isAdditional: Boolean = false
+    ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+        require(title.isNotBlank() && amount.isFinite() && amount > 0.0)
+        val parsedDate = LocalDate.parse(date)
+        val parsedStart = LocalDate.parse(start)
+        val parsedEnd = LocalDate.parse(end)
+        require(!parsedEnd.isBefore(parsedStart) && parsedDate >= parsedStart && parsedDate <= parsedEnd)
+        val entry = IncomeEntry(
+            id = java.util.UUID.randomUUID().toString(),
+            title = title.trim(),
+            amount = amount,
+            date = parsedDate.toString(),
+            periodStart = parsedStart.toString(),
+            periodEnd = parsedEnd.toString(),
+            isCarryover = isCarryover,
+            linkedExpenseId = linkedExpenseId,
+            isAdditional = isAdditional
+        )
+        val current = incomeLedger.load()
+        require(current.none { it.id == entry.id })
+        prepareUndoSnapshot()
+        commitIncomeState(current + entry)
+    }
+
+    fun addCarryoverAtomically(
+        expense: Expense,
+        entry: IncomeEntry
+    ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+        require(entry.isCarryover && !entry.isAdditional && entry.linkedExpenseId == expense.id) {
+            "Перенос должен быть связан с расходом того же идентификатора."
+        }
+        require(Money.fromLegacyRubles(entry.amount).minorUnits == Money.fromLegacyRubles(expense.amount).minorUnits) {
+            "Сумма расхода переноса и доходной записи должна совпадать."
+        }
+        val currentEntries = incomeLedger.load()
+        require(currentEntries.none { it.id == entry.id }) { "Запись переноса уже существует." }
+        require(currentEntries.none { it.linkedExpenseId == expense.id }) { "Расход уже связан с другим переносом." }
+        val currentExpenses = loadExpenses()
+        require(currentExpenses.none { it.id == expense.id }) { "Идентификатор расхода уже используется." }
+        prepareUndoSnapshot()
+        commitIncomeState(
+            currentEntries + entry,
+            (currentExpenses + expense).sortedByDescending { it.date }
+        )
+    }
+
+    fun updateIncomeEntryAtomically(entry: IncomeEntry): String? =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            val currentEntries = incomeLedger.load()
+            require(currentEntries.any { it.id == entry.id }) { "Запись дохода не найдена." }
+            val updatedEntries = currentEntries.map { if (it.id == entry.id) entry else it }
+            var updatedExpenses: List<Expense>? = null
+            if (entry.isCarryover && entry.linkedExpenseId != null) {
+                val currentExpenses = loadExpenses()
+                require(currentExpenses.any { it.id == entry.linkedExpenseId }) {
+                    "Связанный расход переноса не найден."
+                }
+                updatedExpenses = currentExpenses.map {
+                    if (it.id == entry.linkedExpenseId) it.copy(amount = entry.amount) else it
+                }
+            }
+            prepareUndoSnapshot()
+            commitIncomeState(updatedEntries, updatedExpenses)
+        }
+
+    fun deleteIncomeEntryAtomically(id: String): String? =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            val currentEntries = incomeLedger.load()
+            val target = currentEntries.firstOrNull { it.id == id }
+                ?: error("Запись дохода не найдена.")
+            val updatedEntries = currentEntries.filterNot { it.id == id }
+            val linkedId = target.linkedExpenseId
+            val updatedExpenses = if (linkedId != null && updatedEntries.none { it.linkedExpenseId == linkedId }) {
+                loadExpenses().filterNot { it.id == linkedId }
+            } else null
+            prepareUndoSnapshot()
+            commitIncomeState(updatedEntries, updatedExpenses)
+        }
+
+    fun setPeriodIncomeTotalAtomically(start: String, end: String, amount: Double): String? =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            val updatedEntries = IncomeLedgerRules.replacePrimaryIncome(
+                incomeLedger.load(), start, end, amount
+            )
+            prepareUndoSnapshot()
+            commitIncomeState(updatedEntries)
+        }
+
     fun addIncomeEntry(
         title: String,
         amount: Double,
@@ -824,13 +965,19 @@ internal class BudgetStore(context: Context) {
             val a=JSONArray(raw); (0 until a.length()).map { val o=a.getJSONObject(it); Expense(o.getLong("id"),o.getString("title"),o.getString("category"),o.getDouble("amount"),o.getString("date")) }.sortedByDescending { it.date }
         }.getOrDefault(emptyList())
     }
-    fun saveExpenses(items: List<Expense>) {
+    private fun encodeExpensesForPersistence(items: List<Expense>): String {
         require(items.map { it.id }.distinct().size == items.size) { "Повторяется идентификатор расхода." }
-        require(items.all { it.title.isNotBlank() && it.category.isNotBlank() && it.amount.isFinite() && it.amount > 0.0 && runCatching { LocalDate.parse(it.date) }.isSuccess }) {
+        require(items.all { it.id > 0L && it.title.isNotBlank() && it.category.isNotBlank() && it.amount.isFinite() && it.amount > 0.0 && runCatching { LocalDate.parse(it.date) }.isSuccess }) {
             "Обнаружены некорректные данные расхода."
         }
-        val a=JSONArray(); items.forEach { a.put(JSONObject().put("id",it.id).put("title",it.title).put("category",it.category).put("amount",it.amount).put("date",it.date)) }
-        check(prefs.edit().putString("expenses",a.toString()).commit()) { "Не удалось сохранить расходы." }
+        val a = JSONArray()
+        items.forEach { a.put(JSONObject().put("id",it.id).put("title",it.title).put("category",it.category).put("amount",it.amount).put("date",it.date)) }
+        return a.toString()
+    }
+
+    fun saveExpenses(items: List<Expense>) {
+        val encoded = encodeExpensesForPersistence(items)
+        check(prefs.edit().putString("expenses",encoded).commit()) { "Не удалось сохранить расходы." }
         saveAutomaticBackup()
     }
 
@@ -1207,6 +1354,9 @@ private fun ThunBudgetApp() {
     }
     val expenseWriteMutex = remember { Mutex() }
     var expenseWriteVersion by remember { mutableStateOf(0L) }
+    val incomeWriteDataSource = remember(store) { SharedPreferencesIncomeWriteDataSource(store) }
+    val incomeWriteMutex = remember { Mutex() }
+    var incomeWriteVersion by remember { mutableStateOf(0L) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -1542,6 +1692,52 @@ private fun ThunBudgetApp() {
      * future Room-backed screen. The returned snapshot also reconciles linked
      * carryover income when the Room repository removes or adjusts a linked row.
      */
+    /**
+     * Serializes every income mutation with the expense writers, then applies
+     * the returned snapshot as one UI update. The version guard prevents a late
+     * completion from overwriting a newer operation.
+     */
+    fun launchIncomeWrite(
+        operation: suspend (IncomeWriteDataSource) -> IncomeWriteResult,
+        onSuccess: (IncomeWriteResult) -> Unit = {}
+    ) {
+        val writeVersion = ++incomeWriteVersion
+        screenDataScope.launch {
+            incomeWriteMutex.withLock {
+                runCatching { operation(incomeWriteDataSource) }
+                    .onSuccess { result ->
+                        if (writeVersion == incomeWriteVersion) {
+                            expenses = result.snapshot.expenses
+                            incomeEntries = result.snapshot.incomeEntries
+                            periodIncomes = result.snapshot.periodIncomes
+                            onSuccess(result)
+                            result.backupWarning?.let { warning ->
+                                Toast.makeText(
+                                    context,
+                                    "Данные сохранены, но резервная копия не обновлена: $warning",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                        }
+                    }
+                    .onFailure { error ->
+                        if (writeVersion == incomeWriteVersion) {
+                            val snapshot = withContext(Dispatchers.IO) { screenDataSource.load() }
+                            expenses = snapshot.expenses
+                            incomeEntries = snapshot.incomeEntries
+                            periodIncomes = snapshot.periodIncomes
+                        }
+                        Toast.makeText(
+                            context,
+                            error.message ?: "Не удалось сохранить доход.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+            }
+        }
+    }
+
     fun saveExpenseCollection(updated: List<Expense>) {
         expenses = updated
         val writeVersion = ++expenseWriteVersion
@@ -3660,14 +3856,16 @@ private fun ThunBudgetApp() {
                                 !it.isCarryover && !it.isAdditional
                         }.maxByOrNull { it.date }
                         if (latestEntry != null) {
-                            store.updateIncomeEntry(latestEntry.copy(amount = amount))
-                            voiceMessage = "Последняя запись дохода «${latestEntry.title}» изменена на ${money(amount)}."
+                            launchIncomeWrite(
+                                operation = { it.update(latestEntry.copy(amount = amount)) },
+                                onSuccess = { voiceMessage = "Последняя запись дохода «${latestEntry.title}» изменена на ${money(amount)}." }
+                            )
                         } else {
-                            store.setPeriodIncomeTotal(periodStart, periodEnd, amount)
-                            voiceMessage = "Общая сумма дохода за период установлена: ${money(amount)}."
+                            launchIncomeWrite(
+                                operation = { it.setPeriodTotal(periodStart, periodEnd, amount) },
+                                onSuccess = { voiceMessage = "Общая сумма дохода за период установлена: ${money(amount)}." }
+                            )
                         }
-                        periodIncomes = store.loadPeriodIncomes()
-                        incomeEntries = store.loadIncomeEntries()
                     }
                     draft.isDelete -> {
                         val targetId = voiceSelectedExpenseId ?: return@Button
@@ -3708,19 +3906,22 @@ private fun ThunBudgetApp() {
                     }
                     draft.isIncome -> {
                         val amount = confirmedAmount ?: return@Button
-                        store.prepareUndoSnapshot(); canUndo=true
                         val incomeDate = LocalDate.parse(confirmedDate)
                         val incomePeriod = ReportingPeriodCalculator.periodFor(
                             incomeDate, firstPeriodStartDay, firstPeriodEndDay
                         )
-                        store.addIncomeEntry(
-                            draft.title, amount, confirmedDate,
-                            incomePeriod.start.toString(), incomePeriod.end.toString(),
-                            isAdditional = true
+                        launchIncomeWrite(
+                            operation = {
+                                it.add(
+                                    draft.title, amount, confirmedDate,
+                                    incomePeriod.start.toString(), incomePeriod.end.toString(),
+                                    isAdditional = true
+                                )
+                            },
+                            onSuccess = {
+                                voiceMessage = "Дополнительный доход ${money(amount)} сохранён за отчётный период. Доступный бюджет с учётом поступления: ${money(effectivePeriodIncome + amount)}."
+                            }
                         )
-                        periodIncomes = store.loadPeriodIncomes()
-                        incomeEntries = store.loadIncomeEntries()
-                        voiceMessage = "Дополнительный доход ${money(amount)} сохранён за отчётный период. Доступный бюджет с учётом поступления: ${money(effectivePeriodIncome + amount)}."
                     }
                     else -> {
                         val amount = confirmedAmount ?: return@Button
@@ -3864,31 +4065,32 @@ private fun ThunBudgetApp() {
         )
     }
     if(showPeriodIncomeEditor) PeriodIncomeDialog(periodStart,periodEnd,periodEarnedIncome,onDismiss={showPeriodIncomeEditor=false},onSave={amount->
-        store.prepareUndoSnapshot(); canUndo=true
-        store.setPeriodIncomeTotal(periodStart, periodEnd, amount)
-        periodIncomes = store.loadPeriodIncomes()
-        incomeEntries = store.loadIncomeEntries()
-        showPeriodIncomeEditor=false
+        launchIncomeWrite(
+            operation = { it.setPeriodTotal(periodStart, periodEnd, amount) },
+            onSuccess = { showPeriodIncomeEditor=false }
+        )
     })
     if (showAdditionalIncomeEditor) AdditionalIncomeDialog(
         start = periodStart,
         end = periodEnd,
         onDismiss = { showAdditionalIncomeEditor = false },
         onSave = { title, amount, date ->
-            store.prepareUndoSnapshot()
-            canUndo = true
-            store.addIncomeEntry(
-                title = title,
-                amount = amount,
-                date = date,
-                start = periodStart,
-                end = periodEnd,
-                isAdditional = true
+            launchIncomeWrite(
+                operation = {
+                    it.add(
+                        title = title,
+                        amount = amount,
+                        date = date,
+                        start = periodStart,
+                        end = periodEnd,
+                        isAdditional = true
+                    )
+                },
+                onSuccess = {
+                    showAdditionalIncomeEditor = false
+                    Toast.makeText(context, "Дополнительный доход добавлен: ${money(amount)}", Toast.LENGTH_SHORT).show()
+                }
             )
-            periodIncomes = store.loadPeriodIncomes()
-            incomeEntries = store.loadIncomeEntries()
-            showAdditionalIncomeEditor = false
-            Toast.makeText(context, "Дополнительный доход добавлен: ${money(amount)}", Toast.LENGTH_SHORT).show()
         }
     )
     if (showCarryoverConfirmation) {
@@ -3902,12 +4104,10 @@ private fun ThunBudgetApp() {
                 Button(onClick = {
                     val amount = carryoverAmount
                     if (amount > 0.0 && selectedPeriod == 0) {
-                        store.prepareUndoSnapshot()
-                        canUndo = true
                         val transferCategory = "Перенос средств"
                         if (categories.none { it.name.equals(transferCategory, true) }) {
                             store.saveCategories(categories + BudgetCategory(transferCategory, 0.0), periodStart, periodEnd)
-                            categories = store.loadCategories()
+                            categories = withContext(Dispatchers.IO) { store.loadCategories() }
                         }
                         val transferExpense = Expense(
                             id = System.currentTimeMillis(),
@@ -3916,23 +4116,25 @@ private fun ThunBudgetApp() {
                             amount = amount,
                             date = periodEnd
                         )
-                        expenses = (expenses + transferExpense).sortedByDescending { it.date }
-                        store.saveExpenses(expenses)
                         val nextStart = secondPeriodStart.toString()
                         val nextEnd = secondPeriodEnd.toString()
-                        store.addIncomeEntry(
+                        val carryoverEntry = IncomeEntry(
+                            id = java.util.UUID.randomUUID().toString(),
                             title = "Перенос средств из ${periodStart} — ${periodEnd}",
                             amount = amount,
                             date = nextStart,
-                            start = nextStart,
-                            end = nextEnd,
+                            periodStart = nextStart,
+                            periodEnd = nextEnd,
                             isCarryover = true,
                             linkedExpenseId = transferExpense.id
                         )
-                        incomeEntries = store.loadIncomeEntries()
-                        periodIncomes = store.loadPeriodIncomes()
+                        launchIncomeWrite(
+                            operation = { it.addCarryover(transferExpense, carryoverEntry) },
+                            onSuccess = { showCarryoverConfirmation = false }
+                        )
+                    } else {
+                        showCarryoverConfirmation = false
                     }
-                    showCarryoverConfirmation = false
                 }) { Text("Перенести") }
             },
             dismissButton = { TextButton(onClick = { showCarryoverConfirmation = false }) { Text("Отмена") } }
@@ -4042,19 +4244,15 @@ private fun ThunBudgetApp() {
     })
     selectedIncomeEntry?.let { selected ->
         IncomeEntryEditDialog(selected, onDismiss={selectedIncomeEntry=null}, onSave={amount->
-            store.prepareUndoSnapshot(); canUndo=true
-            store.updateIncomeEntry(selected.copy(amount=amount))
-            expenses=store.loadExpenses()
-            incomeEntries=store.loadIncomeEntries()
-            periodIncomes=store.loadPeriodIncomes()
-            selectedIncomeEntry=null
+            launchIncomeWrite(
+                operation = { it.update(selected.copy(amount=amount)) },
+                onSuccess = { selectedIncomeEntry=null }
+            )
         }, onDelete={
-            store.prepareUndoSnapshot(); canUndo=true
-            store.deleteIncomeEntry(selected.id)
-            expenses=store.loadExpenses()
-            incomeEntries=store.loadIncomeEntries()
-            periodIncomes=store.loadPeriodIncomes()
-            selectedIncomeEntry=null
+            launchIncomeWrite(
+                operation = { it.delete(selected.id) },
+                onSuccess = { selectedIncomeEntry=null }
+            )
         })
     }
     selectedExpense?.let { selected ->

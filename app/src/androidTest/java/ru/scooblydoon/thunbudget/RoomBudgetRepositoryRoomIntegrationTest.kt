@@ -221,6 +221,53 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         }
     }
 
+
+    @Test
+    fun carryoverExpenseAndIncomeAreInsertedTogetherAndRejectConflictingLinks() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            val expense = Expense(
+                id = 3051L,
+                title = "Перенос остатка",
+                category = "Перенос средств",
+                amount = 12_345.67,
+                date = "2026-11-23"
+            )
+            val income = IncomeEntry(
+                id = "carryover-3051",
+                title = "Перенос из предыдущего периода",
+                amount = 12_345.67,
+                date = "2026-11-24",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isCarryover = true,
+                linkedExpenseId = 3051L
+            )
+
+            repository.addCarryover(expense, income)
+            val snapshot = repository.readDomainSnapshot()
+            assertEquals(listOf(expense), snapshot.expenses.filter { it.id == expense.id })
+            assertEquals(listOf(income), snapshot.incomeEntries.filter { it.id == income.id })
+
+            val conflictingIncome = income.copy(id = "carryover-3052")
+            assertTrue(runCatching {
+                repository.addCarryover(expense.copy(id = 3052L), conflictingIncome)
+            }.isFailure)
+            val afterConflict = repository.readDomainSnapshot()
+            assertEquals(listOf(expense), afterConflict.expenses.filter { it.id == expense.id })
+            assertEquals(listOf(income), afterConflict.incomeEntries.filter { it.id == income.id })
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun replacementRemovesRowsThatWereDeletedInTheLegacyCollection() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

@@ -452,6 +452,9 @@ class IncomeLedgerRepository(private val preferences: SharedPreferences) {
         }.also(::validate)
     }
 
+    internal fun encodeForPersistence(entries: List<IncomeEntry>): String =
+        encodeEntries(entries)
+
     private fun encodeEntries(entries: List<IncomeEntry>): String {
         validate(entries)
         val array = JSONArray()
