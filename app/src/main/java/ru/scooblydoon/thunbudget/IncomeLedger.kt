@@ -124,7 +124,7 @@ object IncomeLedgerMigration {
             val periodKey = row.start to row.end
             val currentEarned = earnedTotals[periodKey] ?: 0L
             val currentCarryover = carryoverTotals[periodKey] ?: 0L
-            val currentAdditional = additionalTotals[periodKey] ?: 0L
+            var currentAdditional = additionalTotals[periodKey] ?: 0L
 
             require(currentEarned <= earned) {
                 "Канонический журнал содержит больше заработанного дохода, чем старая сводка."
@@ -139,11 +139,69 @@ object IncomeLedgerMigration {
             val missingEarned = earned - currentEarned
             val missingCarryover = carryover - currentCarryover
             val missingAdditional = additional - currentAdditional
-            require(missingAdditional <= missingEarned) {
-                "Нельзя выделить дополнительный доход из старой сводки без дублирования уже перенесённых сумм."
+
+            // A pre-additional-income version may already have migrated the
+            // entire earned total as one legacy aggregate. Reclassify only
+            // that explicitly-marked aggregate; never infer that an ordinary
+            // salary entry is an additional receipt.
+            var reclassifyNeeded = (missingAdditional - missingEarned).coerceAtLeast(0L)
+            if (reclassifyNeeded > 0L) {
+                val candidates = result.indices
+                    .filter { candidateIndex ->
+                        val candidate = result[candidateIndex]
+                        candidate.periodStart == row.start &&
+                            candidate.periodEnd == row.end &&
+                            candidate.isLegacyAggregate &&
+                            !candidate.isCarryover &&
+                            !candidate.isAdditional
+                    }
+                    .sortedBy { result[it].id }
+
+                candidates.forEach { candidateIndex ->
+                    if (reclassifyNeeded == 0L) return@forEach
+                    val candidate = result[candidateIndex]
+                    val candidateAmount = Money.fromLegacyRubles(candidate.amount).minorUnits
+                    val take = minOf(candidateAmount, reclassifyNeeded)
+                    if (take == candidateAmount) {
+                        // Retain the old ID and all descriptive data.
+                        result[candidateIndex] = candidate.copy(isAdditional = true)
+                    } else {
+                        // Keep the remaining base-income part under its old ID
+                        // and represent the additional part as a new dated row.
+                        result[candidateIndex] = candidate.copy(
+                            amount = Money(candidateAmount - take).toLegacyRubles()
+                        )
+                        val reclassifiedId = "legacy-additional-reclassified-" +
+                            UUID.nameUUIDFromBytes(candidate.id.toByteArray(Charsets.UTF_8)).toString()
+                        require(knownIds.add(reclassifiedId)) {
+                            "ID дополнительной legacy-записи уже занят."
+                        }
+                        result += IncomeEntry(
+                            id = reclassifiedId,
+                            title = "Дополнительные поступления старого периода",
+                            amount = Money(take).toLegacyRubles(),
+                            date = row.end,
+                            periodStart = row.start,
+                            periodEnd = row.end,
+                            isLegacyAggregate = true,
+                            isAdditional = true
+                        )
+                    }
+                    currentAdditional = Math.addExact(currentAdditional, take)
+                    reclassifyNeeded -= take
+                }
+                require(reclassifyNeeded == 0L) {
+                    "Дополнительный доход не представлен в журнале и не может быть безопасно выделен из обычных записей."
+                }
+                additionalTotals[periodKey] = currentAdditional
             }
 
-            val missingPrimary = missingEarned - missingAdditional
+            val remainingAdditional = additional - currentAdditional
+            require(remainingAdditional <= missingEarned) {
+                "Нельзя выделить дополнительный доход из старой сводки без дублирования уже перенесённых сумм."
+            }
+            val missingPrimary = missingEarned - remainingAdditional
+
             if (missingPrimary > 0L) {
                 val id = "legacy-${row.start}-${row.end}-$index"
                 require(knownIds.add(id)) {
@@ -158,10 +216,9 @@ object IncomeLedgerMigration {
                     periodEnd = row.end,
                     isLegacyAggregate = true
                 )
-                earnedTotals[periodKey] = currentEarned + missingPrimary
             }
 
-            if (missingAdditional > 0L) {
+            if (remainingAdditional > 0L) {
                 val id = "legacy-additional-${row.start}-${row.end}-$index"
                 require(knownIds.add(id)) {
                     "Идентификатор старого дополнительного дохода уже занят другой записью."
@@ -169,15 +226,13 @@ object IncomeLedgerMigration {
                 result += IncomeEntry(
                     id = id,
                     title = "Дополнительные поступления старого периода",
-                    amount = Money(missingAdditional).toLegacyRubles(),
+                    amount = Money(remainingAdditional).toLegacyRubles(),
                     date = row.end,
                     periodStart = row.start,
                     periodEnd = row.end,
                     isLegacyAggregate = true,
                     isAdditional = true
                 )
-                earnedTotals[periodKey] = (earnedTotals[periodKey] ?: currentEarned) + missingAdditional
-                additionalTotals[periodKey] = currentAdditional + missingAdditional
             }
 
             if (missingCarryover > 0L) {
@@ -195,18 +250,21 @@ object IncomeLedgerMigration {
                     isLegacyAggregate = true,
                     isCarryover = true
                 )
-                carryoverTotals[periodKey] = currentCarryover + missingCarryover
             }
 
-            require((earnedTotals[periodKey] ?: 0L) == earned) {
+            require(Math.addExact(currentEarned, missingEarned) == earned) {
                 "Не удалось полностью сверить заработанный доход за период."
             }
-            require((carryoverTotals[periodKey] ?: 0L) == carryover) {
+            require(Math.addExact(currentCarryover, missingCarryover) == carryover) {
                 "Не удалось полностью сверить перенос за период."
             }
-            require((additionalTotals[periodKey] ?: 0L) == additional) {
+            require(Math.addExact(currentAdditional, remainingAdditional) == additional) {
                 "Не удалось полностью сверить дополнительные поступления за период."
             }
+
+            earnedTotals[periodKey] = earned
+            carryoverTotals[periodKey] = carryover
+            additionalTotals[periodKey] = additional
         }
         return result
     }
@@ -216,7 +274,6 @@ object IncomeLedgerMigration {
         return Money.fromLegacyRubles(amount).minorUnits
     }
 }
-
 /**
  * SharedPreferences-backed ledger. Migration is validated before the single
  * commit; legacy keys are deliberately retained for rollback/old-version safety.
