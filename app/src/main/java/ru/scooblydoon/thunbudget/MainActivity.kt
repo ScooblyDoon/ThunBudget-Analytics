@@ -1347,15 +1347,18 @@ private fun ThunBudgetApp() {
     val recurringPaymentWriteDataSource = remember(store) {
         SharedPreferencesRecurringPaymentWriteDataSource(store)
     }
-    val recurringPaymentWriteMutex = remember { Mutex() }
+    // All operations below may touch the shared expenses/income ledgers.
+    // One lock prevents carryover writes racing ordinary expenses or recurring payments.
+    val financialWriteMutex = remember { Mutex() }
+    val recurringPaymentWriteMutex = financialWriteMutex
     var recurringPaymentWriteVersion by remember { mutableStateOf(0L) }
     val expenseWriteDataSource = remember(store) {
         SharedPreferencesExpenseWriteDataSource(store)
     }
-    val expenseWriteMutex = remember { Mutex() }
+    val expenseWriteMutex = financialWriteMutex
     var expenseWriteVersion by remember { mutableStateOf(0L) }
     val incomeWriteDataSource = remember(store) { SharedPreferencesIncomeWriteDataSource(store) }
-    val incomeWriteMutex = remember { Mutex() }
+    val incomeWriteMutex = financialWriteMutex
     var incomeWriteVersion by remember { mutableStateOf(0L) }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
