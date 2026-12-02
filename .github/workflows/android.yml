@@ -120,7 +120,26 @@ jobs:
           profile: pixel_2
           emulator-boot-timeout: 1800
           disable-animations: true
-          script: gradle :app:connectedDebugAndroidTest
+          script: |
+            adb logcat -c
+            set +e
+            gradle :app:connectedDebugAndroidTest --stacktrace
+            test_status=$?
+            mkdir -p app/build/room-instrumentation-diagnostics
+            adb logcat -d -v threadtime > app/build/room-instrumentation-diagnostics/logcat.txt 2>&1 || true
+            adb shell dumpsys activity instrumentation > app/build/room-instrumentation-diagnostics/instrumentation.txt 2>&1 || true
+            exit "$test_status"
+      - name: Upload Room instrumentation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ThunBudget-Analytics-room-instrumentation-diagnostics
+          path: |
+            app/build/reports/androidTests/**
+            app/build/outputs/androidTest-results/**
+            app/build/room-instrumentation-diagnostics/**
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -132,8 +151,9 @@ jobs:
             app/schemas/**
           if-no-files-found: warn
           retention-days: 7
-      # Functional CI only: business-logic unit tests and signed Release APK verification.
-      # Dialog/theme screenshot tests are intentionally not part of this workflow.
+      # Room instrumentation verifies SQLite migration/repository behavior and the
+      # existing light/dark dialog regression tests. All of these tests are included
+      # by connectedDebugAndroidTest and their reports/logcat are retained on failure.
       - name: Require persistent release signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.THUNBUDGET_KEYSTORE_BASE64 }}
