@@ -11,12 +11,12 @@
 
 ## 2. Совместимость сборки и региона
 
-- Room 2.8.5, Kotlin 2.3.10 и KSP 2.3.10; AGP 8.7.3, Gradle 8.9, JDK 17.
-- Не менять Kotlin 2.0.21, AGP 8.7.3, Gradle 8.9, JDK 17, compileSdk/minSdk/targetSdk.
+- Room 2.8.5, Kotlin 2.3.10 и KSP 2.3.10; AGP 8.13.2, Gradle 8.13, JDK 17.
+- Сохранять JDK 17, compileSdk/minSdk/targetSdk; AGP/Kotlin/KSP/Gradle версии зафиксированы и обновляются согласованно после CI-проверки.
 - Использовать существующие `google()` и `mavenCentral()` в Gradle settings.
 - Не использовать Firebase, Google Play Services, Google аккаунт, облачную базу или сетевую передачу финансовых данных.
 - Сборка остаётся в GitHub Actions; Gradle dependency cache помогает последующим сборкам при кратковременной недоступности репозиториев.
-- Экспорт Room schema JSON включён (`exportSchema = true`, `room.schemaLocation`). Сбой `FieldBundle$serializer` при KSP с Kotlin 2.0.21 устраняется согласованным обновлением Kotlin Gradle Plugin и KSP до 2.3.10; AGP 8.7.3 и Gradle 8.9 остаются без изменений. Требуется подтвердить генерацию схемы чистой CI-сборкой и сохранить JSON в Git. AutoMigration не использовать до отдельной проверки исторических миграций.
+- Экспорт Room schema JSON включён (`exportSchema = true`, `room.schemaLocation`). Сбой `FieldBundle$serializer` при KSP с Kotlin 2.0.21 устраняется согласованным обновлением Kotlin Gradle Plugin и KSP до 2.3.10; AGP 8.13.2 и Gradle 8.13 используются для поддержки API KSP. Требуется подтвердить генерацию схемы чистой CI-сборкой и сохранить JSON в Git. AutoMigration не использовать до отдельной проверки исторических миграций.
 - Не подменять репозиторий зависимостей непроверенным зеркалом. Резервный mirror может быть добавлен только после сверки checksum и юридической/операционной пригодности.
 
 ## 3. Целевой принцип хранения денег
@@ -127,7 +127,7 @@
 
 ## 8. Критерии приёмки схемы
 
-- Gradle resolves Room 2.8.5 with Kotlin 2.3.10 / KSP 2.3.10, AGP 8.7.3 and Gradle 8.9.
+- Gradle resolves Room 2.8.5 with Kotlin 2.3.10 / KSP 2.3.10, AGP 8.13.2 and Gradle 8.13.
 - KSP generates Room implementation and DAO code for Debug and Release, including versioned schema serialization.
 - KSP must generate the versioned schema JSON under `app/schemas/`, and the generated file must be committed to version control. The schema must be reviewed alongside every future entity or database-version change; migrations require explicit regression tests before production use.
 - Debug unit-test and signed Release build succeed; established release certificate remains unchanged.
@@ -147,7 +147,9 @@
 - KSP: `2.3.10`;
 - Kotlin standard library: `2.3.10`;
 - Room остаётся `2.8.5`;
-- AGP `8.7.3`, Gradle `8.9`, JDK 17, compileSdk/minSdk/targetSdk и release signing configuration не меняются.
+- AGP `8.13.2`, Gradle `8.13`, JDK 17, compileSdk/minSdk/targetSdk и release signing configuration не меняются.
+
+Проверка #1128 выявила следующую несовместимость: KSP 2.3.10 обращается к `AndroidComponentsExtension.addKspConfigurations(boolean)`, отсутствующему в AGP 8.7.3. Поэтому вместе с согласованным обновлением Kotlin/KSP обновлены AGP до 8.13.2 и Gradle до 8.13. Минимальный Gradle для AGP 8.13 — 8.13; AGP 8.13.2 включает R8 с поддержкой Kotlin 2.3.
 
 После обновления обязательна чистая CI-проверка Debug/Release KSP, генерации JSON-схемы, unit-тестов, компиляции SQLite instrumentation tests и проверки установленного release-сертификата. До получения этих результатов экспорт считается включённым в исходниках, но **ещё не подтверждённым успешной сборкой**. Не запускать AutoMigration и не менять версию пользовательской базы до отдельного набора migration regression tests.
  
