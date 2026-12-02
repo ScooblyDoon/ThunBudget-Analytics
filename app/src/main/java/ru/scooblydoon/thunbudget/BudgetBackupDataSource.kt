@@ -81,12 +81,12 @@ internal class RoomBudgetBackupDataSource(
         }
 
     override suspend fun exportBackup(): String =
-        provider.withWriteRepository { repository ->
+        provider.withReadyRepository { repository ->
             coordinator(repository).exportBackup()
         }
 
     override suspend fun restoreBackup(json: String): BudgetBackupRestoreResult =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             val root = JSONObject(json)
             require(root.optString("app") == "ThunBudget") {
                 "Это не резервная копия ThunBudget."

@@ -1,7 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import android.content.Context
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -55,9 +55,9 @@ internal class RoomBudgetRepositoryProvider(
             val after = repository.readSnapshot()
             if (after != before) {
                 try {
-                    afterSuccessfulWrite(repository)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
+                    withContext(NonCancellable) {
+                        afterSuccessfulWrite(repository)
+                    }
                 } catch (error: Exception) {
                     runCatching { onAutomaticBackupFailure(error) }
                 }
