@@ -1,6 +1,8 @@
 package ru.scooblydoon.thunbudget
 
+import android.database.sqlite.SQLiteException
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 
 /**
  * Complete read-back view of the local Room database used to decide whether
@@ -55,6 +57,8 @@ internal interface LegacyRoomMigrationStore {
     suspend fun readSnapshot(): LegacyRoomDatabaseSnapshot
     suspend fun insertBatch(batch: LegacyRoomMigrationBatch)
     suspend fun insertMigrationMarker(marker: LegacyMigrationMarkerEntity)
+    /** Optional post-import structural validation; test stores may keep the default no-op. */
+    suspend fun verifyDatabaseIntegrity() = Unit
 }
 
 /** Production adapter. The database is passed in explicitly and is not opened by app startup. */
@@ -98,6 +102,42 @@ internal class RoomLegacyRoomMigrationStore(
 
     override suspend fun insertMigrationMarker(marker: LegacyMigrationMarkerEntity) {
         database.legacyMigrationMarkerDao().upsert(marker)
+    }
+
+    override suspend fun verifyDatabaseIntegrity() {
+        val snapshot = try {
+            RoomBudgetRepository(database).readSnapshot()
+        } catch (error: Exception) {
+            if (error is CancellationException || error is SQLiteException ||
+                RoomDatabaseCorruptionClassifier.isCorruption(error)
+            ) throw error
+            throw RoomDatabaseIntegrityException(
+                "Не удалось проверить импортированный снимок Room.",
+                error
+            )
+        }
+
+        try {
+            verifyRoomDatabaseQuickCheck(database)
+        } catch (error: Exception) {
+            if (error is CancellationException || error is SQLiteException ||
+                RoomDatabaseCorruptionClassifier.isCorruption(error)
+            ) throw error
+            throw RoomDatabaseIntegrityException(
+                "SQLite quick_check не подтвердил структуру базы Room.",
+                error
+            )
+        }
+
+        try {
+            RoomBackupV2Codec.encode(snapshot, emptyMap())
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            throw RoomDatabaseIntegrityException(
+                "Импортированные данные Room не прошли проверку доменных инвариантов.",
+                error
+            )
+        }
     }
 }
 

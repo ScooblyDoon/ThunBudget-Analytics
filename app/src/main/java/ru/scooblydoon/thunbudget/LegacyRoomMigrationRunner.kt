@@ -11,6 +11,9 @@ import kotlinx.coroutines.withContext
  * example, behind a dedicated first-start migration gate). The runner performs
  * the backup/preflight before opening Room, then checks the exact source
  * fingerprint again after database creation and immediately before import.
+ * The final Room store is structurally checked before the caller may commit the
+ * backend selector; a confirmed corrupt pre-cutover database can be rebuilt
+ * from the same immutable legacy snapshot and imported again.
  */
 internal class LegacyRoomMigrationRunner(
     private val currentSourcePreferences: () -> Map<String, *>,

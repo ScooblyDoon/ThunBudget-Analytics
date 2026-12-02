@@ -17,9 +17,11 @@ import kotlinx.coroutines.withContext
  * domain snapshot, and executing the supplied repository operation all run on
  * [ioDispatcher].
  *
- * A repository is cached only after both the migration marker and required
- * budget settings have been verified. A failed gate does not cache or expose
- * the repository, so the legacy SharedPreferences store remains authoritative.
+ * A repository is cached only after the migration marker, required budget
+ * settings, SQLite quick_check and Room v2 domain invariants have been verified.
+ * Before cutover, the legacy source remains authoritative; after cutover, a
+ * confirmed database corruption is recovered only from a verified Room v2
+ * app-private snapshot. The provider never silently falls back to stale legacy data.
  */
 internal class RoomBudgetRepositoryProvider(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,

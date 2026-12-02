@@ -12,6 +12,11 @@ class LegacyRoomMigrationRunnerTest {
     private class FakeStore : LegacyRoomMigrationStore {
         var snapshot = LegacyRoomDatabaseSnapshot()
         var insertBatchCalls = 0
+        var integrityCheckCalls = 0
+
+        override suspend fun verifyDatabaseIntegrity() {
+            integrityCheckCalls++
+        }
 
         override suspend fun <T> inTransaction(block: suspend () -> T): T {
             val before = snapshot
@@ -138,6 +143,7 @@ class LegacyRoomMigrationRunnerTest {
         assertEquals(prepared.batch.sourceFingerprint, result.targetDataFingerprint)
         assertNotEquals(result.sourcePreferencesFingerprint, result.targetDataFingerprint)
         assertTrue(store.snapshot.matches(prepared.batch))
+        assertEquals(1, store.integrityCheckCalls)
     }
 
     @Test
@@ -270,5 +276,96 @@ class LegacyRoomMigrationRunnerTest {
             }
         }
         assertEquals(0, rebuildCalls)
+    }
+
+    @Test
+    fun rebuildsWhenRoomOpenFailsBeforeImporterCanReadAnyTable() = runBlocking {
+        val source = mapOf("income" to "100000")
+        val prepared = preflight(source)
+        val recoveredStore = FakeStore()
+        var createCalls = 0
+        var rebuildCalls = 0
+
+        val result = LegacyRoomMigrationRunner(
+            currentSourcePreferences = { source },
+            preparePreflight = { prepared },
+            createStore = {
+                createCalls++
+                throw RoomDatabaseIntegrityException("file is not a database")
+            },
+            nowEpochMillis = { 7_000L },
+            recreateStoreAfterCorruption = { cause ->
+                assertTrue(RoomDatabaseCorruptionClassifier.isCorruption(cause))
+                rebuildCalls++
+                recoveredStore
+            }
+        ).migrate()
+
+        assertEquals(1, createCalls)
+        assertEquals(1, rebuildCalls)
+        assertEquals(LegacyRoomMigrationImportResult.IMPORTED, result.importResult)
+        assertTrue(recoveredStore.snapshot.matches(prepared.batch))
+        assertEquals(1, recoveredStore.integrityCheckCalls)
+    }
+
+    @Test
+    fun rebuildsWhenPostImportRoomIntegrityCheckFailsBeforeCutover() = runBlocking {
+        val source = mapOf("income" to "100000")
+        val prepared = preflight(source)
+        val recoveredStore = FakeStore()
+        var rebuildCalls = 0
+        val partiallyVerifiedStore = object : LegacyRoomMigrationStore {
+            var snapshot = LegacyRoomDatabaseSnapshot()
+            var insertBatchCalls = 0
+            override suspend fun <T> inTransaction(block: suspend () -> T): T {
+                val before = snapshot
+                return try {
+                    block()
+                } catch (error: Throwable) {
+                    snapshot = before
+                    throw error
+                }
+            }
+            override suspend fun readSnapshot(): LegacyRoomDatabaseSnapshot = snapshot
+            override suspend fun insertBatch(batch: LegacyRoomMigrationBatch) {
+                insertBatchCalls++
+                snapshot = LegacyRoomDatabaseSnapshot(
+                    expenses = batch.expenses,
+                    incomeEntries = batch.incomeEntries,
+                    categories = batch.categories,
+                    periodCategoryPlans = batch.periodCategoryPlans,
+                    recurringPayments = batch.recurringPayments,
+                    recurringPaymentCompletions = batch.recurringPaymentCompletions,
+                    flexiblePeriods = batch.flexiblePeriods,
+                    manualCategoryAllocations = batch.manualCategoryAllocations,
+                    budgetRedistributionTransfers = batch.budgetRedistributionTransfers,
+                    budgetSettings = listOf(batch.budgetSettings)
+                )
+            }
+            override suspend fun insertMigrationMarker(marker: LegacyMigrationMarkerEntity) {
+                snapshot = snapshot.copy(migrationMarkers = snapshot.migrationMarkers + marker)
+            }
+            override suspend fun verifyDatabaseIntegrity() {
+                throw RoomDatabaseIntegrityException("SQLite quick_check failed")
+            }
+        }
+
+        val result = LegacyRoomMigrationRunner(
+            currentSourcePreferences = { source },
+            preparePreflight = { prepared },
+            createStore = { partiallyVerifiedStore },
+            nowEpochMillis = { 8_000L },
+            recreateStoreAfterCorruption = { cause ->
+                assertTrue(RoomDatabaseCorruptionClassifier.isCorruption(cause))
+                rebuildCalls++
+                recoveredStore
+            }
+        ).migrate()
+
+        assertEquals(1, partiallyVerifiedStore.insertBatchCalls)
+        assertEquals(1, rebuildCalls)
+        assertEquals(LegacyRoomMigrationImportResult.IMPORTED, result.importResult)
+        assertTrue(recoveredStore.snapshot.matches(prepared.batch))
+        assertEquals(1, recoveredStore.integrityCheckCalls)
     }
 }
