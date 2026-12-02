@@ -27,6 +27,7 @@ internal class RoomBudgetRepositoryProvider(
     private val onUndoSnapshotFailure: (Throwable) -> Unit = {},
     private val afterSuccessfulWrite: suspend (RoomBudgetRepository) -> Unit = {},
     private val onAutomaticBackupFailure: (Throwable) -> Unit = {},
+    private val recoverCorruptedDatabase: suspend (Throwable) -> ThunBudgetDatabase? = { null },
     // Keep the factory last so Kotlin trailing-lambda calls bind to this function parameter.
     private val databaseFactory: () -> ThunBudgetDatabase
 ) {
@@ -39,7 +40,18 @@ internal class RoomBudgetRepositoryProvider(
         operation: suspend (RoomBudgetRepository) -> T
     ): T = withContext(ioDispatcher) {
         val repository = getOrOpenVerifiedRepository()
-        operation(repository)
+        try {
+            operation(repository)
+        } catch (error: Exception) {
+            if (!RoomDatabaseCorruptionClassifier.isCorruption(error)) throw error
+            // This API is read-only by contract. After repair, repeat the read
+            // once against the new verified repository so screens can recover
+            // without a process restart.
+            val recovered = writeMutex.withLock {
+                recoverCachedRepository(repository, error)
+            }
+            operation(recovered)
+        }
     }
 
     /**
@@ -50,11 +62,46 @@ internal class RoomBudgetRepositoryProvider(
     suspend fun <T> withWriteRepository(
         operation: suspend (RoomBudgetRepository) -> T
     ): T = withContext(ioDispatcher) {
-        val repository = getOrOpenVerifiedRepository()
+        var repository = getOrOpenVerifiedRepository()
         writeMutex.withLock {
-            val before = repository.readSnapshot()
-            val result = operation(repository)
-            val after = repository.readSnapshot()
+            // Repair a cached database before executing a new financial action.
+            // The action then runs exactly once against the recovered repository.
+            val before = try {
+                repository.readSnapshot()
+            } catch (error: Exception) {
+                if (!RoomDatabaseCorruptionClassifier.isCorruption(error)) throw error
+                repository = recoverCachedRepository(repository, error)
+                repository.readSnapshot()
+            }
+
+            val result = try {
+                operation(repository)
+            } catch (error: Exception) {
+                if (RoomDatabaseCorruptionClassifier.isCorruption(error)) {
+                    runCatching { recoverCachedRepository(repository, error) }
+                    throw RoomDatabaseRecoveryException(
+                        "Во время операции обнаружено повреждение базы. Последняя проверенная копия восстановлена; " +
+                            "операция не повторялась автоматически. Проверь, сохранилась ли последняя запись.",
+                        error
+                    )
+                }
+                throw error
+            }
+
+            val after = try {
+                repository.readSnapshot()
+            } catch (error: Exception) {
+                if (RoomDatabaseCorruptionClassifier.isCorruption(error)) {
+                    runCatching { recoverCachedRepository(repository, error) }
+                    throw RoomDatabaseRecoveryException(
+                        "После сохранения обнаружено повреждение базы. Последняя проверенная копия восстановлена; " +
+                            "результат последней операции требует проверки.",
+                        error
+                    )
+                }
+                throw error
+            }
+
             if (after != before) {
                 withContext(NonCancellable) {
                     try {
@@ -81,49 +128,114 @@ internal class RoomBudgetRepositoryProvider(
     suspend fun <T> withExclusiveRepository(
         operation: suspend (RoomBudgetRepository) -> T
     ): T = withContext(ioDispatcher) {
-        val repository = getOrOpenVerifiedRepository()
-        writeMutex.withLock { operation(repository) }
+        var repository = getOrOpenVerifiedRepository()
+        writeMutex.withLock {
+            try {
+                repository.readSnapshot()
+            } catch (error: Exception) {
+                if (!RoomDatabaseCorruptionClassifier.isCorruption(error)) throw error
+                repository = recoverCachedRepository(repository, error)
+                repository.readSnapshot()
+            }
+            try {
+                operation(repository)
+            } catch (error: Exception) {
+                if (RoomDatabaseCorruptionClassifier.isCorruption(error)) {
+                    runCatching { recoverCachedRepository(repository, error) }
+                    throw RoomDatabaseRecoveryException(
+                        "База повредилась во время восстановления или отмены. " +
+                            "Последняя проверенная копия восстановлена; операция не повторялась.",
+                        error
+                    )
+                }
+                throw error
+            }
+        }
     }
 
     private suspend fun getOrOpenVerifiedRepository(): RoomBudgetRepository {
         cachedRepository?.let { return it }
         return mutex.withLock {
             cachedRepository?.let { return@withLock it }
-
-            val repository = RoomBudgetRepository(databaseFactory())
-            val persistedSnapshot = repository.readSnapshot()
-            check(repository.isMigrationComplete()) {
-                "Room пока не готова: миграция исходных данных не подтверждена."
-            }
-            check(persistedSnapshot.budgetSettings != null) {
-                "Room пока не готова: настройки бюджета не найдены в импортированном снимке."
-            }
-
-            // Reuse the strict portable-backup validator as the production
-            // readiness audit. This checks every table's structural/domain
-            // invariants and all cross-table references before the repository
-            // is cached or any screen/write adapter can observe it.
-            try {
-                RoomBackupV2Codec.encode(persistedSnapshot, emptyMap())
+            val repository = try {
+                buildVerifiedRepository(databaseFactory())
             } catch (error: Exception) {
-                throw IllegalStateException(
-                    "Room пока не готова: проверка целостности импортированного снимка не пройдена: " +
-                        (error.message ?: "некорректные данные."),
-                    error
-                )
+                if (!RoomDatabaseCorruptionClassifier.isCorruption(error)) throw error
+                val recoveredDatabase = restoreAfterCorruption(error) ?: throw error
+                buildVerifiedRepository(recoveredDatabase)
             }
-
-            val snapshot = repository.readDomainSnapshot()
-            check(snapshot.budgetSettings != null) {
-                "Room пока не готова: настройки бюджета не прошли проверку доменной модели."
-            }
-            check(snapshot.migrationMarkers.size == 1) {
-                "Room пока не готова: найдено некорректное состояние маркера миграции."
-            }
-
             cachedRepository = repository
             repository
         }
+    }
+
+    private suspend fun recoverCachedRepository(
+        expectedRepository: RoomBudgetRepository,
+        cause: Throwable
+    ): RoomBudgetRepository = mutex.withLock {
+        val current = cachedRepository
+        if (current != null && current !== expectedRepository) return@withLock current
+        cachedRepository = null
+        if (!RoomDatabaseCorruptionClassifier.isCorruption(cause)) throw cause
+        val recoveredDatabase = restoreAfterCorruption(cause) ?: throw cause
+        buildVerifiedRepository(recoveredDatabase).also { cachedRepository = it }
+    }
+
+    private suspend fun restoreAfterCorruption(cause: Throwable): ThunBudgetDatabase? {
+        if (!RoomDatabaseCorruptionClassifier.isCorruption(cause)) return null
+        return recoverCorruptedDatabase(cause)
+    }
+
+    private suspend fun buildVerifiedRepository(database: ThunBudgetDatabase): RoomBudgetRepository {
+        val repository = RoomBudgetRepository(database)
+        try {
+            verifyRoomDatabaseQuickCheck(database)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            throw RoomDatabaseIntegrityException(
+                "SQLite quick_check не подтвердил целостность базы Room.",
+                error
+            )
+        }
+        val persistedSnapshot = repository.readSnapshot()
+        if (!repository.isMigrationComplete()) {
+            throw RoomDatabaseIntegrityException(
+                "Room не содержит единственный подтверждённый маркер миграции."
+            )
+        }
+        if (persistedSnapshot.budgetSettings == null) {
+            throw RoomDatabaseIntegrityException(
+                "В Room отсутствуют обязательные настройки бюджета."
+            )
+        }
+
+        // Reuse the strict portable-backup validator as the production
+        // readiness audit. It checks every table and cross-table invariant.
+        try {
+            RoomBackupV2Codec.encode(persistedSnapshot, emptyMap())
+        } catch (error: Exception) {
+            throw RoomDatabaseIntegrityException(
+                "Проверка целостности импортированного снимка Room не пройдена: " +
+                    (error.message ?: "некорректные данные."),
+                error
+            )
+        }
+
+        val snapshot = try {
+            repository.readDomainSnapshot()
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            throw RoomDatabaseIntegrityException(
+                "Доменная проверка восстановленных данных Room не пройдена.",
+                error
+            )
+        }
+        if (snapshot.budgetSettings == null || snapshot.migrationMarkers.size != 1) {
+            throw RoomDatabaseIntegrityException(
+                "В Room найдено некорректное состояние настроек или маркера миграции."
+            )
+        }
+        return repository
     }
 
     companion object {
@@ -144,6 +256,12 @@ internal class RoomBudgetRepositoryProvider(
             val automaticBackupWriter = RoomAutomaticBackupWriter(appContext)
             val actionUndoWriter = RoomActionUndoWriter(appContext)
             val localPreferences = appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+            val recovery = RoomDatabaseCorruptionRecovery(
+                context = appContext,
+                recreateDatabase = {
+                    ThunBudgetDatabase.recreateAfterVerifiedCorruption(appContext)
+                }
+            )
             return RoomBudgetRepositoryProvider(
                 beforeSuccessfulWrite = { snapshot -> actionUndoWriter.save(snapshot) },
                 onUndoSnapshotFailure = { error ->
@@ -162,6 +280,12 @@ internal class RoomBudgetRepositoryProvider(
                             error.message ?: "Не удалось создать автоматическую копию Room."
                         )
                         .commit()
+                },
+                recoverCorruptedDatabase = { cause ->
+                    check(localPreferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
+                        "Room ещё не выбрана. Защищённый перенос повторит импорт из исходных SharedPreferences."
+                    }
+                    recovery.recover(cause)
                 },
                 databaseFactory = { ThunBudgetDatabase.getInstance(appContext) }
             )

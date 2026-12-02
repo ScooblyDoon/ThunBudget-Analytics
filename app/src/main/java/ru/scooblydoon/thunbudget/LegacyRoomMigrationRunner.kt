@@ -16,7 +16,8 @@ internal class LegacyRoomMigrationRunner(
     private val currentSourcePreferences: () -> Map<String, *>,
     private val preparePreflight: suspend () -> LegacyRoomMigrationPreflightResult,
     private val createStore: suspend () -> LegacyRoomMigrationStore,
-    private val nowEpochMillis: () -> Long = System::currentTimeMillis
+    private val nowEpochMillis: () -> Long = System::currentTimeMillis,
+    private val recreateStoreAfterCorruption: suspend (Throwable) -> LegacyRoomMigrationStore? = { null }
 ) {
     suspend fun migrate(): LegacyRoomMigrationOutcome = withContext(Dispatchers.IO) {
         // Preflight creates and verifies the app-private safety backup before
@@ -33,21 +34,29 @@ internal class LegacyRoomMigrationRunner(
 
         // Opening Room is deliberately delayed until the old store has passed
         // validation and its safety snapshot has been confirmed.
-        val store = createStore()
+        suspend fun importAndRead(target: LegacyRoomMigrationStore): Pair<LegacyRoomMigrationImportResult, LegacyRoomDatabaseSnapshot> {
+            verifySourceUnchanged(preflight)
+            val imported = LegacyRoomMigrationImporter(target).import(
+                batch = preflight.batch,
+                completedAtEpochMillis = nowEpochMillis()
+            )
+            val snapshot = target.readSnapshot()
+            require(snapshot.matches(preflight.batch)) {
+                "Итоговая сверка Room не совпала с исходным снимком."
+            }
+            return imported to snapshot
+        }
 
-        // Database creation may take time. Do not import a stale snapshot if
-        // legacy preferences changed while Room was being opened.
-        verifySourceUnchanged(preflight)
-
-        val completedAt = nowEpochMillis()
-        val importResult = LegacyRoomMigrationImporter(store).import(
-            batch = preflight.batch,
-            completedAtEpochMillis = completedAt
-        )
-
-        val persisted = store.readSnapshot()
-        require(persisted.matches(preflight.batch)) {
-            "Итоговая сверка Room не совпала с исходным снимком."
+        var store = createStore()
+        val (importResult, persisted) = try {
+            importAndRead(store)
+        } catch (error: Exception) {
+            if (!RoomDatabaseCorruptionClassifier.isCorruption(error)) throw error
+            // ROOM_SELECTED_KEY is still false here. The exact legacy source and
+            // its verified preflight backup are authoritative, so rebuild only
+            // the failed partial Room database and repeat the same import.
+            store = recreateStoreAfterCorruption(error) ?: throw error
+            importAndRead(store)
         }
         val marker = persisted.migrationMarkers.singleOrNull {
             it.migrationKey == LegacyRoomMigrationMapper.MIGRATION_KEY
@@ -100,6 +109,15 @@ internal fun createLegacyRoomMigrationRunner(
         createStore = {
             RoomLegacyRoomMigrationStore(
                 ThunBudgetDatabase.getInstance(appContext)
+            )
+        },
+        recreateStoreAfterCorruption = { cause ->
+            check(!preferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
+                "Повреждённую Room нельзя пересоздавать из legacy-источника после cutover."
+            }
+            RoomDatabaseCorruptionClassifier.requireCorruption(cause)
+            RoomLegacyRoomMigrationStore(
+                ThunBudgetDatabase.recreateAfterVerifiedCorruption(appContext)
             )
         }
     )

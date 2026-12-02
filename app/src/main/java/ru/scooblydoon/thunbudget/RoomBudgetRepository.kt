@@ -269,6 +269,69 @@ internal class RoomBudgetRepository(
     }
 
     /**
+     * Rehydrates a freshly-created empty database from a validated internal
+     * Room v2 snapshot. This is intentionally separate from user restore:
+     * it cannot overwrite an existing database and it does not change device
+     * preferences or the user's external-folder permission.
+     */
+    suspend fun restoreVerifiedBackupIntoEmptyDatabase(
+        json: String,
+        restoredAtEpochMillis: Long
+    ): RoomBackupV2RestoreResult {
+        require(restoredAtEpochMillis >= 0L)
+        val payload = RoomBackupV2Codec.decode(json)
+        val restoredMarker = LegacyMigrationMarkerEntity(
+            migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
+            sourceFingerprint = sha256(json),
+            completedAtEpochMillis = restoredAtEpochMillis
+        )
+
+        database.withTransaction {
+            val current = readSnapshotFromDaos()
+            check(
+                current.expenses.isEmpty() &&
+                    current.incomeEntries.isEmpty() &&
+                    current.categories.isEmpty() &&
+                    current.periodCategoryPlans.isEmpty() &&
+                    current.recurringPayments.isEmpty() &&
+                    current.recurringPaymentCompletions.isEmpty() &&
+                    current.flexiblePeriods.isEmpty() &&
+                    current.manualCategoryAllocations.isEmpty() &&
+                    current.budgetRedistributionTransfers.isEmpty() &&
+                    current.budgetSettings == null &&
+                    current.migrationMarkers.isEmpty()
+            ) {
+                "Аварийное восстановление разрешено только в пустую новую базу Room."
+            }
+
+            val source = payload.snapshot
+            database.expenseDao().upsertAll(source.expenses)
+            database.incomeEntryDao().upsertAll(source.incomeEntries)
+            database.categoryDao().upsertAll(source.categories)
+            database.periodCategoryPlanDao().upsertAll(source.periodCategoryPlans)
+            database.recurringPaymentDao().upsertAll(source.recurringPayments)
+            database.recurringPaymentCompletionDao().upsertAll(source.recurringPaymentCompletions)
+            database.flexiblePeriodDao().upsertAll(source.flexiblePeriods)
+            database.manualCategoryAllocationDao().upsertAll(source.manualCategoryAllocations)
+            database.budgetRedistributionTransferDao().upsertAll(source.budgetRedistributionTransfers)
+            database.budgetSettingsDao().upsert(requireNotNull(source.budgetSettings))
+            database.legacyMigrationMarkerDao().upsert(restoredMarker)
+
+            val after = readSnapshotFromDaos()
+            val expected = source.copy(migrationMarkers = listOf(restoredMarker))
+            check(roomSnapshotsMatch(after, expected)) {
+                "Сверка данных после аварийного восстановления Room не совпала. Транзакция отменена."
+            }
+        }
+
+        return RoomBackupV2RestoreResult(
+            migrationMarker = restoredMarker,
+            retainedPreferences = payload.retainedPreferences,
+            backupCreatedAt = payload.createdAt
+        )
+    }
+
+    /**
      * Replaces the expense collection while preserving the explicit carryover
      * relationship in the canonical income ledger. A linked carryover follows
      * an edited expense amount and is removed when its linked expense is removed.

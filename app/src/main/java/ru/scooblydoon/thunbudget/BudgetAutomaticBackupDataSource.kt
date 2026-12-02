@@ -31,7 +31,10 @@ internal class RoomAutomaticBackupWriter(
         Unit
     }
 
-    suspend fun save(repository: RoomBudgetRepository) = withContext(Dispatchers.IO) {
+    suspend fun save(
+        repository: RoomBudgetRepository,
+        scheduleExternal: Boolean = true
+    ) = withContext(Dispatchers.IO) {
         val coordinator = RoomBackupV2Coordinator(
             repository = repository,
             safetyStore = snapshots,
@@ -47,7 +50,9 @@ internal class RoomAutomaticBackupWriter(
                 .remove(LAST_ERROR_KEY)
                 .commit()
         ) { "Не удалось сохранить статус автоматической копии Room." }
-        scheduleExternalBackupIfConfigured(appContext, preferences, scheduleExternalBackup)
+        if (scheduleExternal) {
+            scheduleExternalBackupIfConfigured(appContext, preferences, scheduleExternalBackup)
+        }
         Unit
     }
 

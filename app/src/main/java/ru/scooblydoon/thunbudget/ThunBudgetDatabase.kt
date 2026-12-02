@@ -507,11 +507,39 @@ abstract class ThunBudgetDatabase : RoomDatabase() {
          */
         fun getInstance(context: Context): ThunBudgetDatabase =
             instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    ThunBudgetDatabase::class.java,
-                    DATABASE_NAME
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                instance ?: buildDatabase(context.applicationContext, DATABASE_NAME).also {
+                    instance = it
+                }
             }
+
+        /**
+         * Deletes and recreates the production DB only after the caller has
+         * located and validated a complete Room v2 recovery snapshot.
+         * Ordinary I/O/permission errors never call this method.
+         */
+        internal fun recreateAfterVerifiedCorruption(context: Context): ThunBudgetDatabase =
+            synchronized(this) {
+                val appContext = context.applicationContext
+                val previous = instance
+                instance = null
+                // SQLite may already have invalidated the connection as part of
+                // its corruption callback. A best-effort close is followed by a
+                // strict delete check before any replacement database is opened.
+                runCatching { previous?.close() }
+                check(
+                    appContext.deleteDatabase(DATABASE_NAME) ||
+                        !appContext.getDatabasePath(DATABASE_NAME).exists()
+                ) {
+                    "Не удалось удалить повреждённую базу Room. Защитная копия сохранена."
+                }
+                buildDatabase(appContext, DATABASE_NAME).also { instance = it }
+            }
+
+        private fun buildDatabase(context: Context, databaseName: String): ThunBudgetDatabase =
+            Room.databaseBuilder(
+                context.applicationContext,
+                ThunBudgetDatabase::class.java,
+                databaseName
+            ).addMigrations(MIGRATION_1_2).build()
     }
 }

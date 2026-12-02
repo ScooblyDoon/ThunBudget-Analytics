@@ -207,4 +207,68 @@ class LegacyRoomMigrationRunnerTest {
 
         assertEquals(false, roomOpened)
     }
+
+    @Test
+    fun rebuildsOnlyTheCorruptPreCutoverRoomStoreAndRetriesFromTheSameLegacySnapshot() = runBlocking {
+        val source = mapOf("income" to "100000")
+        val prepared = preflight(source)
+        val corruptStore = object : LegacyRoomMigrationStore {
+            override suspend fun <T> inTransaction(block: suspend () -> T): T {
+                throw RoomDatabaseIntegrityException("database disk image is malformed")
+            }
+            override suspend fun readSnapshot(): LegacyRoomDatabaseSnapshot =
+                throw RoomDatabaseIntegrityException("database disk image is malformed")
+            override suspend fun insertBatch(batch: LegacyRoomMigrationBatch) = Unit
+            override suspend fun insertMigrationMarker(marker: LegacyMigrationMarkerEntity) = Unit
+        }
+        val recoveredStore = FakeStore()
+        var rebuildCalls = 0
+
+        val result = LegacyRoomMigrationRunner(
+            currentSourcePreferences = { source },
+            preparePreflight = { prepared },
+            createStore = { corruptStore },
+            nowEpochMillis = { 6789L },
+            recreateStoreAfterCorruption = { cause ->
+                assertTrue(RoomDatabaseCorruptionClassifier.isCorruption(cause))
+                rebuildCalls++
+                recoveredStore
+            }
+        ).migrate()
+
+        assertEquals(1, rebuildCalls)
+        assertEquals(LegacyRoomMigrationImportResult.IMPORTED, result.importResult)
+        assertEquals(6789L, result.completedAtEpochMillis)
+        assertTrue(recoveredStore.snapshot.matches(prepared.batch))
+    }
+
+    @Test
+    fun doesNotRebuildRoomForNonCorruptionFailures() = runBlocking {
+        val source = mapOf("income" to "100000")
+        val prepared = preflight(source)
+        val failingStore = object : LegacyRoomMigrationStore {
+            override suspend fun <T> inTransaction(block: suspend () -> T): T {
+                throw IllegalStateException("temporary permission failure")
+            }
+            override suspend fun readSnapshot(): LegacyRoomDatabaseSnapshot = LegacyRoomDatabaseSnapshot()
+            override suspend fun insertBatch(batch: LegacyRoomMigrationBatch) = Unit
+            override suspend fun insertMigrationMarker(marker: LegacyMigrationMarkerEntity) = Unit
+        }
+        var rebuildCalls = 0
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                LegacyRoomMigrationRunner(
+                    currentSourcePreferences = { source },
+                    preparePreflight = { prepared },
+                    createStore = { failingStore },
+                    recreateStoreAfterCorruption = {
+                        rebuildCalls++
+                        FakeStore()
+                    }
+                ).migrate()
+            }
+        }
+        assertEquals(0, rebuildCalls)
+    }
 }

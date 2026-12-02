@@ -1820,8 +1820,9 @@ private fun ThunBudgetApp() {
                 // Exercise the same production provider used by every Room screen/write adapter
                 // before changing the authoritative-store selector. This forces Room marker,
                 // settings and full domain-mapping validation while legacy remains authoritative.
-                val verifiedRoomSnapshot = RoomBudgetRepositoryProvider
-                    .forContext(context.applicationContext)
+                val verifiedRoomProvider =
+                    RoomBudgetRepositoryProvider.forContext(context.applicationContext)
+                val verifiedRoomSnapshot = verifiedRoomProvider
                     .withReadyRepository { repository -> repository.readSnapshot() }
 
                 val migrationSummary = migrationOutcome.summary
@@ -1864,6 +1865,16 @@ private fun ThunBudgetApp() {
                     migrationSummary.budgetRedistributionTotalMinorUnits
                 ) {
                     "Сверка дополнительных таблиц Room не совпала с исходным снимком."
+                }
+
+                // Establish the first recoverable Room v2 snapshot before switching
+                // the authoritative-store selector. If this fails, legacy remains
+                // authoritative and the startup migration can safely be retried.
+                verifiedRoomProvider.withReadyRepository { repository ->
+                    RoomAutomaticBackupWriter(context.applicationContext).save(
+                        repository = repository,
+                        scheduleExternal = false
+                    )
                 }
 
                 // Only now is Room proven readable through the production path;
