@@ -835,6 +835,47 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun unlinkingCarryoverIncomeRemovesItsOldExpenseInTheSameTransaction() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            val expense = Expense(
+                id = 601L,
+                title = "Перенос остатка",
+                category = "Перенос средств",
+                amount = 75.0,
+                date = "2026-12-01"
+            )
+            repository.replaceExpenses(listOf(expense))
+            val linkedIncome = IncomeEntry(
+                id = "carryover-unlink-601",
+                title = "Перенос остатка",
+                amount = 75.0,
+                date = "2026-12-01",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isCarryover = true,
+                linkedExpenseId = expense.id
+            )
+            repository.addIncomeEntry(linkedIncome)
+
+            val unlinked = linkedIncome.copy(linkedExpenseId = null)
+            assertTrue(repository.updateIncomeEntry(unlinked))
+            assertNull(database.expenseDao().getById(expense.id))
+            assertEquals(unlinked.id, database.incomeEntryDao().getById(unlinked.id)?.id)
+            assertEquals(null, database.incomeEntryDao().getById(unlinked.id)?.linkedExpenseId)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun replacingExpensesAndIncomePreservesOrRemovesCarryoverLinksAsOneUnit() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
