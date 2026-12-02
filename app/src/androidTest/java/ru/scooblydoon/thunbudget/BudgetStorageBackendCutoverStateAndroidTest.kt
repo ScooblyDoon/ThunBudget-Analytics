@@ -1,9 +1,10 @@
-import org.junit.Assert.assertEquals
 package ru.scooblydoon.thunbudget
+
 
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -108,6 +109,66 @@ class BudgetStorageBackendCutoverStateAndroidTest {
         assertEquals("{malformed", preferences.getString(IncomeLedgerRepository.ENTRIES_KEY, null))
         assertFalse(preferences.getBoolean(IncomeLedgerRepository.MIGRATION_KEY, false))
         assertTrue(BudgetStorageBackendSelection.isMigrationLocked(preferences))
+    }
+
+    @Test
+    fun legacyExpenseReplacementKeepsLinkedCarryoverExpenseAndIncomeConsistent() {
+        val expenseId = 601L
+        val periodStart = "2026-11-24"
+        val periodEnd = "2026-12-08"
+        val entry = IncomeEntry(
+            id = "carryover-601",
+            title = "Перенос остатка",
+            amount = 100.0,
+            date = periodStart,
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            isCarryover = true,
+            linkedExpenseId = expenseId
+        )
+        val legacyExpenses =
+            """[{"id":601,"title":"Перенос остатка","category":"Перенос средств","amount":100.0,"date":"2026-11-24"}]"""
+        check(
+            preferences.edit()
+                .putString("expenses", legacyExpenses)
+                .putString("categories", """[{"name":"Перенос средств","percent":0.0}]""")
+                .putString("income", "100000")
+                .putString("savings", "10")
+                .putString("period_incomes", "[]")
+                .putString(
+                    IncomeLedgerRepository.ENTRIES_KEY,
+                    IncomeLedgerRepository(preferences).encodeForPersistence(listOf(entry))
+                )
+                .putBoolean(IncomeLedgerRepository.MIGRATION_KEY, true)
+                .commit()
+        )
+
+        val store = BudgetStore(
+            context,
+            preferencesFileName = "budget_storage_cutover_state_test"
+        )
+        store.saveExpenses(
+            listOf(
+                Expense(
+                    id = expenseId,
+                    title = "Перенос остатка",
+                    category = "Перенос средств",
+                    amount = 125.0,
+                    date = periodStart
+                )
+            )
+        )
+
+        assertEquals(125.0, store.loadExpenses().single().amount, 0.0)
+        assertEquals(125.0, store.loadIncomeEntries().single().amount, 0.0)
+        assertEquals(125.0, store.loadPeriodIncomes().single().carryoverAmount, 0.0)
+
+        // Removing the transfer expense also removes its linked carryover income,
+        // matching the semantics of RoomBudgetRepository.replaceExpenses().
+        store.saveExpenses(emptyList())
+        assertTrue(store.loadExpenses().isEmpty())
+        assertTrue(store.loadIncomeEntries().isEmpty())
+        assertTrue(store.loadPeriodIncomes().isEmpty())
     }
 
     @Test
