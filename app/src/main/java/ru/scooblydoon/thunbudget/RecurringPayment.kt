@@ -93,12 +93,18 @@ internal fun renameRecurringPaymentCategories(
     }
 }
 
-class RecurringPaymentStore(context: Context) {
+class RecurringPaymentStore(
+    context: Context,
+    preferencesFileName: String = "thunbudget"
+) {
     companion object {
         const val KEY = "recurring_payments_v1"
     }
 
-    private val prefs = context.applicationContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(
+        preferencesFileName,
+        Context.MODE_PRIVATE
+    )
 
     fun load(): List<RecurringPayment> = runCatching {
         val array = JSONArray(prefs.getString(KEY, "[]") ?: "[]")
