@@ -1279,6 +1279,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
         try {
             database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
             database.budgetSettingsDao().upsert(
                 BudgetSettingsEntity(
                     baseIncomeMinorUnits = 1_000_000L,
