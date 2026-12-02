@@ -468,3 +468,8 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 ## 9.3 Exact schema baseline refresh (2026-12-02)
 
 The committed schema baseline is refreshed exactly once through the guarded GitHub Actions step when a push commit message contains `[refresh-room-schema]`. The workflow commits the KSP-generated JSON verbatim, then parses both the workspace and committed copies and requires structural equality. Ordinary pushes only verify the committed baseline and never rewrite it.
+
+
+## 9.4 Regenerate damaged schema baseline (2026-12-02)
+
+The first manually transferred schema baseline was found malformed by KSP (`JsonDecodingException`) before compilation. The invalid JSON was removed from the branch. CI now generates the baseline from the Room compiler in a clean workspace, validates the 11-table structure and monetary INTEGER affinities, commits the exact generated file through the one-time `[refresh-room-schema]` step, and verifies the committed file before running SQLite instrumentation tests. No manual reconstruction of the schema JSON is used.
