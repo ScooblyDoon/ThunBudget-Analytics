@@ -46,6 +46,18 @@ class LegacyRoomMigrationRoomIntegrationTest {
                     "2026-11-23"
                 ))
 
+            // The final selector must not be committed until the same provider used
+            // by production screen/write adapters can open and validate the imported DB.
+            val productionProvider = RoomBudgetRepositoryProvider(
+                databaseFactory = { database }
+            )
+            productionProvider.withReadyRepository { repository ->
+                val productionSnapshot = repository.readSnapshot()
+                assertEquals(batch.budgetSettings, productionSnapshot.budgetSettings)
+                assertEquals(batch.sourceFingerprint, productionSnapshot.migrationMarkers.single().sourceFingerprint)
+                assertTrue(repository.isMigrationComplete())
+            }
+
             assertEquals(
                 LegacyRoomMigrationImportResult.ALREADY_IMPORTED,
                 importer.import(batch, completedAtEpochMillis = 9999L)
