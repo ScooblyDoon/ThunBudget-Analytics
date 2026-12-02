@@ -427,3 +427,11 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - A backup failure is recorded separately in device-local status preferences and does not turn an already committed financial write into a reported transaction failure.
 - Added SQLite-backed integration coverage: reads do not rotate a backup, a changed write does, an identical replacement does not create a duplicate, and a rejected write does not rotate.
 - The backend selector remains off by default. This completes post-write automatic backup wiring for the Room data-source contracts but does not yet switch MainActivity, widget, startup recovery, Undo or Reset to Room.
+
+## 35. One-shot Room action undo contract (2026-12-02)
+
+- Extended the verified Room write gate with a before-state hook. A durable, checksummed schema-v2 snapshot of the exact pre-write state is stored only after the operation is confirmed to have changed the database.
+- The action-undo slot is separate from the six-entry automatic backup rotation and from restore safety copies. Repeated no-op writes and failed transactions do not replace the undo point.
+- Added a one-shot Room undo adapter. It serializes undo with writes, restores the exact pre-action Room snapshot through the restore coordinator, applies only allowlisted portable UI preferences, updates the automatic backup, and consumes the undo file after successful restoration.
+- The regular restore safety snapshot remains available independently, so undoing an action is not conflated with undoing a manual backup restore.
+- Added SQLite-backed integration coverage for capturing pre-write state, exact restoration, and one-shot consumption. Production MainActivity still uses the legacy undo flow until the remaining UI and reset call sites are migrated and the Room cutover is approved.

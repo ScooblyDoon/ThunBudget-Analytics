@@ -178,6 +178,21 @@ internal class RoomBackupV2SafetySnapshotStore(
     }
 
     /**
+     * Deletes one exact validated snapshot handle. The content is verified
+     * before deletion so a caller cannot use this API for arbitrary file paths.
+     */
+    fun delete(snapshot: SavedRoomBackupV2SafetySnapshot) {
+        read(snapshot)
+        val file = File(directory, snapshot.fileName)
+        check(Files.deleteIfExists(file.toPath())) {
+            "Не удалось удалить использованную защитную копию Room v2."
+        }
+        check(!file.exists()) {
+            "Защитная копия Room v2 всё ещё доступна после удаления."
+        }
+    }
+
+    /**
      * Returns the number of valid snapshots currently retained by this store.
      * Corrupt, incomplete and unrelated files are ignored.
      */

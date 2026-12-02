@@ -12,11 +12,15 @@ import java.time.Instant
  * settings contract, but accepts the already-open repository so it does not
  * recursively enter the provider while the write gate is held.
  */
-internal class RoomAutomaticBackupWriter(context: Context) {
+internal class RoomAutomaticBackupWriter(
+    context: Context,
+    directory: File = File(context.applicationContext.filesDir, "room-automatic-backups"),
+    preferencesFileName: String = "thunbudget"
+) {
     private val appContext = context.applicationContext
-    private val preferences = appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+    private val preferences = appContext.getSharedPreferences(preferencesFileName, Context.MODE_PRIVATE)
     private val snapshots = RoomBackupV2SafetySnapshotStore(
-        directory = File(appContext.filesDir, "room-automatic-backups"),
+        directory = directory,
         isValidBackup = { json -> runCatching { RoomBackupV2Codec.decode(json) }.isSuccess },
         maxSnapshots = 6
     )

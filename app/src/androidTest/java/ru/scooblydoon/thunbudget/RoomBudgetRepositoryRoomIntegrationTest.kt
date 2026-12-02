@@ -1434,6 +1434,69 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun actionUndoRestoresTheExactPreWriteSnapshotAndIsOneShot() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, ThunBudgetDatabase::class.java).build()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "room-action-undo-test-").toFile()
+        val undoDirectory = root.resolve("undo")
+        val restoreSafetyDirectory = root.resolve("restore-safety")
+        val preferencesName = "room-action-undo-test-preferences"
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            val undoWriter = RoomActionUndoWriter(
+                context = context,
+                directory = undoDirectory,
+                preferencesFileName = preferencesName
+            )
+            val provider = RoomBudgetRepositoryProvider(
+                beforeSuccessfulWrite = { snapshot -> undoWriter.save(snapshot) },
+                databaseFactory = { database }
+            )
+            val undoSource = RoomActionUndoDataSource(
+                context = context,
+                provider = provider,
+                undoDirectory = undoDirectory,
+                restoreSafetyDirectory = restoreSafetyDirectory,
+                preferencesFileName = preferencesName
+            )
+            val original = provider.withReadyRepository { it.readSnapshot() }
+            assertFalse(undoSource.hasUndo())
+            provider.withWriteRepository { repository ->
+                repository.replaceExpenses(
+                    listOf(Expense(1234L, "Новый расход", "Продукты", 40.25, "2026-12-02"))
+                )
+            }
+            assertTrue(undoSource.hasUndo())
+            val restored = undoSource.undo()
+            assertNotNull(restored)
+            assertTrue(restored!!.expenses.isEmpty())
+            assertEquals(original.budgetSettings, provider.withReadyRepository { it.readSnapshot().budgetSettings })
+            assertFalse(undoSource.hasUndo())
+            assertNull(undoSource.undo())
+            assertTrue(provider.withReadyRepository { it.readSnapshot().expenses.isEmpty() })
+        } finally {
+            database.close()
+            context.getSharedPreferences(preferencesName, 0).edit().clear().commit()
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun budgetRedistributionApplyAndUndoUseAtomicVerifiedRoomWrites() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(

@@ -23,6 +23,8 @@ import kotlinx.coroutines.withContext
  */
 internal class RoomBudgetRepositoryProvider(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val beforeSuccessfulWrite: suspend (RoomBudgetSnapshot) -> Unit = {},
+    private val onUndoSnapshotFailure: (Throwable) -> Unit = {},
     private val afterSuccessfulWrite: suspend (RoomBudgetRepository) -> Unit = {},
     private val onAutomaticBackupFailure: (Throwable) -> Unit = {},
     // Keep the factory last so Kotlin trailing-lambda calls bind to this function parameter.
@@ -54,16 +56,33 @@ internal class RoomBudgetRepositoryProvider(
             val result = operation(repository)
             val after = repository.readSnapshot()
             if (after != before) {
-                try {
-                    withContext(NonCancellable) {
-                        afterSuccessfulWrite(repository)
+                withContext(NonCancellable) {
+                    try {
+                        beforeSuccessfulWrite(before)
+                    } catch (error: Exception) {
+                        runCatching { onUndoSnapshotFailure(error) }
                     }
-                } catch (error: Exception) {
-                    runCatching { onAutomaticBackupFailure(error) }
+                    try {
+                        afterSuccessfulWrite(repository)
+                    } catch (error: Exception) {
+                        runCatching { onAutomaticBackupFailure(error) }
+                    }
                 }
             }
             result
         }
+    }
+
+    /**
+     * Serializes a restore/undo operation with all ordinary writes without
+     * creating a new action-undo point. The restore coordinator still writes
+     * its own durable pre-restore safety snapshot.
+     */
+    suspend fun <T> withExclusiveRepository(
+        operation: suspend (RoomBudgetRepository) -> T
+    ): T = withContext(ioDispatcher) {
+        val repository = getOrOpenVerifiedRepository()
+        writeMutex.withLock { operation(repository) }
     }
 
     private suspend fun getOrOpenVerifiedRepository(): RoomBudgetRepository {
@@ -92,7 +111,18 @@ internal class RoomBudgetRepositoryProvider(
         fun forContext(context: Context): RoomBudgetRepositoryProvider {
             val appContext = context.applicationContext
             val automaticBackupWriter = RoomAutomaticBackupWriter(appContext)
+            val actionUndoWriter = RoomActionUndoWriter(appContext)
+            val localPreferences = appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
             return RoomBudgetRepositoryProvider(
+                beforeSuccessfulWrite = { snapshot -> actionUndoWriter.save(snapshot) },
+                onUndoSnapshotFailure = { error ->
+                    localPreferences.edit()
+                        .putString(
+                            RoomActionUndoWriter.LAST_ERROR_KEY,
+                            error.message ?: "Не удалось подготовить отмену последнего действия."
+                        )
+                        .commit()
+                },
                 afterSuccessfulWrite = { repository -> automaticBackupWriter.save(repository) },
                 onAutomaticBackupFailure = { error ->
                     appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
