@@ -1,3 +1,4 @@
+import org.junit.Assert.assertEquals
 package ru.scooblydoon.thunbudget
 
 import android.content.Context
@@ -80,6 +81,33 @@ class BudgetStorageBackendCutoverStateAndroidTest {
             initializationExecuted = true
         }
         assertTrue(initializationExecuted)
+    }
+
+    @Test
+    fun loadingLegacyPeriodIncomeDoesNotMigrateOrRewriteDataWhileLocked() {
+        val rawLegacySummary =
+            """[{"start":"2026-11-09","end":"2026-11-23","amount":125000.0}]"""
+        check(
+            preferences.edit()
+                .putString("period_incomes", rawLegacySummary)
+                .putString(IncomeLedgerRepository.ENTRIES_KEY, "{malformed")
+                .putBoolean(IncomeLedgerRepository.MIGRATION_KEY, false)
+                .commit()
+        )
+        assertTrue(BudgetStorageBackendSelection.beginMigrationBeforeUi(preferences))
+
+        val store = BudgetStore(
+            context,
+            preferencesFileName = "budget_storage_cutover_state_test"
+        )
+        val periods = store.loadPeriodIncomes()
+
+        assertEquals(1, periods.size)
+        assertEquals(125000.0, periods.single().amount, 0.0)
+        assertEquals(rawLegacySummary, preferences.getString("period_incomes", null))
+        assertEquals("{malformed", preferences.getString(IncomeLedgerRepository.ENTRIES_KEY, null))
+        assertFalse(preferences.getBoolean(IncomeLedgerRepository.MIGRATION_KEY, false))
+        assertTrue(BudgetStorageBackendSelection.isMigrationLocked(preferences))
     }
 
     @Test
