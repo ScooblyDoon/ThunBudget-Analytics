@@ -27,7 +27,7 @@ class LegacyRoomMigrationMapperTest {
             incomeLedgerMigrationCompleted = true
         ),
         expenses: List<Expense> = listOf(
-            Expense(101L, "Продукты", "Продукты", 1250.45, "2026-11-10"),
+            Expense(101L, "Продукты", "Продукты", 1500.25, "2026-11-10"),
             Expense(102L, "Автобус", "Транспорт", 75.0, "2026-11-11")
         ),
         incomeEntries: List<IncomeEntry> = listOf(
@@ -115,7 +115,7 @@ class LegacyRoomMigrationMapperTest {
 
         assertEquals(2, batch.expenses.size)
         assertEquals(102L, batch.expenses[0].id)
-        assertEquals(125045L, batch.expenses.first { it.id == 101L }.amountMinorUnits)
+        assertEquals(150025L, batch.expenses.first { it.id == 101L }.amountMinorUnits)
         assertEquals("Продукты", batch.expenses.first { it.id == 101L }.categoryName)
 
         assertEquals(3, batch.incomeEntries.size)
@@ -141,6 +141,42 @@ class LegacyRoomMigrationMapperTest {
         // The mapper receives the canonical journal only; period_incomes is intentionally absent.
         assertEquals(setOf("income-main-1", "income-carry-1", "income-additional-1"), batch.incomeEntries.map { it.id }.toSet())
         assertEquals(5_625_035L, batch.summary.incomeTotalMinorUnits)
+    }
+
+    @Test
+    fun rejectsCarryoverRowsWithMissingExpenseReferences() {
+        val source = snapshot().copy(
+            expenses = emptyList()
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationMapper.map(source)
+        }
+    }
+
+    @Test
+    fun rejectsCarryoverRowsWhoseAmountDiffersFromTheLinkedExpense() {
+        val original = snapshot()
+        val source = original.copy(
+            expenses = listOf(
+                original.expenses.first().copy(amount = 1_500.24),
+                original.expenses.last()
+            )
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationMapper.map(source)
+        }
+    }
+
+    @Test
+    fun rejectsMultipleCarryoverRowsLinkedToTheSameExpense() {
+        val source = snapshot()
+        val secondCarryover = source.incomeEntries.first { it.linkedExpenseId != null }
+            .copy(id = "income-carry-duplicate")
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationMapper.map(
+                source.copy(incomeEntries = source.incomeEntries + secondCarryover)
+            )
+        }
     }
 
     @Test
@@ -176,7 +212,7 @@ class LegacyRoomMigrationMapperTest {
         assertEquals(12550L, batch.budgetRedistributionTransfers.single().amountMinorUnits)
         assertEquals("2026-11-12T10:15:30.000Z", batch.budgetRedistributionTransfers.single().appliedAtIso)
         assertEquals(2, batch.summary.expenseCount)
-        assertEquals(125045L + 7500L, batch.summary.expenseTotalMinorUnits)
+        assertEquals(150025L + 7500L, batch.summary.expenseTotalMinorUnits)
     }
 
     @Test
