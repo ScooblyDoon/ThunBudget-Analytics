@@ -1582,38 +1582,32 @@ private fun ThunBudgetApp() {
     var periodIncomes by remember { mutableStateOf(emptyList<PeriodIncome>()) }
     var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val screenDataSource = remember(store) { SharedPreferencesBudgetScreenDataSource(store) }
-    // Manual backup currently keeps the legacy v1 backend active. The Room adapter
-    // is ready for the cutover once all production callers have migrated.
-    val budgetBackupDataSource = remember(store) {
-        SharedPreferencesBudgetBackupDataSource(store)
+    // One backend decision feeds every primary financial read/write adapter.
+    // The Room selector remains false until the full migration/cutover checklist is complete.
+    val mainDataSources = remember(context, store) {
+        BudgetMainDataSourceSetFactory.create(context, store)
     }
-    val flexiblePeriodWriteDataSource = remember(store) {
-        SharedPreferencesFlexiblePeriodWriteDataSource(store)
-    }
+    val screenDataSource = mainDataSources.screen
+    val budgetBackupDataSource = mainDataSources.backup
+    val actionUndoDataSource = mainDataSources.actionUndo
+    val flexiblePeriodWriteDataSource = mainDataSources.flexiblePeriods
     val flexiblePeriodWriteMutex = remember { Mutex() }
     var flexiblePeriodWriteVersion by remember { mutableStateOf(0L) }
-    val recurringPaymentWriteDataSource = remember(store) {
-        SharedPreferencesRecurringPaymentWriteDataSource(store)
-    }
+    val recurringPaymentWriteDataSource = mainDataSources.recurringPayments
     // All operations below may touch the shared expenses/income ledgers.
     // One lock prevents carryover writes racing ordinary expenses or recurring payments.
     val financialWriteMutex = remember { Mutex() }
     val recurringPaymentWriteMutex = financialWriteMutex
     var recurringPaymentWriteVersion by remember { mutableStateOf(0L) }
-    val expenseWriteDataSource = remember(store) {
-        SharedPreferencesExpenseWriteDataSource(store)
-    }
+    val expenseWriteDataSource = mainDataSources.expenses
     val expenseWriteMutex = financialWriteMutex
     var expenseWriteVersion by remember { mutableStateOf(0L) }
-    val incomeWriteDataSource = remember(store) { SharedPreferencesIncomeWriteDataSource(store) }
+    val incomeWriteDataSource = mainDataSources.income
     val incomeWriteMutex = financialWriteMutex
     var incomeWriteVersion by remember { mutableStateOf(0L) }
-    val categoryWriteDataSource = remember(store) { SharedPreferencesCategoryWriteDataSource(store) }
+    val categoryWriteDataSource = mainDataSources.categories
     var categoryWriteVersion by remember { mutableStateOf(0L) }
-    val budgetRedistributionWriteDataSource = remember(store) {
-        SharedPreferencesBudgetRedistributionWriteDataSource(store)
-    }
+    val budgetRedistributionWriteDataSource = mainDataSources.redistribution
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -1829,7 +1823,39 @@ private fun ThunBudgetApp() {
         category.name to if (autoAllocationEnabled && manualShare != null) manualShare else category.percent
     }
     var reportingPeriodCategoryPlans by remember { mutableStateOf(emptyMap<Pair<String, String>, Map<String, Double>>()) }
-    val refreshScreenData = remember(screenDataSource, store) {
+
+    fun applyScreenDataSnapshot(snapshot: BudgetScreenDataSnapshot, restorePeriodSelection: Boolean = false) {
+        income = snapshot.monthlyIncome
+        savingsGoal = snapshot.savingsGoalPercent
+        categories = snapshot.categories
+        expenses = snapshot.expenses
+        recurringPayments = snapshot.recurringPayments
+        periodIncomes = snapshot.periodIncomes
+        incomeEntries = snapshot.incomeEntries
+        flexiblePeriods = snapshot.flexiblePeriods
+        reportingPeriodCategoryPlans = snapshot.reportingPeriodCategoryPlans
+        redistributionLedger = snapshot.budgetRedistributionTransfers
+        autoRedistributionEnabled = snapshot.autoRedistributionEnabled
+        autoAllocationEnabled = snapshot.analyticsAutoAllocationEnabled
+        manualAllocationSnapshot = snapshot.manualCategoryAllocations ?: snapshot.categories
+        firstPeriodStartDay = snapshot.reportingFirstStartDay
+        firstPeriodEndDay = snapshot.reportingFirstEndDay
+        savedPeriodStart = snapshot.currentPeriodStart
+        savedPeriodEnd = snapshot.currentPeriodEnd
+        if (restorePeriodSelection) {
+            snapshot.selectedReportingPeriod?.let { selectedPeriod = it }
+            snapshot.currentPeriodStart?.let { periodStart = it }
+            snapshot.currentPeriodEnd?.let { periodEnd = it }
+        }
+    }
+
+    fun prepareLegacyUndoSnapshotIfNeeded() {
+        if (mainDataSources.backend == BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES) {
+            store.prepareUndoSnapshot()
+        }
+    }
+
+    val refreshScreenData = remember(screenDataSource, store, actionUndoDataSource) {
         {
             if (screenDataRefreshJob?.isActive != true) {
                 screenDataRefreshing = true
@@ -1840,24 +1866,8 @@ private fun ThunBudgetApp() {
                         // One IO-bound load hydrates all financial state on both the first launch
                         // and subsequent returns to the foreground.
                         val snapshot = screenDataSource.load()
-                        income = snapshot.monthlyIncome
-                        savingsGoal = snapshot.savingsGoalPercent
-                        categories = snapshot.categories
-                        expenses = snapshot.expenses
-                        recurringPayments = snapshot.recurringPayments
-                        periodIncomes = snapshot.periodIncomes
-                        incomeEntries = snapshot.incomeEntries
-                        flexiblePeriods = snapshot.flexiblePeriods
-                        reportingPeriodCategoryPlans = snapshot.reportingPeriodCategoryPlans
-                        redistributionLedger = snapshot.budgetRedistributionTransfers
-                        autoRedistributionEnabled = snapshot.autoRedistributionEnabled
-                        autoAllocationEnabled = snapshot.analyticsAutoAllocationEnabled
-                        manualAllocationSnapshot = snapshot.manualCategoryAllocations ?: snapshot.categories
-                        firstPeriodStartDay = snapshot.reportingFirstStartDay
-                        firstPeriodEndDay = snapshot.reportingFirstEndDay
-                        savedPeriodStart = snapshot.currentPeriodStart
-                        savedPeriodEnd = snapshot.currentPeriodEnd
-                        canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                        applyScreenDataSnapshot(snapshot)
+                        canUndo = actionUndoDataSource.hasUndo()
 
                         val refreshToday = LocalDate.now()
                         val baseMonth = YearMonth.from(
@@ -1931,7 +1941,7 @@ private fun ThunBudgetApp() {
                 }.onFailure { error ->
                     if (writeVersion == recurringPaymentWriteVersion) {
                         recurringPayments = withContext(Dispatchers.IO) {
-                            store.loadRecurringPayments()
+                            screenDataSource.load().recurringPayments
                         }
                     }
                     Toast.makeText(
@@ -2024,7 +2034,7 @@ private fun ThunBudgetApp() {
                                 Toast.LENGTH_LONG
                             ).show()
                         }
-                        canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                        canUndo = actionUndoDataSource.hasUndo()
                     }
                 }.onFailure { error ->
                     if (writeVersion == categoryWriteVersion) {
@@ -2084,7 +2094,7 @@ private fun ThunBudgetApp() {
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
-                            canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                            canUndo = actionUndoDataSource.hasUndo()
                         }
                     }
                     .onFailure { error ->
@@ -2120,7 +2130,7 @@ private fun ThunBudgetApp() {
                 }.onFailure { error ->
                     if (writeVersion == expenseWriteVersion) {
                         val legacySnapshot = withContext(Dispatchers.IO) {
-                            SharedPreferencesBudgetScreenDataSource(store).load()
+                            screenDataSource.load()
                         }
                         expenses = legacySnapshot.expenses
                         incomeEntries = legacySnapshot.incomeEntries
@@ -2343,7 +2353,7 @@ private fun ThunBudgetApp() {
             }
         }.onSuccess { result ->
             redistributionLedger = result.snapshot.budgetRedistributionTransfers
-            canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+            canUndo = actionUndoDataSource.hasUndo()
             result.backupWarning?.let { warning ->
                 Toast.makeText(
                     context,
@@ -4031,7 +4041,7 @@ private fun ThunBudgetApp() {
                                     }.onFailure { error ->
                                         if (writeVersion == flexiblePeriodWriteVersion) {
                                             flexiblePeriods = withContext(Dispatchers.IO) {
-                                                store.loadFlexiblePeriods()
+                                                screenDataSource.load().flexiblePeriods
                                             }
                                         }
                                         Toast.makeText(
@@ -4094,7 +4104,7 @@ private fun ThunBudgetApp() {
                                         recurringPayments = recurringPayments.map {
                                             if (it.id == result.payment.id) result.payment else it
                                         }
-                                        canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+                                        canUndo = actionUndoDataSource.hasUndo()
                                         result.backupWarning?.let { warning ->
                                             Toast.makeText(
                                                 context,
@@ -4313,7 +4323,7 @@ private fun ThunBudgetApp() {
                     }
                     draft.isIncomeEdit -> {
                         val amount = confirmedAmount ?: return@Button
-                        store.prepareUndoSnapshot(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
                         val latestEntry = incomeEntries.filter {
                             it.periodStart == periodStart && it.periodEnd == periodEnd &&
                                 !it.isCarryover && !it.isAdditional
@@ -4333,13 +4343,13 @@ private fun ThunBudgetApp() {
                     draft.isDelete -> {
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
-                        store.prepareUndoSnapshot(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
                         saveExpenseCollection(expenses.filterNot { it.id == targetId })
                         voiceMessage = "Операция «${target.title}» от ${target.date} на ${money(target.amount)} удалена."
                     }
                     draft.isEdit -> {
                         val amount = confirmedAmount ?: return@Button
-                        store.prepareUndoSnapshot(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
                         saveExpenseCollection(
@@ -4390,7 +4400,7 @@ private fun ThunBudgetApp() {
                     }
                     else -> {
                         val amount = confirmedAmount ?: return@Button
-                        store.prepareUndoSnapshot(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
                         val updated=(listOf(Expense(System.currentTimeMillis(),draft.title,draft.category,amount,confirmedDate))+expenses).sortedByDescending { it.date }
                         saveExpenseCollection(updated)
                         val cap = overviewCategoryBudget(draft.category)
@@ -4713,7 +4723,7 @@ private fun ThunBudgetApp() {
         },confirmButton={Button(onClick={addFromCategory=categoryName;selectedCategory=null;showAdd=true}) { Text("Добавить расход") }},dismissButton={TextButton(onClick={selectedCategory=null}) { Text("Закрыть") }})
     }
     if(showAdd) AddExpenseDialog(categories,initialCategory=addFromCategory,onDismiss={showAdd=false},onSave={title,category,amount,date->
-        store.prepareUndoSnapshot(); canUndo=true
+        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
         val updated=(listOf(Expense(System.currentTimeMillis(),title,category,amount,date))+expenses).sortedByDescending { it.date }
         val spentAfter=updated.filter { it.category==category && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
         val cap = overviewCategoryBudget(category)
@@ -4735,13 +4745,13 @@ private fun ThunBudgetApp() {
     }
     selectedExpense?.let { selected ->
         ExpenseEditDialog(selected,categories,onDismiss={selectedExpense=null},onSave={edited->
-            store.prepareUndoSnapshot(); canUndo=true
+            prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
             saveExpenseCollection(
                 expenses.map { if(it.id==selected.id) edited else it }.sortedByDescending { it.date }
             )
             selectedExpense=null
         },onDelete={
-            store.prepareUndoSnapshot(); canUndo=true
+            prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
             saveExpenseCollection(expenses.filterNot { it.id==selected.id }); selectedExpense=null
         })
     }
@@ -4763,7 +4773,7 @@ private fun ThunBudgetApp() {
         if(restored) {
             income=store.loadIncome(); savingsGoal=store.loadSavingsGoal(); categories=store.loadCategories()
             autoRedistributionEnabled=store.loadAutoRedistributionEnabled(); redistributionLedger=store.loadBudgetRedistributionLedger()
-            expenses=store.loadExpenses(); recurringPayments=store.loadRecurringPayments(); periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=store.loadFlexiblePeriods()
+            expenses=store.loadExpenses(); recurringPayments=screenDataSource.load().recurringPayments; periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=screenDataSource.load().flexiblePeriods
             periodStart=store.loadPeriodStart() ?: periodStart; periodEnd=store.loadPeriodEnd() ?: periodEnd
             selectedPeriod=-1; store.saveSelectedPeriod(-1); backupMessage="Автоматическая резервная копия восстановлена."
         } else backupMessage="Не удалось восстановить автоматическую копию."
@@ -4775,7 +4785,7 @@ private fun ThunBudgetApp() {
         if(restored) {
             income=store.loadIncome(); savingsGoal=store.loadSavingsGoal(); categories=store.loadCategories()
             autoRedistributionEnabled=store.loadAutoRedistributionEnabled(); redistributionLedger=store.loadBudgetRedistributionLedger()
-            expenses=store.loadExpenses(); periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=store.loadFlexiblePeriods()
+            expenses=store.loadExpenses(); periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=screenDataSource.load().flexiblePeriods
             periodStart=store.loadPeriodStart() ?: periodStart; periodEnd=store.loadPeriodEnd() ?: periodEnd
             selectedPeriod=-1
             store.saveSelectedPeriod(-1)
@@ -4815,7 +4825,7 @@ private fun ThunBudgetApp() {
                     expenses=store.loadExpenses()
                     periodIncomes=store.loadPeriodIncomes()
                     incomeEntries=store.loadIncomeEntries()
-                    flexiblePeriods=store.loadFlexiblePeriods()
+                    flexiblePeriods=screenDataSource.load().flexiblePeriods
                     selectedPeriod=if(isSecondPeriodToday) 1 else 0
                     store.saveSelectedPeriod(selectedPeriod)
                     periodStart=if(selectedPeriod==1) secondPeriodStart.toString() else firstPeriodStart.toString()
@@ -4854,19 +4864,22 @@ private fun ThunBudgetApp() {
         text={Text("Будут восстановлены расходы, категории и настройки бюджета до последнего поддерживаемого изменения.")},
         confirmButton={Button(onClick={
             showUndoConfirmation=false
-            if (store.restoreUndoSnapshot()) {
-                expenses=store.loadExpenses(); categories=store.loadCategories(); recurringPayments=store.loadRecurringPayments()
-                periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=store.loadFlexiblePeriods(); income=store.loadIncome()
-                savingsGoal=store.loadSavingsGoal()
-                autoRedistributionEnabled=store.loadAutoRedistributionEnabled()
-                redistributionLedger=store.loadBudgetRedistributionLedger()
-                periodStart=store.loadPeriodStart() ?: periodStart
-                periodEnd=store.loadPeriodEnd() ?: periodEnd
-                canUndo=false
-                backupMessage="Последнее действие отменено."
-            } else {
-                canUndo=false
-                backupMessage="Не удалось отменить последнее действие."
+            screenDataScope.launch {
+                runCatching { actionUndoDataSource.undo() }
+                    .onSuccess { restored ->
+                        if (restored != null) {
+                            applyScreenDataSnapshot(restored, restorePeriodSelection = true)
+                            canUndo = actionUndoDataSource.hasUndo()
+                            backupMessage="Последнее действие отменено."
+                        } else {
+                            canUndo=false
+                            backupMessage="Не удалось отменить последнее действие."
+                        }
+                    }
+                    .onFailure { error ->
+                        canUndo = actionUndoDataSource.hasUndo()
+                        backupMessage = error.message ?: "Не удалось отменить последнее действие."
+                    }
             }
         }) { Text("Отменить") }},
         dismissButton={TextButton(onClick={showUndoConfirmation=false}) { Text("Оставить") }}

@@ -14,6 +14,23 @@ internal interface BudgetActionUndoDataSource {
 }
 
 /**
+ * Legacy counterpart to the Room one-shot undo adapter. It preserves the
+ * existing SharedPreferences snapshot format while returning the common screen DTO.
+ */
+internal class SharedPreferencesBudgetActionUndoDataSource(
+    private val store: BudgetStore
+) : BudgetActionUndoDataSource {
+    override suspend fun hasUndo(): Boolean = withContext(Dispatchers.IO) {
+        store.hasUndoSnapshot()
+    }
+
+    override suspend fun undo(): BudgetScreenDataSnapshot? = withContext(Dispatchers.IO) {
+        if (!store.restoreUndoSnapshot()) null
+        else SharedPreferencesBudgetScreenDataSource(store).load()
+    }
+}
+
+/**
  * Persists exactly one verified pre-action Room snapshot. It uses a directory
  * separate from automatic rotations and backup-restore safety images.
  */

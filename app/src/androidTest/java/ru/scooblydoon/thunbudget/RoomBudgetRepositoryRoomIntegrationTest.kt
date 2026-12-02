@@ -1797,6 +1797,44 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         }
     }
 
+    @Test
+    fun mainDataSourceSetFactoryRoutesPrimaryAdaptersForBothBackendsWithoutOpeningRoom() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = BudgetStore(context)
+
+        val legacy = BudgetMainDataSourceSetFactory.create(
+            context = context,
+            legacyStore = store,
+            backendOverride = BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES
+        )
+        assertTrue(legacy.screen is SharedPreferencesBudgetScreenDataSource)
+        assertTrue(legacy.expenses is SharedPreferencesExpenseWriteDataSource)
+        assertTrue(legacy.income is SharedPreferencesIncomeWriteDataSource)
+        assertTrue(legacy.categories is SharedPreferencesCategoryWriteDataSource)
+        assertTrue(legacy.recurringPayments is SharedPreferencesRecurringPaymentWriteDataSource)
+        assertTrue(legacy.flexiblePeriods is SharedPreferencesFlexiblePeriodWriteDataSource)
+        assertTrue(legacy.redistribution is SharedPreferencesBudgetRedistributionWriteDataSource)
+        assertTrue(legacy.backup is SharedPreferencesBudgetBackupDataSource)
+        assertTrue(legacy.actionUndo is SharedPreferencesBudgetActionUndoDataSource)
+        assertNull(legacy.roomProvider)
+
+        val room = BudgetMainDataSourceSetFactory.create(
+            context = context,
+            legacyStore = store,
+            backendOverride = BudgetStorageBackendSelection.Backend.ROOM
+        )
+        assertTrue(room.screen is RoomBudgetScreenDataSource)
+        assertTrue(room.expenses is RoomExpenseWriteDataSource)
+        assertTrue(room.income is RoomIncomeWriteDataSource)
+        assertTrue(room.categories is RoomCategoryWriteDataSource)
+        assertTrue(room.recurringPayments is RoomRecurringPaymentWriteDataSource)
+        assertTrue(room.flexiblePeriods is RoomFlexiblePeriodWriteDataSource)
+        assertTrue(room.redistribution is RoomBudgetRedistributionWriteDataSource)
+        assertTrue(room.backup is RoomBudgetBackupDataSource)
+        assertTrue(room.actionUndo is RoomActionUndoDataSource)
+        assertNotNull(room.roomProvider)
+    }
+
     private fun migrationMarker() = LegacyMigrationMarkerEntity(
         migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
         sourceFingerprint = "b".repeat(64),
