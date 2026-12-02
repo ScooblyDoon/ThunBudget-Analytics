@@ -1510,6 +1510,9 @@ internal class BudgetStore(context: Context) {
     private fun isCurrentDataValid(): Boolean = isBackupSnapshotValid(exportBackup())
 
     fun saveAutomaticBackup(scheduleExternal: Boolean = true) {
+        // Room is the only financial source after cutover. Local UI preference
+        // changes must never rotate a stale legacy financial backup.
+        if (prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) return
         val snapshot = exportBackup()
         if (!isBackupSnapshotValid(snapshot)) return
         val previous = prefs.getString("_auto_backup", null)
