@@ -44,10 +44,15 @@ jobs:
           git ls-files --error-unmatch "$SCHEMA"
           python3 - <<'PY'
           import json
+          import subprocess
           from pathlib import Path
 
           path = Path("app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/1.json")
           schema = json.loads(path.read_text(encoding="utf-8"))
+          committed = json.loads(
+              subprocess.check_output(["git", "show", f"HEAD:{path.as_posix()}"], text=True)
+          )
+          assert schema == committed, "Generated Room schema differs from the committed versioned baseline."
           database = schema["database"]
           assert database["version"] == 1, database.get("version")
           entities = {entity["tableName"]: entity for entity in database["entities"]}
@@ -69,7 +74,6 @@ jobs:
               assert columns[field]["affinity"] == "INTEGER", (table, field, columns[field])
           print(f"Validated Room schema v{database['version']}: {len(entities)} tables; monetary values use INTEGER minor units.")
           PY
-          git diff --exit-code -- "$SCHEMA"
       - name: Run Room SQLite instrumentation tests on AOSP emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
