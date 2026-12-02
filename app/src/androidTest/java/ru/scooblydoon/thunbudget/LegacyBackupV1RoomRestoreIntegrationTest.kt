@@ -154,10 +154,11 @@ class LegacyBackupV1RoomRestoreIntegrationTest {
                 .put("createdAt", "2026-11-20T10:00:00Z")
                 .put("data", invalidLegacyData)
                 .toString()
+            val beforeRejectedRestore = provider.withReadyRepository { it.readSnapshot() }
             val rejected = runCatching { backupSource.restoreBackup(invalidLegacyBackup) }
             assertTrue(rejected.isFailure)
             assertEquals(
-                provider.withReadyRepository { it.readSnapshot() },
+                beforeRejectedRestore,
                 provider.withReadyRepository { it.readSnapshot() }
             )
             assertEquals(401L, provider.withReadyRepository {
@@ -170,9 +171,10 @@ class LegacyBackupV1RoomRestoreIntegrationTest {
             assertEquals(1L, rolledBack.snapshot.expenses.single().id)
             assertEquals("Текущий расход", rolledBack.snapshot.expenses.single().title)
             assertEquals(20_000L * 100L, Money.fromLegacyRubles(rolledBack.snapshot.monthlyIncome).minorUnits)
-            assertEquals(beforeRestore.categories, provider.withReadyRepository {
-                RoomBudgetDomainMapper.toDomainCategories(it.readSnapshot().categories)
-            })
+            val afterRollback = provider.withReadyRepository { it.readSnapshot() }
+            assertEquals(beforeRestore.expenses, afterRollback.expenses)
+            assertEquals(beforeRestore.categories, afterRollback.categories)
+            assertEquals(beforeRestore.budgetSettings, afterRollback.budgetSettings)
             assertFalse(preferences.getBoolean("dark_theme", true))
             assertTrue(preferences.getBoolean("widget_hide_amounts", false))
             assertTrue(preferences.getBoolean("payment_notification_permission_requested", false))
