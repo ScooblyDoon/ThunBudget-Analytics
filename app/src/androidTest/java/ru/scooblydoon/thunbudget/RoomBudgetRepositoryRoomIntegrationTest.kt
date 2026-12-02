@@ -142,7 +142,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             assertEquals(2, snapshot.expenses.size)
             assertEquals(30L, snapshot.expenses.single { it.id == 101L }.amountMinorUnits)
             assertEquals(51_250_75L, snapshot.incomeEntries.sumOf { it.amountMinorUnits })
-            assertEquals(2, snapshot.periodCategoryPlans.size)
+            assertEquals(3, snapshot.periodCategoryPlans.size)
             assertEquals(2, snapshot.recurringPaymentCompletions.size)
             assertEquals(true, snapshot.budgetSettings?.manualCategoryAllocationSnapshotPresent)
             assertTrue(snapshot.manualCategoryAllocations.isEmpty())
