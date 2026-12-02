@@ -52,6 +52,8 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +69,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -134,10 +140,16 @@ private fun WidgetQuickEntryScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val store = remember(context) { BudgetStore(context.applicationContext) }
-    val categories = remember(store) {
-        store.loadCategories().filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+    val mainDataSources = remember(context, store) {
+        BudgetMainDataSourceSetFactory.create(context.applicationContext, store)
     }
+    var categories by remember { mutableStateOf(emptyList<BudgetCategory>()) }
     val categoryNames = remember(categories) { categories.map { it.name } }
+    var reportingFirstStartDay by remember { mutableStateOf(9) }
+    var reportingFirstEndDay by remember { mutableStateOf(23) }
+    var dataLoaded by remember { mutableStateOf(false) }
+    var dataLoadError by remember { mutableStateOf<String?>(null) }
+    val screenScope = rememberCoroutineScope()
     val preferences = remember(context) {
         context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
     }
@@ -161,7 +173,7 @@ private fun WidgetQuickEntryScreen(
     var kind by remember { mutableStateOf(QuickEntryKind.EXPENSE) }
     var title by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(categoryNames.firstOrNull() ?: "Продукты") }
+    var category by remember { mutableStateOf("Продукты") }
     var dateDigits by remember { mutableStateOf(today.format(DateTimeFormatter.ofPattern("ddMMyyyy"))) }
     var commandText by remember { mutableStateOf("") }
     var sourcePhrase by remember { mutableStateOf<String?>(null) }
@@ -169,6 +181,23 @@ private fun WidgetQuickEntryScreen(
     var isListening by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var categoryExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mainDataSources) {
+        try {
+            val snapshot = mainDataSources.screen.load()
+            categories = snapshot.categories.filterNot {
+                it.name.equals("Перенос средств", ignoreCase = true)
+            }
+            reportingFirstStartDay = snapshot.reportingFirstStartDay
+            reportingFirstEndDay = snapshot.reportingFirstEndDay
+            category = categories.firstOrNull()?.name ?: "Продукты"
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            dataLoadError = error.message ?: "Не удалось загрузить данные бюджета."
+        } finally {
+            dataLoaded = true
+        }
+    }
 
     fun applyDraft(draft: QuickEntryDraft) {
         kind = draft.kind
@@ -183,6 +212,10 @@ private fun WidgetQuickEntryScreen(
     }
 
     fun interpretPhrase(phrase: String) {
+        if (!dataLoaded || dataLoadError != null) {
+            message = dataLoadError ?: "Данные бюджета ещё загружаются."
+            return
+        }
         when (val result = QuickEntryCommandInterpreter.interpret(
             phrase = phrase,
             availableCategories = categoryNames,
@@ -198,6 +231,10 @@ private fun WidgetQuickEntryScreen(
     }
 
     fun startRecognition() {
+        if (!dataLoaded || dataLoadError != null) {
+            message = dataLoadError ?: "Данные бюджета ещё загружаются."
+            return
+        }
         val speechRecognizer = recognizer
         if (speechRecognizer == null) {
             isListening = false
@@ -250,6 +287,8 @@ private fun WidgetQuickEntryScreen(
         val parsedAmount = amount.replace(',', '.').toDoubleOrNull()
         val parsedDate = parseUserDate(dateDigits)
         when {
+            !dataLoaded -> message = dataLoadError ?: "Данные бюджета ещё загружаются."
+            dataLoadError != null -> message = dataLoadError
             title.isBlank() -> message = "Укажи название операции."
             parsedAmount == null || !parsedAmount.isFinite() || parsedAmount <= 0.0 ||
                 parsedAmount > 100_000_000.0 -> message = "Укажи корректную сумму больше нуля."
@@ -259,49 +298,69 @@ private fun WidgetQuickEntryScreen(
                 message = "Выбери категорию расхода."
             else -> {
                 saving = true
-                runCatching {
-                    store.prepareUndoSnapshot()
-                    if (kind == QuickEntryKind.EXPENSE) {
-                        val expenses = store.loadExpenses()
-                        val nextId = max(
-                            System.currentTimeMillis(),
-                            (expenses.maxOfOrNull { it.id } ?: 0L) + 1L
-                        )
-                        store.saveExpenses(
-                            (expenses + Expense(
-                                id = nextId,
+                screenScope.launch {
+                    try {
+                        // Read the latest state immediately before writing so a stale widget
+                        // dialog cannot overwrite expenses added from the main screen.
+                        val latestSnapshot = mainDataSources.screen.load()
+                        if (kind == QuickEntryKind.EXPENSE) {
+                            val selectedCategory = latestSnapshot.categories.firstOrNull {
+                                it.name.equals(category, ignoreCase = true) &&
+                                    !it.name.equals("Перенос средств", ignoreCase = true)
+                            } ?: error("Выбранная категория больше не существует. Обнови список категорий.")
+
+                            val currentExpenses = latestSnapshot.expenses
+                            val nextId = max(
+                                System.currentTimeMillis(),
+                                (currentExpenses.maxOfOrNull { it.id } ?: 0L) + 1L
+                            )
+                            val updatedExpenses = (
+                                currentExpenses + Expense(
+                                    id = nextId,
+                                    title = title.trim(),
+                                    category = selectedCategory.name,
+                                    amount = parsedAmount,
+                                    date = parsedDate.toString()
+                                )
+                            ).sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
+
+                            // The legacy expense adapter does not create its own undo point.
+                            // Room's provider creates one transactionally before a changed write.
+                            if (mainDataSources.backend ==
+                                BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES
+                            ) {
+                                withContext(Dispatchers.IO) { store.prepareUndoSnapshot() }
+                            }
+                            mainDataSources.expenses.save(updatedExpenses)
+                        } else {
+                            val period = ReportingPeriodCalculator.periodFor(
+                                parsedDate,
+                                latestSnapshot.reportingFirstStartDay,
+                                latestSnapshot.reportingFirstEndDay
+                            )
+                            // The income adapter owns its undo/atomicity semantics on both backends.
+                            mainDataSources.income.add(
                                 title = title.trim(),
-                                category = categories.first { it.name.equals(category, ignoreCase = true) }.name,
                                 amount = parsedAmount,
-                                date = parsedDate.toString()
-                            )).sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
-                        )
-                    } else {
-                        val period = ReportingPeriodCalculator.periodFor(
-                            parsedDate,
-                            store.loadFirstPeriodStartDay(),
-                            store.loadFirstPeriodEndDay()
-                        )
-                        store.addIncomeEntry(
-                            title = title.trim(),
-                            amount = parsedAmount,
-                            date = parsedDate.toString(),
-                            start = period.start.toString(),
-                            end = period.end.toString(),
-                            isAdditional = true
-                        )
+                                date = parsedDate.toString(),
+                                start = period.start.toString(),
+                                end = period.end.toString(),
+                                isAdditional = true
+                            )
+                        }
+
+                        BudgetWidgetProvider.refreshAll(context.applicationContext)
+                        Toast.makeText(
+                            context,
+                            if (kind == QuickEntryKind.EXPENSE) "Расход сохранён" else "Доход сохранён",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        activity?.finish()
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        saving = false
+                        message = error.message ?: "Не удалось сохранить операцию."
                     }
-                    BudgetWidgetProvider.refreshAll(context.applicationContext)
-                }.onSuccess {
-                    Toast.makeText(
-                        context,
-                        if (kind == QuickEntryKind.EXPENSE) "Расход сохранён" else "Доход сохранён",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    activity?.finish()
-                }.onFailure { error ->
-                    saving = false
-                    message = error.message ?: "Не удалось сохранить операцию."
                 }
             }
         }
@@ -397,7 +456,7 @@ private fun WidgetQuickEntryScreen(
                                 ) startRecognition()
                                 else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                             },
-                            enabled = !isListening
+                            enabled = dataLoaded && dataLoadError == null && !isListening
                         ) {
                             Icon(
                                 Icons.Outlined.Mic,
@@ -411,13 +470,23 @@ private fun WidgetQuickEntryScreen(
                 Button(
                     onClick = { interpretPhrase(commandText) },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = commandText.isNotBlank() && !isListening,
+                    enabled = dataLoaded && dataLoadError == null && commandText.isNotBlank() && !isListening,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.primary,
                         contentColor = palette.onPrimary
                     )
                 ) {
                     Text("Разобрать команду")
+                }
+                if (!dataLoaded && dataLoadError == null) {
+                    Text("Загружаем данные бюджета…", color = palette.onSurfaceVariant)
+                }
+                if (dataLoadError != null) {
+                    Text(
+                        "Не удалось загрузить данные бюджета: $dataLoadError",
+                        color = palette.danger,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 if (isListening) {
                     Text("Слушаю… Говори спокойно и назови сумму и назначение.", color = palette.primary)
@@ -530,7 +599,7 @@ private fun WidgetQuickEntryScreen(
                     Button(
                         onClick = { saveEntry() },
                         modifier = Modifier.weight(1.25f),
-                        enabled = !saving,
+                        enabled = dataLoaded && dataLoadError == null && !saving,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = palette.primary,
                             contentColor = palette.onPrimary

@@ -2126,6 +2126,7 @@ private fun ThunBudgetApp() {
                         expenses = snapshot.expenses
                         incomeEntries = snapshot.incomeEntries
                         periodIncomes = snapshot.periodIncomes
+                        canUndo = actionUndoDataSource.hasUndo()
                     }
                 }.onFailure { error ->
                     if (writeVersion == expenseWriteVersion) {
@@ -4323,7 +4324,6 @@ private fun ThunBudgetApp() {
                     }
                     draft.isIncomeEdit -> {
                         val amount = confirmedAmount ?: return@Button
-                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
                         val latestEntry = incomeEntries.filter {
                             it.periodStart == periodStart && it.periodEnd == periodEnd &&
                                 !it.isCarryover && !it.isAdditional
@@ -4343,13 +4343,13 @@ private fun ThunBudgetApp() {
                     draft.isDelete -> {
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
-                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded()
                         saveExpenseCollection(expenses.filterNot { it.id == targetId })
                         voiceMessage = "Операция «${target.title}» от ${target.date} на ${money(target.amount)} удалена."
                     }
                     draft.isEdit -> {
                         val amount = confirmedAmount ?: return@Button
-                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded()
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
                         saveExpenseCollection(
@@ -4400,7 +4400,7 @@ private fun ThunBudgetApp() {
                     }
                     else -> {
                         val amount = confirmedAmount ?: return@Button
-                        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
+                        prepareLegacyUndoSnapshotIfNeeded()
                         val updated=(listOf(Expense(System.currentTimeMillis(),draft.title,draft.category,amount,confirmedDate))+expenses).sortedByDescending { it.date }
                         saveExpenseCollection(updated)
                         val cap = overviewCategoryBudget(draft.category)
@@ -4723,7 +4723,7 @@ private fun ThunBudgetApp() {
         },confirmButton={Button(onClick={addFromCategory=categoryName;selectedCategory=null;showAdd=true}) { Text("Добавить расход") }},dismissButton={TextButton(onClick={selectedCategory=null}) { Text("Закрыть") }})
     }
     if(showAdd) AddExpenseDialog(categories,initialCategory=addFromCategory,onDismiss={showAdd=false},onSave={title,category,amount,date->
-        prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
+        prepareLegacyUndoSnapshotIfNeeded()
         val updated=(listOf(Expense(System.currentTimeMillis(),title,category,amount,date))+expenses).sortedByDescending { it.date }
         val spentAfter=updated.filter { it.category==category && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
         val cap = overviewCategoryBudget(category)
@@ -4745,13 +4745,13 @@ private fun ThunBudgetApp() {
     }
     selectedExpense?.let { selected ->
         ExpenseEditDialog(selected,categories,onDismiss={selectedExpense=null},onSave={edited->
-            prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
+            prepareLegacyUndoSnapshotIfNeeded()
             saveExpenseCollection(
                 expenses.map { if(it.id==selected.id) edited else it }.sortedByDescending { it.date }
             )
             selectedExpense=null
         },onDelete={
-            prepareLegacyUndoSnapshotIfNeeded(); canUndo=true
+            prepareLegacyUndoSnapshotIfNeeded()
             saveExpenseCollection(expenses.filterNot { it.id==selected.id }); selectedExpense=null
         })
     }
