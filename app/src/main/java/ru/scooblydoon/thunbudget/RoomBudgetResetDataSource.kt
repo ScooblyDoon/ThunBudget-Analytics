@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
@@ -66,12 +67,13 @@ internal class RoomBudgetResetDataSource(
         require(selectedReportingPeriod in 0..1) {
             "После сброса должен быть выбран один из двух стандартных отчётных периодов."
         }
-        check(preferences.getBoolean(ROOM_BACKEND_SELECTED_KEY, false)) {
+        check(preferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
             "Сброс Room недоступен, пока Room не выбрана активным хранилищем."
         }
 
         val externalBackupFolder = preferences.getString(ExternalBackupSettings.URI_KEY, null)
-        provider.withExclusiveRepository { repository ->
+        var releaseExternalBackupPermission = false
+        val resetResult = provider.withExclusiveRepository { repository ->
             val resetDomain = repository.updateDomainSnapshot { current ->
                 val settings = requireNotNull(current.budgetSettings) {
                     "В Room отсутствуют настройки бюджета."
@@ -101,65 +103,75 @@ internal class RoomBudgetResetDataSource(
             }
 
             val warnings = mutableListOf<String>()
-            try {
-                actionUndoSnapshots.clear()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                warnings += "Не удалось полностью очистить точку отмены последнего действия: " +
-                    (error.message ?: "ошибка файлового хранилища.")
-            }
-            try {
-                restoreSafetySnapshots.clear()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                warnings += "Не удалось полностью очистить локальные копии восстановления: " +
-                    (error.message ?: "ошибка файлового хранилища.")
-            }
-            try {
-                automaticBackupWriter.clearHistory()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                warnings += "Не удалось полностью очистить историю автокопий Room: " +
-                    (error.message ?: "ошибка файлового хранилища.")
-            }
-
-            val resetAt = System.currentTimeMillis()
-            val preferencesCleared = preferences.edit()
-                .clear()
-                .putBoolean(ROOM_BACKEND_SELECTED_KEY, true)
-                .putLong(RoomActionUndoWriter.RESET_CUTOFF_KEY, resetAt)
-                .commit()
-            if (!preferencesCleared) {
-                warnings += "Не удалось очистить локальные настройки устройства."
-            } else {
+            // Once SQLite commits the destructive reset, finish the local
+            // cleanup even if the caller's UI coroutine is cancelled.
+            withContext(NonCancellable) {
                 try {
-                    // A clean baseline replaces the legacy behavior of saving
-                    // a fresh empty-state automatic backup after reset.
-                    automaticBackupWriter.save(repository)
+                    actionUndoSnapshots.clear()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    preferences.edit()
-                        .putString(
-                            RoomAutomaticBackupWriter.LAST_ERROR_KEY,
-                            error.message ?: "Не удалось создать чистую автокопию после сброса."
-                        )
-                        .commit()
-                    warnings += "Данные сброшены, но чистую автоматическую копию сохранить не удалось: " +
+                    warnings += "Не удалось полностью очистить точку отмены последнего действия: " +
                         (error.message ?: "ошибка файлового хранилища.")
+                }
+                try {
+                    restoreSafetySnapshots.clear()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    warnings += "Не удалось полностью очистить локальные копии восстановления: " +
+                        (error.message ?: "ошибка файлового хранилища.")
+                }
+                try {
+                    automaticBackupWriter.clearHistory()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    warnings += "Не удалось полностью очистить историю автокопий Room: " +
+                        (error.message ?: "ошибка файлового хранилища.")
+                }
+
+                val resetAt = System.currentTimeMillis()
+                val preferencesCleared = preferences.edit()
+                    .clear()
+                    .putBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, true)
+                    .putLong(RoomActionUndoWriter.RESET_CUTOFF_KEY, resetAt)
+                    .commit()
+                releaseExternalBackupPermission =
+                    preferencesCleared && !externalBackupFolder.isNullOrBlank()
+
+                if (!preferencesCleared) {
+                    warnings += "Не удалось очистить локальные настройки устройства."
+                } else {
+                    try {
+                        // Replace the legacy post-reset empty-state backup
+                        // with a clean schema-v2 baseline.
+                        automaticBackupWriter.save(repository)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        preferences.edit()
+                            .putString(
+                                RoomAutomaticBackupWriter.LAST_ERROR_KEY,
+                                error.message ?: "Не удалось создать чистую автокопию после сброса."
+                            )
+                            .commit()
+                        warnings += "Данные сброшены, но чистую автоматическую копию сохранить не удалось: " +
+                            (error.message ?: "ошибка файлового хранилища.")
+                    }
                 }
             }
 
-            val snapshot = BudgetScreenDataMapper.fromRoom(resetDomain)
-            RoomBudgetResetResult(snapshot, warnings)
-        }.let { result ->
-            val warnings = result.cleanupWarnings.toMutableList()
-            if (preferences.getBoolean(ROOM_BACKEND_SELECTED_KEY, false) &&
-                !externalBackupFolder.isNullOrBlank()
-            ) {
+            RoomBudgetResetResult(
+                snapshot = BudgetScreenDataMapper.fromRoom(resetDomain),
+                cleanupWarnings = warnings
+            )
+        }
+
+        // Complete device-local cleanup/refresh as part of the committed reset.
+        withContext(NonCancellable) {
+            val warnings = resetResult.cleanupWarnings.toMutableList()
+            if (releaseExternalBackupPermission && !externalBackupFolder.isNullOrBlank()) {
                 try {
                     appContext.contentResolver.releasePersistableUriPermission(
                         Uri.parse(externalBackupFolder),
@@ -174,12 +186,11 @@ internal class RoomBudgetResetDataSource(
             } catch (error: Exception) {
                 warnings += "Не удалось обновить виджеты после сброса."
             }
-            result.copy(cleanupWarnings = warnings)
+            resetResult.copy(cleanupWarnings = warnings)
         }
     }
 
     companion object {
-        const val ROOM_BACKEND_SELECTED_KEY = "budget_storage_room_selected_v1"
         private const val DEFAULT_INCOME_MINOR_UNITS = 10_000_000L
         private const val DEFAULT_SAVINGS_GOAL_PERCENT = 10.0
         private const val DEFAULT_FIRST_PERIOD_START_DAY = 9

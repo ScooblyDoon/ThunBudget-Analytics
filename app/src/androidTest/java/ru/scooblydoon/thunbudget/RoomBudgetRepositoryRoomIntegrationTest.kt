@@ -1614,7 +1614,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         val preferences = context.getSharedPreferences(preferencesName, 0)
         try {
             preferences.edit()
-                .putBoolean(RoomBudgetResetDataSource.ROOM_BACKEND_SELECTED_KEY, true)
+                .putBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, true)
                 .putString("income", "250000")
                 .putBoolean("dark_theme", true)
                 .commit()
@@ -1702,6 +1702,10 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             val restoreStore = RoomBackupV2SafetySnapshotStore(restoreDirectory, validBackup)
             automaticStore.save(backupJson, 1_000L)
             undoStore.save(backupJson, 1_000L)
+            val interruptedTempFile = undoDirectory.resolve(".room-backup-v2-interrupted.tmp")
+            val unrelatedUndoFile = undoDirectory.resolve("unrelated.keep")
+            interruptedTempFile.writeText("interrupted")
+            unrelatedUndoFile.writeText("keep")
             restoreStore.save(backupJson, 1_000L)
 
             val undoSnapshotAttempts = AtomicInteger(0)
@@ -1766,6 +1770,8 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             assertEquals(10.0, persisted.budgetSettings?.savingsGoalPercent ?: -1.0, 0.001)
 
             assertEquals(0, undoStore.validCount())
+            assertFalse(interruptedTempFile.exists())
+            assertTrue(unrelatedUndoFile.exists())
             assertEquals(0, restoreStore.validCount())
             assertEquals(1, automaticStore.validCount())
             val cleanBackup = RoomBackupV2Codec.decode(
@@ -1776,7 +1782,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             assertEquals(
                 setOf(
-                    RoomBudgetResetDataSource.ROOM_BACKEND_SELECTED_KEY,
+                    BudgetStorageBackendSelection.ROOM_SELECTED_KEY,
                     RoomActionUndoWriter.RESET_CUTOFF_KEY,
                     RoomAutomaticBackupWriter.LAST_SUCCESS_KEY
                 ),

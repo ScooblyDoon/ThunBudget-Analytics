@@ -45,7 +45,7 @@ internal class RoomBackupV2SafetySnapshotStore(
         private val FILE_NAME_PATTERN =
             Regex("""^room-backup-v2-safety-(\d+)-([0-9a-f-]{36})\.tbsnap$""")
         private val SHA256_PATTERN = Regex("""^[0-9a-f]{64}$""")
-        private val TEMP_FILE_PATTERN = Regex("""^\\.room-backup-v2-[A-Za-z0-9-]+\\.tmp$""")
+        private val TEMP_FILE_PATTERN = Regex("""^\.room-backup-v2-[A-Za-z0-9-]+\.tmp$""")
         const val DEFAULT_MAX_SNAPSHOTS = 5
     }
 
