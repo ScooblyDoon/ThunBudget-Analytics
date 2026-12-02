@@ -73,14 +73,17 @@ internal data class PeriodIncome(
     val additionalAmount: Double = 0.0
 )
 
-internal class BudgetStore(context: Context) {
+internal class BudgetStore(
+    context: Context,
+    preferencesFileName: String = "thunbudget"
+) {
     companion object {
         const val AUTO_REDISTRIBUTION_ENABLED_KEY = "budget_auto_redistribution_enabled"
         const val REDISTRIBUTION_LEDGER_KEY = "budget_redistribution_ledger_v1"
         private val LEGACY_FINANCIAL_MUTATION_LOCK = Any()
     }
     private val appContext = context.applicationContext
-    private val prefs = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(preferencesFileName, Context.MODE_PRIVATE)
     private val incomeLedger = IncomeLedgerRepository(prefs)
     private val flexiblePeriodRepository = FlexiblePeriodRepository(prefs)
 
@@ -177,7 +180,17 @@ internal class BudgetStore(context: Context) {
     fun loadIncomeEntries(): List<IncomeEntry> = runCatching { incomeLedger.load() }.getOrDefault(emptyList())
 
     fun loadPeriodIncomes(): List<PeriodIncome> {
-        if (incomeLedger.migrateLegacyIfNeeded()) {
+        // This is a read path used by widgets and reminders as well as the main UI.
+        // Never allow an incidental read to migrate the canonical journal while
+        // Room preflight owns the source snapshot. The dedicated startup migration
+        // step is the only path allowed to normalize data under that lock.
+        var migrationCompleted = false
+        if (!prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
+            BudgetStorageBackendSelection.runLegacyStoreInitializationIfAllowed(prefs) {
+                migrationCompleted = incomeLedger.migrateLegacyIfNeeded()
+            }
+        }
+        if (migrationCompleted) {
             val entries = runCatching { incomeLedger.load() }.getOrNull()
             if (entries != null) return entries.groupBy { it.periodStart to it.periodEnd }
                 .map { (period, rows) ->
@@ -192,6 +205,8 @@ internal class BudgetStore(context: Context) {
                 }
                 .sortedBy { it.start }
         }
+        // While locked (or after Room cutover), return only the legacy mirror.
+        // Reading it is harmless; no SharedPreferences key is changed.
         return runCatching {
             val a = JSONArray(prefs.getString("period_incomes", "[]") ?: "[]")
             (0 until a.length()).map { val o=a.getJSONObject(it); val amount=o.getDouble("amount"); PeriodIncome(o.getString("start"),o.getString("end"),amount,o.optDouble("earnedAmount",amount),o.optDouble("carryoverAmount",0.0),o.optDouble("additionalAmount",0.0)) }
