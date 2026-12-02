@@ -381,16 +381,36 @@ internal class RoomBudgetRepository(
             requireMigrationComplete()
             val current = database.incomeEntryDao().getAll()
             if (current.none { it.id == row.id }) return@withTransaction false
+            val original = current.single { it.id == row.id }
             val combined = current.filterNot { it.id == row.id } + row
             requireUniqueIncomeExpenseLinks(combined)
-            row.linkedExpenseId?.let { linkedId ->
+
+            val oldLinkedId = original.linkedExpenseId
+            val newLinkedId = row.linkedExpenseId
+            val removedLinkedExpenseId = oldLinkedId?.takeIf { oldId ->
+                oldId != newLinkedId && combined.none { it.linkedExpenseId == oldId }
+            }
+            removedLinkedExpenseId?.let { database.expenseDao().deleteById(it) }
+
+            newLinkedId?.let { linkedId ->
                 val expense = database.expenseDao().getById(linkedId)
                     ?: error("Связанный расход для переноса не найден.")
                 database.expenseDao().upsert(expense.copy(amountMinorUnits = row.amountMinorUnits))
             }
             database.incomeEntryDao().upsert(row)
+
             check(database.incomeEntryDao().getById(row.id) == row) {
                 "Не удалось проверить изменение дохода в Room."
+            }
+            removedLinkedExpenseId?.let { removedId ->
+                check(database.expenseDao().getById(removedId) == null) {
+                    "Не удалось удалить расход, связь с которым была снята."
+                }
+            }
+            newLinkedId?.let { linkedId ->
+                check(database.expenseDao().getById(linkedId)?.amountMinorUnits == row.amountMinorUnits) {
+                    "Сумма связанного расхода Room не совпадает с доходом-переносом."
+                }
             }
             true
         }
