@@ -5,7 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.time.Instant
+import java.io.File
 
 internal data class BudgetBackupRestoreResult(
     val snapshot: BudgetScreenDataSnapshot
@@ -44,15 +44,40 @@ internal class SharedPreferencesBudgetBackupDataSource(
  */
 internal class RoomBudgetBackupDataSource(
     context: Context,
-    private val provider: RoomBudgetRepositoryProvider
+    private val provider: RoomBudgetRepositoryProvider,
+    private val restoreSafetyDirectory: File? = null,
+    private val preferencesFileName: String = "thunbudget"
 ) : BudgetBackupDataSource {
     private val appContext = context.applicationContext
     private val preferences: SharedPreferences =
-        appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(preferencesFileName, Context.MODE_PRIVATE)
+
+    private fun safetyStore(): RoomBackupV2SafetySnapshotStore =
+        RoomBackupV2SafetySnapshotStore(
+            directory = restoreSafetyDirectory ?: File(appContext.filesDir, "room-backup-v2-safety"),
+            isValidBackup = { json ->
+                runCatching { RoomBackupV2Codec.decode(json) }.isSuccess
+            }
+        )
 
     private fun coordinator(repository: RoomBudgetRepository): RoomBackupV2Coordinator =
-        createRoomBackupV2Coordinator(appContext, repository) {
-            RoomBackupV2Codec.capturePortablePreferences(preferences.all)
+        RoomBackupV2Coordinator(
+            repository = repository,
+            safetyStore = safetyStore(),
+            currentPortablePreferences = {
+                RoomBackupV2Codec.capturePortablePreferences(preferences.all)
+            }
+        )
+
+    fun hasPreviousRestoreBackup(): Boolean = safetyStore().latest() != null
+
+    suspend fun restorePreviousBackup(): BudgetBackupRestoreResult =
+        provider.withReadyRepository { repository ->
+            val restored = coordinator(repository).restoreLatestSafetyBackup().restored
+            applyPortablePreferences(preferences, restored.retainedPreferences)
+            BudgetBackupRestoreResult(
+                snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
+            )
         }
 
     override suspend fun exportBackup(): String =
