@@ -11,6 +11,12 @@
         android:theme="@style/Theme.ThunBudget"
         android:supportsRtl="true">
         <activity
+            android:name=".WidgetQuickEntryActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.ThunBudget.QuickEntry"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
@@ -20,6 +26,7 @@
         </activity>
         <receiver
             android:name=".BudgetWidgetProvider"
+            android:label="@string/widget_budget_horizontal_label"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -28,6 +35,21 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_budget_info" />
         </receiver>
+        <receiver
+            android:name=".BudgetWidgetVerticalProvider"
+            android:label="@string/widget_budget_vertical_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_budget_vertical_info" />
+        </receiver>
+        <receiver
+            android:name=".BudgetWidgetPrivacyReceiver"
+            android:enabled="true"
+            android:exported="false" />
         <receiver
             android:name=".RecurringPaymentAlarmReceiver"
             android:enabled="true"

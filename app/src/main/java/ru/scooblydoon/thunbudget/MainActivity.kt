@@ -17,6 +17,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -91,7 +94,10 @@ internal class BudgetStore(context: Context) {
     fun validatedBackupSnapshot(): String? = exportBackup().takeIf(::isBackupSnapshotValid)
 
     fun loadDarkTheme(): Boolean = prefs.getBoolean("dark_theme", false)
-    fun saveDarkTheme(enabled: Boolean) { prefs.edit().putBoolean("dark_theme", enabled).apply() }
+    fun saveDarkTheme(enabled: Boolean) {
+        prefs.edit().putBoolean("dark_theme", enabled).apply()
+        BudgetWidgetProvider.refreshAll(appContext)
+    }
     fun loadDashboardOrder(): List<String> {
         val defaults = listOf("period", "budget", "income", "categories")
         val saved = runCatching {
@@ -798,16 +804,38 @@ private fun ThunBudgetApp() {
     var savingsGoal by remember { mutableDoubleStateOf(store.loadSavingsGoal()) }
     var categories by remember { mutableStateOf(store.loadCategories()) }
     var expenses by remember { mutableStateOf(store.loadExpenses()) }
+    var canUndo by remember { mutableStateOf(store.hasUndoSnapshot()) }
     var recurringPayments by remember { mutableStateOf(store.loadRecurringPayments()) }
     var periodIncomes by remember { mutableStateOf(store.loadPeriodIncomes()) }
     var incomeEntries by remember { mutableStateOf(store.loadIncomeEntries()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, store) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // A widget Quick Entry Activity can save operations while this screen is paused.
+                expenses = store.loadExpenses()
+                periodIncomes = store.loadPeriodIncomes()
+                incomeEntries = store.loadIncomeEntries()
+                canUndo = store.hasUndoSnapshot()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var flexiblePeriods by remember { mutableStateOf(store.loadFlexiblePeriods()) }
     var selectedIncomeEntry by remember { mutableStateOf<IncomeEntry?>(null) }
-    var showAdd by remember { mutableStateOf(false) }
+    val widgetActivity = context as? Activity
+    val widgetOpenAddExpense = widgetActivity?.intent?.getBooleanExtra("widget_open_add_expense", false) == true
+    val widgetOpenAddIncome = widgetActivity?.intent?.getBooleanExtra("widget_open_add_income", false) == true
+    val widgetOpenAssistant = widgetActivity?.intent?.getBooleanExtra("widget_open_assistant", false) == true
+    if (widgetOpenAddExpense) widgetActivity?.intent?.removeExtra("widget_open_add_expense")
+    if (widgetOpenAddIncome) widgetActivity?.intent?.removeExtra("widget_open_add_income")
+    if (widgetOpenAssistant) widgetActivity?.intent?.removeExtra("widget_open_assistant")
+    var showAdd by remember { mutableStateOf(widgetOpenAddExpense) }
     var voiceDraft by remember { mutableStateOf<VoiceExpenseDraft?>(null) }
     var voiceAmount by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf<String?>(null) }
-    var showAssistantDialog by remember { mutableStateOf(false) }
+    var showAssistantDialog by remember { mutableStateOf(widgetOpenAssistant) }
     var assistantTextInput by remember { mutableStateOf("") }
     var assistantChartData by remember { mutableStateOf<List<Pair<String, Double>>>(emptyList()) }
     var assistantChartTitle by remember { mutableStateOf("Аналитика расходов") }
@@ -839,7 +867,6 @@ private fun ThunBudgetApp() {
     DisposableEffect(speechOutput) {
         onDispose { speechOutput.stop(); speechOutput.shutdown() }
     }
-    var canUndo by remember { mutableStateOf(store.hasUndoSnapshot()) }
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -861,7 +888,7 @@ private fun ThunBudgetApp() {
     }
     var showPeriodEditor by remember { mutableStateOf(false) }
     var showPeriodIncomeEditor by remember { mutableStateOf(false) }
-    var showAdditionalIncomeEditor by remember { mutableStateOf(false) }
+    var showAdditionalIncomeEditor by remember { mutableStateOf(widgetOpenAddIncome) }
     var showCarryoverConfirmation by remember { mutableStateOf(false) }
     var carryoverAmount by remember { mutableDoubleStateOf(0.0) }
     var showCategoryManager by remember { mutableStateOf(false) }
@@ -1075,9 +1102,25 @@ private fun ThunBudgetApp() {
         periodIncomeIsDefined = periodIncomeRow != null || carryoverIncome != 0.0
     )
     val remaining=planned-totalSpent
-    val dailyLimit = calculateDailyLimit(remaining, LocalDate.parse(periodStart), LocalDate.parse(periodEnd), today)
-    val dailyDaysRemaining = dailyLimit.daysRemaining
-    val dailySpendingLimit = dailyLimit.amountPerDay
+    val overviewPeriodStart = LocalDate.parse(periodStart)
+    val overviewPeriodEnd = LocalDate.parse(periodEnd)
+    val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
+        recurringPayments,
+        expenses,
+        overviewPeriodStart,
+        overviewPeriodEnd,
+        today
+    )
+    val reservedRecurringAmount = unpaidRecurringPayments.sumOf { it.payment.amount.coerceAtLeast(0.0) }
+    val budgetAvailability = calculateBudgetAvailability(
+        remainingBudget = remaining,
+        upcomingPaymentsAmount = reservedRecurringAmount,
+        periodStart = overviewPeriodStart,
+        periodEnd = overviewPeriodEnd,
+        today = today
+    )
+    val dailyDaysRemaining = budgetAvailability.daysRemaining
+    val dailySpendingLimit = budgetAvailability.amountPerDay
     val spentToday = expenses.filter { it.date == today.toString() }.sumOf { it.amount }
     val monthExpenses = AnalyticsBudgetCalculator.reportingCycleCashExpenses(
         expenses, YearMonth.from(today), today, firstPeriodStartDay, firstPeriodEndDay
@@ -2031,10 +2074,47 @@ private fun ThunBudgetApp() {
                                         Text("Доступно в бюджете",color=visualPalette.budgetCardContent.copy(alpha=.78f),style=MaterialTheme.typography.labelLarge)
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
-                                        val periodEndDate=LocalDate.parse(periodEnd)
-                                        val remainingDays=if(today.isAfter(periodEndDate)) 0L else java.time.temporal.ChronoUnit.DAYS.between(maxOf(today,LocalDate.parse(periodStart)),periodEndDate)+1
-                                        val averageRemainingPerDay=if(remainingDays>0) remaining.coerceAtLeast(0.0)/remainingDays else 0.0
-                                        Text("Средний остаток на день: ${money(averageRemainingPerDay)}",color=visualPalette.budgetCardContent.copy(alpha=.92f),style=MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            if (remaining > 0.0) {
+                                                "Средний возможный расход в день: ${money(dailySpendingLimit)}"
+                                            } else {
+                                                "Бюджет периода исчерпан"
+                                            },
+                                            color=visualPalette.budgetCardContent.copy(alpha=.92f),
+                                            style=MaterialTheme.typography.bodyMedium
+                                        )
+                                        if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
+                                            Divider(color=visualPalette.budgetCardContent.copy(alpha=.14f))
+                                            Row(
+                                                modifier=Modifier.fillMaxWidth(),
+                                                verticalAlignment=Alignment.CenterVertically
+                                            ) {
+                                                Column(
+                                                    modifier=Modifier.weight(1f),
+                                                    verticalArrangement=Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        "Предстоящие платежи",
+                                                        color=visualPalette.budgetCardContent.copy(alpha=.92f),
+                                                        style=MaterialTheme.typography.bodyMedium,
+                                                        fontWeight=FontWeight.SemiBold
+                                                    )
+                                                    Text(
+                                                        unpaidRecurringPayments.take(2).joinToString(" · ") {
+                                                            "${it.payment.title} — ${money(it.payment.amount)}"
+                                                        },
+                                                        color=visualPalette.budgetCardContent.copy(alpha=.72f),
+                                                        style=MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                TextButton(onClick={tab=5}) {
+                                                    Text(
+                                                        money(budgetAvailability.upcomingPaymentsAmount),
+                                                        fontWeight=FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
                                         LinearProgressIndicator(progress={if(planned>0)(totalSpent/planned).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(top=4.dp),color=visualPalette.budgetCardProgress,trackColor=visualPalette.budgetCardProgressTrack)
                                     }
                                 }
@@ -4891,7 +4971,7 @@ private data class VoiceExpenseDraft(
     val isDelete: Boolean = false
 )
 
-private fun startOfflineSpeechRecognition(
+internal fun startOfflineSpeechRecognition(
     context: Context,
     recognizer: SpeechRecognizer,
     onResult: (List<String>) -> Unit,
