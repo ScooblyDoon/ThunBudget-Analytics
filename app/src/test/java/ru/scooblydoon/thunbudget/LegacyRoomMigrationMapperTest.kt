@@ -184,6 +184,8 @@ class LegacyRoomMigrationMapperTest {
         val batch = LegacyRoomMigrationMapper.map(snapshot())
 
         assertEquals(3, batch.categories.size)
+        assertEquals(listOf(0, 1, 2), batch.categories.map { it.sortOrder })
+        assertEquals(listOf(0, 1), batch.manualCategoryAllocations.map { it.sortOrder })
         assertEquals(true, batch.categories.first { it.name == "Продукты" }.protectedFromRedistribution)
         assertEquals(2, batch.periodCategoryPlans.size)
         assertEquals(1, batch.recurringPayments.size)
