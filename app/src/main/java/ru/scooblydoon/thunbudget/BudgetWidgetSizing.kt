@@ -153,14 +153,21 @@ internal object BudgetWidgetSummaryFactory {
         today: LocalDate = LocalDate.now()
     ): BudgetWidgetSummary = withContext(Dispatchers.IO) {
         val snapshot = BudgetScreenDataSourceFactory.create(context).load()
-        createFromSnapshot(context, snapshot, today)
+        val preferences = context.getSharedPreferences("thunbudget", android.content.Context.MODE_PRIVATE)
+        createFromSnapshot(
+            snapshot = snapshot,
+            today = today,
+            isDarkTheme = preferences.getBoolean("dark_theme", false),
+            hideAmounts = preferences.getBoolean("widget_hide_amounts", false)
+        )
     }
 
     /** Pure summary calculation over the same source snapshot used by MainActivity. */
     internal fun createFromSnapshot(
-        context: android.content.Context,
         snapshot: BudgetScreenDataSnapshot,
-        today: LocalDate
+        today: LocalDate,
+        isDarkTheme: Boolean = false,
+        hideAmounts: Boolean = false
     ): BudgetWidgetSummary {
         val firstStartDay = snapshot.reportingFirstStartDay
         val firstEndDay = snapshot.reportingFirstEndDay
@@ -291,7 +298,6 @@ internal object BudgetWidgetSummaryFactory {
         val progress = if (planned > 0.0) {
             (forecast.actualSpent / planned * 100.0).toInt().coerceIn(0, 100)
         } else 0
-        val preferences = context.getSharedPreferences("thunbudget", android.content.Context.MODE_PRIVATE)
         return BudgetWidgetSummary(
             periodStart = start,
             periodEnd = end,
@@ -308,8 +314,8 @@ internal object BudgetWidgetSummaryFactory {
             progressPercent = progress,
             categoryRisks = categoryRisks,
             upcomingPayments = recurring.sortedBy { it.dueDate }.take(2),
-            isDarkTheme = preferences.getBoolean("dark_theme", false),
-            hideAmounts = preferences.getBoolean("widget_hide_amounts", false),
+            isDarkTheme = isDarkTheme,
+            hideAmounts = hideAmounts,
             updatedAt = today
         )
     }

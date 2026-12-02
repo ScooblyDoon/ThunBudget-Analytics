@@ -1,7 +1,9 @@
 package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 class BudgetWidgetSizingTest {
     @Test fun horizontalVariantStartsAtTwoByOne() {
@@ -129,5 +131,70 @@ class BudgetWidgetSizingTest {
             BudgetWidgetLayout.LARGE,
             BudgetWidgetLayoutSelector.select(BudgetWidgetAxis.VERTICAL, 260f, 240f)
         )
+    }
+
+    @Test fun widgetSummaryUsesTheSameReportingSnapshotAndKeepsPendingPaymentsInformational() {
+        val today = LocalDate.parse("2026-09-10")
+        val snapshot = BudgetScreenDataSnapshot(
+            expenses = listOf(
+                Expense(1L, "Покупки в периоде", "Продукты", 4_000.0, "2026-09-10"),
+                Expense(2L, "До периода", "Продукты", 1_000.0, "2026-09-08"),
+                Expense(3L, "После периода", "Продукты", 2_000.0, "2026-09-24")
+            ),
+            incomeEntries = emptyList(),
+            periodIncomes = listOf(
+                PeriodIncome(
+                    start = "2026-09-09",
+                    end = "2026-09-23",
+                    amount = 20_000.0,
+                    earnedAmount = 20_000.0
+                )
+            ),
+            categories = listOf(BudgetCategory("Продукты", 25.0)),
+            reportingPeriodCategoryPlans = emptyMap(),
+            recurringPayments = listOf(
+                RecurringPayment(
+                    title = "Абонентская плата",
+                    amount = 5_000.0,
+                    category = "Связь",
+                    dayOfMonth = 15
+                )
+            ),
+            flexiblePeriods = emptyList(),
+            manualCategoryAllocations = null,
+            budgetRedistributionTransfers = emptyList(),
+            monthlyIncome = 100_000.0,
+            savingsGoalPercent = 10.0,
+            reportingFirstStartDay = 9,
+            reportingFirstEndDay = 23,
+            currentPeriodStart = "2026-09-09",
+            currentPeriodEnd = "2026-09-23",
+            selectedReportingPeriod = 0,
+            autoRedistributionEnabled = false,
+            analyticsAutoAllocationEnabled = false
+        )
+
+        val summary = BudgetWidgetSummaryFactory.createFromSnapshot(
+            snapshot = snapshot,
+            today = today,
+            isDarkTheme = true,
+            hideAmounts = true
+        )
+
+        assertEquals(LocalDate.parse("2026-09-09"), summary.periodStart)
+        assertEquals(LocalDate.parse("2026-09-23"), summary.periodEnd)
+        assertEquals(20_000.0, summary.periodIncome, 0.001)
+        assertEquals(20_000.0, summary.plannedBudget, 0.001)
+        assertEquals(4_000.0, summary.spent, 0.001)
+        assertEquals(16_000.0, summary.remaining, 0.001)
+        assertEquals(5_000.0, summary.upcomingPaymentsAmount, 0.001)
+        assertEquals(14L, summary.daysRemaining)
+        assertEquals(16_000.0 / 14.0, summary.dailyAvailableAmount, 0.001)
+        assertEquals(20, summary.progressPercent)
+        assertEquals(1, summary.categoryRisks.size)
+        assertEquals("Продукты", summary.categoryRisks.single().name)
+        assertEquals("Абонентская плата", summary.upcomingPayments.single().title)
+        assertTrue(summary.isDarkTheme)
+        assertTrue(summary.hideAmounts)
     }
 }
