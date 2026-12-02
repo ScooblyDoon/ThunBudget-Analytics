@@ -295,8 +295,12 @@ internal object RoomBackupV2Codec {
 
     internal fun capturePortablePreferences(source: Map<String, *>): Map<String, Any> =
         buildMap {
+            val portableKeys = portablePreferenceKeys()
             source.forEach { (key, value) ->
-                if (isSupportedPreference(key, value)) {
+                if (key in portableKeys) {
+                    require(isSupportedPreference(key, value)) {
+                        "Настройка «$key» имеет неподдерживаемый тип. Создание резервной копии остановлено."
+                    }
                     put(key, requireNotNull(value))
                 }
             }

@@ -99,6 +99,21 @@ class RoomBackupV2CodecTest {
     }
 
     @Test
+    fun rejectsKnownPortablePreferencesWithUnexpectedTypes() {
+        val invalidPreferences = listOf(
+            mapOf("dark_theme" to "true"),
+            mapOf("dashboard_order" to false),
+            mapOf("assistant_memory_v1" to 7)
+        )
+
+        invalidPreferences.forEach { preferences ->
+            assertThrows(IllegalArgumentException::class.java) {
+                RoomBackupV2Codec.capturePortablePreferences(preferences)
+            }
+        }
+    }
+
+    @Test
     fun rejectsMissingOrInvalidMigrationMarker() {
         val source = sampleSnapshot()
 

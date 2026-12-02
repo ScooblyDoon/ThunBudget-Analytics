@@ -390,3 +390,10 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Portable UI preferences are filtered by one explicit allowlist. OS notification permission, selected external-folder URI grants, automatic-backup worker state and internal recovery metadata never enter a Room v2 archive.
 - Wired the Settings manual export/import launchers through the common contract and made UI reconciliation consume one returned screen snapshot. The active adapter remains SharedPreferences until global cutover; Room backup is not enabled for users in this increment.
 - Automatic/external backup workers, automatic backup rotation, previous-restore undo, action Undo and Reset remain separate migration tasks.
+
+## 31. Fail-closed validation of portable device preferences (2026-12-02)
+
+- Room v2 backup capture now distinguishes unknown/device-only keys from known portable keys with invalid stored types.
+- Unknown and device-specific keys remain intentionally excluded. A known portable key with an unexpected type stops backup capture with an explicit error instead of being silently omitted.
+- Added JVM regression coverage for Boolean, String and numeric type mismatches across the portable preference allowlist.
+- This is a validation hardening step only: it does not change the active SharedPreferences backend, activate Room, or alter user-facing settings.
