@@ -31,6 +31,17 @@ class LegacyRoomMigrationRawValidatorTest {
     }
 
 
+    private fun expenseRow(
+        id: Any = 301L,
+        amount: Any = 1_000.0
+    ): Map<String, Any?> = mapOf(
+        "id" to id,
+        "title" to "Перенос средств",
+        "category" to "Перенос средств",
+        "amount" to amount,
+        "date" to "2026-11-20"
+    )
+
     private fun legacyPeriodRow(
         amount: Any = 1_000.0,
         earnedAmount: Any? = 800.0,
@@ -46,6 +57,49 @@ class LegacyRoomMigrationRawValidatorTest {
         if (includeEarned) put("earnedAmount", earnedAmount)
         if (includeCarryover) put("carryoverAmount", carryoverAmount)
         if (includeAdditional) put("additionalAmount", additionalAmount)
+    }
+
+    @Test
+    fun acceptsOnlyCarryoverLinksThatResolveToTheSameExpenseAmount() {
+        LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+            expenseRows = listOf(expenseRow()),
+            incomeRows = listOf(incomeRow(isCarryover = true, linkedExpenseId = 301L))
+        )
+    }
+
+    @Test
+    fun rejectsCarryoverLinksWithMissingExpenseMismatchedAmountOrDuplicateTarget() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+                expenseRows = listOf(expenseRow()),
+                incomeRows = listOf(incomeRow(isCarryover = true, linkedExpenseId = 999L))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+                expenseRows = listOf(expenseRow(amount = 1_000.01)),
+                incomeRows = listOf(incomeRow(isCarryover = true, linkedExpenseId = 301L))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+                expenseRows = listOf(expenseRow()),
+                incomeRows = listOf(
+                    incomeRow(id = "one", isCarryover = true, linkedExpenseId = 301L),
+                    incomeRow(id = "two", isCarryover = true, linkedExpenseId = 301L)
+                )
+            )
+        }
+    }
+
+    @Test
+    fun rejectsLinkedExpenseOnAnIncomeThatIsNotCarryover() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+                expenseRows = listOf(expenseRow()),
+                incomeRows = listOf(incomeRow(linkedExpenseId = 301L))
+            )
+        }
     }
 
     @Test
