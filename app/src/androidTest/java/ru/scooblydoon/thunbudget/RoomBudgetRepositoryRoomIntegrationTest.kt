@@ -282,6 +282,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
         try {
             database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
             database.budgetSettingsDao().upsert(
                 BudgetSettingsEntity(
                     baseIncomeMinorUnits = 1_000_000L,
@@ -1364,12 +1365,91 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                     manualCategoryAllocationSnapshotPresent = false
                 )
             )
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
 
             provider.withReadyRepository {
                 blockExecuted = true
                 assertTrue(it.isMigrationComplete())
             }
             assertTrue(blockExecuted)
+            assertEquals(2, factoryCalls.get())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun repositoryProviderRejectsInvalidCarryoverRowsAndDoesNotCacheThem() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, ThunBudgetDatabase::class.java).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            database.incomeEntryDao().upsert(
+                IncomeEntryEntity(
+                    id = "linked-carryover",
+                    title = "Перенос средств",
+                    amountMinorUnits = 10_000L,
+                    dateIso = "2026-11-25",
+                    periodStartIso = "2026-11-24",
+                    periodEndIso = "2026-12-08",
+                    isLegacyAggregate = false,
+                    isCarryover = true,
+                    isAdditional = false,
+                    linkedExpenseId = 9001L
+                )
+            )
+            database.expenseDao().upsert(
+                ExpenseEntity(
+                    id = 9001L,
+                    title = "Перенос остатка",
+                    categoryName = "Перенос средств",
+                    amountMinorUnits = 9_000L,
+                    dateIso = "2026-11-24"
+                )
+            )
+            val factoryCalls = AtomicInteger(0)
+            val provider = RoomBudgetRepositoryProvider(
+                databaseFactory = {
+                    factoryCalls.incrementAndGet()
+                    database
+                }
+            )
+
+            val rejected = runCatching { provider.withReadyRepository { Unit } }
+            assertTrue(rejected.isFailure)
+            assertTrue(rejected.exceptionOrNull() is IllegalStateException)
+            assertEquals(1, factoryCalls.get())
+
+            // A corrected database is retried through the same provider; the
+            // failed readiness check must not cache an unusable repository.
+            database.expenseDao().upsert(
+                ExpenseEntity(
+                    id = 9001L,
+                    title = "Перенос остатка",
+                    categoryName = "Перенос средств",
+                    amountMinorUnits = 10_000L,
+                    dateIso = "2026-11-24"
+                )
+            )
+            provider.withReadyRepository { repository ->
+                assertTrue(repository.isMigrationComplete())
+            }
             assertEquals(2, factoryCalls.get())
         } finally {
             database.close()
