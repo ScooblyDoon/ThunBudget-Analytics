@@ -69,7 +69,7 @@ jobs:
           ):
               columns = {item["columnName"]: item for item in entities[table]["fields"]}
               assert columns[field]["affinity"] == "INTEGER", (table, field, columns[field])
-          print(f"Validated Room schema v{database['version']}: {len(entities)} tables; monetary values use INTEGER minor units.")
+          print(f"Validated Room schema v{database['version']}: {len(entities)} tables; monetary values use INTEGER minor units and display-order columns are present.")
           PY
       # One-time recovery path: only a commit explicitly marked for schema refresh may
       # commit the exact generated KSP file. Normal pushes never rewrite schema baselines.
