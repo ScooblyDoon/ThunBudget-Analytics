@@ -459,7 +459,8 @@ abstract class ThunBudgetDatabase : RoomDatabase() {
 
         /**
          * This factory does not enable destructive migrations or main-thread queries.
-         * The database is not opened anywhere by this P0 schema-only increment.
+         * The first Room database is opened only after the verified legacy safety
+         * snapshot and preflight have completed in the startup migration runner.
          */
         fun getInstance(context: Context): ThunBudgetDatabase =
             instance ?: synchronized(this) {
