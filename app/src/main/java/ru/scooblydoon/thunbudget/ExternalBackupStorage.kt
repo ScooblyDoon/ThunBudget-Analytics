@@ -115,6 +115,10 @@ internal object BudgetStorageBackendSelection {
     const val ROOM_MIGRATION_IN_PROGRESS_KEY = "budget_storage_room_migration_in_progress_v1"
 
     private val financialStoreWriteGate = Mutex()
+    // Synchronous SharedPreferences repair in BudgetStore's constructor must not
+    // race the durable first-start migration lock. This monitor serializes the
+    // short constructor-time initialization with lock installation/cutover.
+    private val legacyStoreInitializationGate = Any()
 
     enum class Backend {
         SHARED_PREFERENCES,
@@ -130,24 +134,65 @@ internal object BudgetStorageBackendSelection {
      * the next launch can safely retry the idempotent importer before any legacy
      * quick-entry surface is allowed to write.
      */
-    fun beginMigrationBeforeUi(preferences: SharedPreferences): Boolean {
-        if (preferences.getBoolean(ROOM_SELECTED_KEY, false)) {
-            return if (preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) {
-                preferences.edit().remove(ROOM_MIGRATION_IN_PROGRESS_KEY).commit()
-            } else {
-                true
+    fun beginMigrationBeforeUi(preferences: SharedPreferences): Boolean =
+        synchronized(legacyStoreInitializationGate) {
+            if (preferences.getBoolean(ROOM_SELECTED_KEY, false)) {
+                return@synchronized if (preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) {
+                    preferences.edit().remove(ROOM_MIGRATION_IN_PROGRESS_KEY).commit()
+                } else {
+                    true
+                }
             }
+            if (preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) return@synchronized true
+            preferences.edit().putBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, true).commit()
         }
-        if (preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) return true
-        return preferences.edit().putBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, true).commit()
+
+    /**
+     * Legacy repair is allowed only before the migration lock is installed.
+     * BudgetStore constructors call this so a background reader cannot mutate
+     * the source while the migration preflight is fingerprinting it.
+     */
+    fun runLegacyStoreInitializationIfAllowed(
+        preferences: SharedPreferences,
+        initialize: () -> Unit
+    ): Boolean = synchronized(legacyStoreInitializationGate) {
+        if (preferences.getBoolean(ROOM_SELECTED_KEY, false) ||
+            preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)
+        ) {
+            false
+        } else {
+            initialize()
+            true
+        }
+    }
+
+    /**
+     * Performs the one explicit legacy normalization after MainActivity has
+     * installed the durable migration lock. It shares the same monitor as
+     * constructor-time initialization so a concurrently opening widget or
+     * backup worker cannot overlap this operation.
+     */
+    fun <T> withLockedLegacyStoreInitialization(
+        preferences: SharedPreferences,
+        operation: () -> T
+    ): T = synchronized(legacyStoreInitializationGate) {
+        check(!preferences.getBoolean(ROOM_SELECTED_KEY, false)) {
+            "Room уже выбрана активным хранилищем."
+        }
+        check(preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) {
+            "Нормализация исходного хранилища разрешена только под блокировкой миграции."
+        }
+        operation()
     }
 
     /** Commits the backend switch and releases the cross-entry-point write gate atomically. */
     fun markRoomSelected(preferences: SharedPreferences): Boolean =
-        preferences.edit()
-            .putBoolean(ROOM_SELECTED_KEY, true)
-            .remove(ROOM_MIGRATION_IN_PROGRESS_KEY)
-            .commit()
+        synchronized(legacyStoreInitializationGate) {
+            preferences.edit()
+                .putBoolean(ROOM_SELECTED_KEY, true)
+                .remove(ROOM_MIGRATION_IN_PROGRESS_KEY)
+                .commit()
+        }
 
     fun isMigrationLocked(preferences: SharedPreferences): Boolean =
         !preferences.getBoolean(ROOM_SELECTED_KEY, false) &&
