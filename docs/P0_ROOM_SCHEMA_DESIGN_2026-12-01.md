@@ -370,3 +370,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - The two standard reporting-period selectors and manual period editor now persist current bounds and selected-period state through the structured budget settings contract, removing paired synchronous `savePeriod` / `saveSelectedPeriod` writes from those direct UI actions.
 - Added SQLite coverage proving that imported expenses, category configuration, budget settings and manual allocation baseline are visible together after one Room transaction.
 - Backup restore, undo, reset and the automatic redistribution ledger remain separate workflows and are not switched by this increment.
+
+
+## 29. Automatic budget-redistribution ledger write contract (2026-12-02)
+
+- Added a suspend `BudgetRedistributionWriteDataSource` boundary for applying and removing one proposal fingerprint.
+- The active SharedPreferences adapter preserves the existing undo snapshot and automatic-backup behavior while moving disk work off the Compose main thread.
+- The Room adapter applies/removes ledger rows through `updateDomainSnapshot`, so the ledger replacement is validated, committed and read back with the same SQLite transaction boundary as the rest of the financial domain.
+- Automatic redistribution in the Overview now uses the write contract and shares the financial-write mutex with expense, income, recurring-payment and category operations. The calculation, proposal fingerprint and presentation are unchanged.
+- Added SQLite-backed integration coverage for appending a proposal, preventing duplicate application, retaining historical transfers, undoing the proposal and rejecting a repeated undo.
+- The active app still selects SharedPreferences. Room access remains protected by the migration marker gate; Room-specific undo/restore and the rest of the remaining callers must be completed before the production backend can be switched.

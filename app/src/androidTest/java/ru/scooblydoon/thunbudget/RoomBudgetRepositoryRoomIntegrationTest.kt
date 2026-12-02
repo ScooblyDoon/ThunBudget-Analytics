@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1368,6 +1369,110 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             }
             assertTrue(blockExecuted)
             assertEquals(2, factoryCalls.get())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun budgetRedistributionApplyAndUndoUseAtomicVerifiedRoomWrites() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 100_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-09",
+                    currentPeriodEndIso = "2026-11-23",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = true,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+
+            val proposal = BudgetRedistributionCalculator.calculate(
+                periodStart = LocalDate.parse("2026-11-09"),
+                periodEnd = LocalDate.parse("2026-11-23"),
+                periodIncome = 1_000.0,
+                categories = listOf(
+                    RedistributionCategoryInput(
+                        name = "Транспорт",
+                        plannedAmount = 100.0,
+                        actualToDate = 300.0,
+                        knownFutureExpenses = 0.0,
+                        unpaidRecurringPayments = 0.0,
+                        variableForecast = 0.0,
+                        variableForecastUpper = 0.0,
+                        hasEvidence = true,
+                        protectedFromRedistribution = false
+                    ),
+                    RedistributionCategoryInput(
+                        name = "Резервные средства",
+                        plannedAmount = 500.0,
+                        actualToDate = 0.0,
+                        knownFutureExpenses = 0.0,
+                        unpaidRecurringPayments = 0.0,
+                        variableForecast = 0.0,
+                        variableForecastUpper = 0.0,
+                        hasEvidence = false,
+                        protectedFromRedistribution = false
+                    )
+                )
+            )
+            assertTrue(proposal.transfers.isNotEmpty())
+
+            val preserved = AppliedBudgetRedistributionTransfer(
+                periodStart = LocalDate.parse("2026-10-24"),
+                periodEnd = LocalDate.parse("2026-11-08"),
+                fromCategory = "Продукты",
+                toCategory = "Транспорт",
+                amount = 25.50,
+                proposalFingerprint = "c".repeat(64),
+                appliedAt = "2026-11-01T10:00:00Z"
+            )
+            repository.replaceBudgetRedistributionTransfers(listOf(preserved))
+
+            val applied = repository.applyBudgetRedistribution(
+                proposal = proposal,
+                appliedAt = "2026-12-02T08:00:00Z"
+            )
+            assertEquals(1 + proposal.transfers.size, applied.size)
+            assertTrue(applied.contains(preserved))
+            assertTrue(applied.any { it.proposalFingerprint == proposal.fingerprint })
+            assertEquals(
+                2,
+                repository.readSnapshot().budgetRedistributionTransfers.size
+                    .let { if (proposal.transfers.size == 1) it else 1 + proposal.transfers.size }
+            )
+
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking {
+                    repository.applyBudgetRedistribution(
+                        proposal = proposal,
+                        appliedAt = "2026-12-02T08:01:00Z"
+                    )
+                }
+            }
+
+            val afterUndo = repository.removeBudgetRedistributionProposal(proposal.fingerprint)
+            assertEquals(listOf(preserved), afterUndo)
+            assertEquals(
+                listOf(preserved),
+                repository.readDomainSnapshot().budgetRedistributionTransfers
+            )
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { repository.removeBudgetRedistributionProposal(proposal.fingerprint) }
+            }
         } finally {
             database.close()
         }

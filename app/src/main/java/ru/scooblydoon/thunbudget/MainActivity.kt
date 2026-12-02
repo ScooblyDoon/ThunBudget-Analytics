@@ -1606,6 +1606,9 @@ private fun ThunBudgetApp() {
     var incomeWriteVersion by remember { mutableStateOf(0L) }
     val categoryWriteDataSource = remember(store) { SharedPreferencesCategoryWriteDataSource(store) }
     var categoryWriteVersion by remember { mutableStateOf(0L) }
+    val budgetRedistributionWriteDataSource = remember(store) {
+        SharedPreferencesBudgetRedistributionWriteDataSource(store)
+    }
     val screenDataScope = rememberCoroutineScope()
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
@@ -2327,14 +2330,22 @@ private fun ThunBudgetApp() {
         ) return@LaunchedEffect
 
         runCatching {
-            store.prepareUndoSnapshot()
-            store.applyBudgetRedistribution(
-                currentBudgetRedistributionProposal,
-                java.time.Instant.now().toString()
-            )
-        }.onSuccess { updated ->
-            redistributionLedger = updated
-            canUndo = true
+            financialWriteMutex.withLock {
+                budgetRedistributionWriteDataSource.apply(
+                    currentBudgetRedistributionProposal,
+                    java.time.Instant.now().toString()
+                )
+            }
+        }.onSuccess { result ->
+            redistributionLedger = result.snapshot.budgetRedistributionTransfers
+            canUndo = withContext(Dispatchers.IO) { store.hasUndoSnapshot() }
+            result.backupWarning?.let { warning ->
+                Toast.makeText(
+                    context,
+                    "Перераспределение сохранено, но резервная копия не обновлена: $warning",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }.onFailure { error ->
             Toast.makeText(
                 context,

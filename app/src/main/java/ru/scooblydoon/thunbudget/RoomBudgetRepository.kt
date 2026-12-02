@@ -843,6 +843,45 @@ internal class RoomBudgetRepository(
         }
     }
 
+    /**
+     * Appends an automatically applied proposal through the same verified
+     * multi-table transaction used by other financial writes.
+     */
+    suspend fun applyBudgetRedistribution(
+        proposal: BudgetRedistributionProposal,
+        appliedAt: String
+    ): List<AppliedBudgetRedistributionTransfer> =
+        updateDomainSnapshot { current ->
+            current.copy(
+                budgetRedistributionTransfers = BudgetRedistributionCalculator.appendAppliedTransfers(
+                    proposal = proposal,
+                    existingLedger = current.budgetRedistributionTransfers,
+                    appliedAt = appliedAt
+                )
+            )
+        }.budgetRedistributionTransfers
+
+    /**
+     * Removes one applied proposal as a single verified Room transaction.
+     * A missing fingerprint is an error; an undo must never silently succeed.
+     */
+    suspend fun removeBudgetRedistributionProposal(
+        fingerprint: String
+    ): List<AppliedBudgetRedistributionTransfer> {
+        require(fingerprint.matches(Regex("[0-9a-f]{64}"))) {
+            "Некорректный идентификатор переноса."
+        }
+        return updateDomainSnapshot { current ->
+            val updated = current.budgetRedistributionTransfers.filterNot {
+                it.proposalFingerprint == fingerprint
+            }
+            check(updated.size < current.budgetRedistributionTransfers.size) {
+                "Перенос уже отменён или не найден."
+            }
+            current.copy(budgetRedistributionTransfers = updated)
+        }.budgetRedistributionTransfers
+    }
+
     suspend fun saveBudgetSettings(settings: BudgetSettingsEntity) {
         require(settings.settingsId == BudgetSettingsEntity.SINGLETON_ID) {
             "Настройки бюджета должны использовать единственную системную запись."
