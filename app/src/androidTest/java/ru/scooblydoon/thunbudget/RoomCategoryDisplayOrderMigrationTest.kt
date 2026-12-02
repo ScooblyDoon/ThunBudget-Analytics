@@ -41,6 +41,19 @@ class RoomCategoryDisplayOrderMigrationTest {
                 """INSERT INTO manual_category_allocations (categoryName, percent, protectedFromRedistribution)
                    VALUES ('Продукты', 25.0, 0)"""
             )
+            execSQL(
+                """INSERT INTO expenses (id, title, categoryName, amountMinorUnits, dateIso)
+                   VALUES (901, 'Покупка до обновления', 'Продукты', 12345, '2026-11-10')"""
+            )
+            execSQL(
+                """INSERT INTO income_entries (
+                       id, title, amountMinorUnits, dateIso, periodStartIso, periodEndIso,
+                       isLegacyAggregate, isCarryover, isAdditional, linkedExpenseId
+                   ) VALUES (
+                       'income-before-upgrade', 'Доход до обновления', 987654,
+                       '2026-11-12', '2026-11-09', '2026-11-23', 0, 0, 0, NULL
+                   )"""
+            )
             close()
         }
 
@@ -83,6 +96,21 @@ class RoomCategoryDisplayOrderMigrationTest {
                 ),
                 manualRows
             )
+
+            migrated.query(
+                "SELECT id, amountMinorUnits FROM expenses WHERE id = 901"
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals(901L, cursor.getLong(0))
+                assertEquals(12_345L, cursor.getLong(1))
+            }
+            migrated.query(
+                "SELECT id, amountMinorUnits FROM income_entries WHERE id = 'income-before-upgrade'"
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals("income-before-upgrade", cursor.getString(0))
+                assertEquals(987_654L, cursor.getLong(1))
+            }
         } finally {
             migrated.close()
             InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(databaseName)
