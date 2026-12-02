@@ -9,6 +9,8 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -95,6 +97,79 @@ internal object ExternalBackupStorage {
     }
 }
 
+/**
+ * Explicit selector for the active financial store. The flag is intentionally
+ * not included in portable backup data: a restore to another installation
+ * must never silently change which database the app treats as authoritative.
+ *
+ * Until the final cutover writes ROOM_SELECTED_KEY, existing installations
+ * continue to use SharedPreferences. When Room is selected, failures in the
+ * Room readiness gate are retried; they never fall back to a potentially stale
+ * SharedPreferences export.
+ */
+internal object BudgetStorageBackendSelection {
+    const val ROOM_SELECTED_KEY = "budget_storage_room_selected_v1"
+
+    enum class Backend {
+        SHARED_PREFERENCES,
+        ROOM
+    }
+
+    fun resolve(roomSelected: Boolean): Backend =
+        if (roomSelected) Backend.ROOM else Backend.SHARED_PREFERENCES
+}
+
+/** Supplies a validated archive from the currently authoritative store. */
+internal fun interface ExternalBackupSnapshotDataSource {
+    suspend fun loadValidatedSnapshot(): String?
+}
+
+/** Current production source while the app remains on SharedPreferences. */
+internal class SharedPreferencesExternalBackupSnapshotDataSource(
+    context: Context
+) : ExternalBackupSnapshotDataSource {
+    private val store = BudgetStore(context.applicationContext)
+
+    override suspend fun loadValidatedSnapshot(): String? =
+        withContext(Dispatchers.IO) { store.validatedBackupSnapshot() }
+}
+
+/** Room source used only after the explicit backend cutover flag is committed. */
+internal class RoomExternalBackupSnapshotDataSource(
+    context: Context
+) : ExternalBackupSnapshotDataSource {
+    private val appContext = context.applicationContext
+    private val provider = RoomBudgetRepositoryProvider.forContext(appContext)
+    private val backupDataSource = RoomBudgetBackupDataSource(appContext, provider)
+
+    override suspend fun loadValidatedSnapshot(): String =
+        backupDataSource.exportBackup().also { json ->
+            // The Room adapter emits v2; decode once more at this worker boundary
+            // so no unvalidated payload can be written to the user's folder.
+            RoomBackupV2Codec.decode(json)
+        }
+}
+
+/** Chooses one source per worker execution and never falls back across stores. */
+internal object ExternalBackupSnapshotDataSourceFactory {
+    fun create(context: Context): ExternalBackupSnapshotDataSource {
+        val preferences = context.applicationContext.getSharedPreferences(
+            "thunbudget",
+            Context.MODE_PRIVATE
+        )
+        return when (
+            BudgetStorageBackendSelection.resolve(
+                preferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)
+            )
+        ) {
+            BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES ->
+                SharedPreferencesExternalBackupSnapshotDataSource(context)
+            BudgetStorageBackendSelection.Backend.ROOM ->
+                RoomExternalBackupSnapshotDataSource(context)
+        }
+    }
+}
+
 internal class ExternalBackupWorker(
     appContext: Context,
     params: WorkerParameters
@@ -103,7 +178,11 @@ internal class ExternalBackupWorker(
         val preferences = applicationContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
         val rawUri = preferences.getString(ExternalBackupSettings.URI_KEY, null) ?: return Result.success()
         return try {
-            val snapshot = BudgetStore(applicationContext).validatedBackupSnapshot()
+            // The factory resolves the single authoritative store. If Room is selected
+            // but its migration gate is not ready, the operation fails closed and retries.
+            val snapshot = ExternalBackupSnapshotDataSourceFactory
+                .create(applicationContext)
+                .loadValidatedSnapshot()
                 ?: return Result.retry()
             ExternalBackupStorage.save(applicationContext, Uri.parse(rawUri), snapshot)
             preferences.edit()

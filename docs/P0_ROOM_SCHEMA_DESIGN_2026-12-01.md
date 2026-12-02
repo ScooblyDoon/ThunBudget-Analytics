@@ -397,3 +397,14 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Unknown and device-specific keys remain intentionally excluded. A known portable key with an unexpected type stops backup capture with an explicit error instead of being silently omitted.
 - Added JVM regression coverage for Boolean, String and numeric type mismatches across the portable preference allowlist.
 - This is a validation hardening step only: it does not change the active SharedPreferences backend, activate Room, or alter user-facing settings.
+
+## 32. External automatic-backup worker uses the selected storage backend (2026-12-02)
+
+- Added a common suspend snapshot-source boundary for the external automatic-backup worker.
+- The legacy adapter still produces a validated schema v1 snapshot from the current SharedPreferences store.
+- Added a Room adapter that uses the gated Room repository and the checksummed schema v2 backup codec. It validates the produced v2 payload again at the worker boundary before writing it to the selected document folder.
+- Added an explicit, device-local storage backend selector. Existing installations default to SharedPreferences; the Room path is selected only when the future cutover flag is explicitly committed.
+- The worker never falls back to legacy data when Room has been selected but the Room migration/readiness gate fails. It records the error and retries instead of exporting a potentially stale snapshot.
+- URI grants and worker status remain device-local and are not exported with the financial backup. External file naming, byte-for-byte read-back verification, retention policy and scheduling debounce are unchanged.
+- The cutover flag is not written by this increment. SharedPreferences remains the active production backend until every foreground/background caller and the migration reconciliation gate are ready.
+- Added JVM coverage for default legacy routing and explicit Room routing.
