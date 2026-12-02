@@ -964,9 +964,9 @@ internal class BudgetStore(
         }
         saveAutomaticBackup()
     }
-    fun loadRecurringPayments(): List<RecurringPayment> = RecurringPaymentStore(appContext).load()
+    fun loadRecurringPayments(): List<RecurringPayment> = RecurringPaymentStore(appContext, preferencesFileName).load()
     fun saveRecurringPayments(items: List<RecurringPayment>) {
-        RecurringPaymentStore(appContext).save(items)
+        RecurringPaymentStore(appContext, preferencesFileName).save(items)
         saveAutomaticBackup()
     }
 
