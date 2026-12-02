@@ -57,6 +57,53 @@ internal object LegacyRoomMigrationRawValidator {
     }
 
     /**
+     * Validates the cross-table relationship between each explicitly linked
+     * carryover income row and its transfer expense before accepting a legacy
+     * backup or preparing an import.
+     */
+    fun validateCarryoverLinks(
+        expenseRows: List<Map<String, Any?>>,
+        incomeRows: List<Map<String, Any?>>
+    ) {
+        val expenseAmounts = mutableMapOf<Long, Long>()
+        expenseRows.forEachIndexed { index, row ->
+            val prefix = "expenses[$index]"
+            val id = exactLong(row["id"], "$prefix.id")
+            require(id > 0L && !expenseAmounts.containsKey(id)) {
+                "$prefix содержит неположительный или повторный ID."
+            }
+            requirePositiveAmount(row["amount"], "$prefix.amount")
+            expenseAmounts[id] = Money.fromLegacyRubles(
+                decimal(row["amount"], "$prefix.amount").toDouble()
+            ).minorUnits
+        }
+
+        val linkedExpenseIds = mutableSetOf<Long>()
+        incomeRows.forEachIndexed { index, row ->
+            val prefix = "income_entries[$index]"
+            val linkedExpenseId = optionalPositiveLong(row, "linkedExpenseId", prefix)
+                ?: return@forEachIndexed
+            require(optionalBoolean(row, "isCarryover", false, prefix)) {
+                "$prefix содержит ссылку на расход, но не отмечен как перенос."
+            }
+            require(linkedExpenseIds.add(linkedExpenseId)) {
+                "Один расход не может быть связан с несколькими записями переноса."
+            }
+            requirePositiveAmount(row["amount"], "$prefix.amount")
+            val incomeMinorUnits = Money.fromLegacyRubles(
+                decimal(row["amount"], "$prefix.amount").toDouble()
+            ).minorUnits
+            val expenseMinorUnits = expenseAmounts[linkedExpenseId]
+                ?: throw IllegalArgumentException(
+                    "$prefix ссылается на отсутствующий расход #$linkedExpenseId."
+                )
+            require(incomeMinorUnits == expenseMinorUnits) {
+                "$prefix не совпадает по сумме со связанным расходом #$linkedExpenseId."
+            }
+        }
+    }
+
+    /**
      * Validates the old period_incomes summary as a reconciliation source.
      * additionalAmount is a subset of earnedAmount; amount is earned plus
      * carryover. This summary is never imported as a second income ledger.
