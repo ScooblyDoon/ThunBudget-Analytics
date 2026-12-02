@@ -172,6 +172,52 @@ class BudgetStorageBackendCutoverStateAndroidTest {
     }
 
     @Test
+    fun legacyCarryoverIncomeInsertAndDeleteCommitBothLedgersTogether() {
+        val expenseId = 602L
+        val periodStart = "2026-11-24"
+        val periodEnd = "2026-12-08"
+        val legacyExpenses =
+            """[{"id":602,"title":"Перенос остатка","category":"Перенос средств","amount":100.0,"date":"2026-11-24"}]"""
+        check(
+            preferences.edit()
+                .putString("expenses", legacyExpenses)
+                .putString("categories", """[{"name":"Перенос средств","percent":0.0}]""")
+                .putString("income", "100000")
+                .putString("savings", "10")
+                .putString("period_incomes", "[]")
+                .putString(
+                    IncomeLedgerRepository.ENTRIES_KEY,
+                    IncomeLedgerRepository(preferences).encodeForPersistence(emptyList())
+                )
+                .putBoolean(IncomeLedgerRepository.MIGRATION_KEY, true)
+                .commit()
+        )
+        val store = BudgetStore(
+            context,
+            preferencesFileName = "budget_storage_cutover_state_test"
+        )
+
+        val backupWarning = store.addIncomeEntryAtomically(
+            title = "Перенос средств",
+            amount = 150.0,
+            date = periodStart,
+            start = periodStart,
+            end = periodEnd,
+            isCarryover = true,
+            linkedExpenseId = expenseId
+        )
+        assertTrue(backupWarning == null)
+        assertEquals(150.0, store.loadExpenses().single().amount, 0.0)
+        assertEquals(150.0, store.loadIncomeEntries().single().amount, 0.0)
+
+        val incomeId = store.loadIncomeEntries().single().id
+        val deleteWarning = store.deleteIncomeEntryAtomically(incomeId)
+        assertTrue(deleteWarning == null)
+        assertTrue(store.loadExpenses().isEmpty())
+        assertTrue(store.loadIncomeEntries().isEmpty())
+    }
+
+    @Test
     fun legacyRecoveryReplacementCannotClearAnActiveMigrationLock() {
         assertTrue(BudgetStorageBackendSelection.beginMigrationBeforeUi(preferences))
         val editor = BudgetStorageBackendSelection.preserveBackendSelection(
