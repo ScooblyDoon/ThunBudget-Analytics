@@ -463,3 +463,8 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Added a one-shot Room undo adapter. It serializes undo with writes, restores the exact pre-action Room snapshot through the restore coordinator, applies only allowlisted portable UI preferences, updates the automatic backup, and consumes the undo file after successful restoration.
 - The regular restore safety snapshot remains available independently, so undoing an action is not conflated with undoing a manual backup restore.
 - Added SQLite-backed integration coverage for capturing pre-write state, exact restoration, and one-shot consumption. Production MainActivity still uses the legacy undo flow until the remaining UI and reset call sites are migrated and the Room cutover is approved.
+
+
+## 9.3 Exact schema baseline refresh (2026-12-02)
+
+The committed schema baseline is refreshed exactly once through the guarded GitHub Actions step when a push commit message contains `[refresh-room-schema]`. The workflow commits the KSP-generated JSON verbatim, then parses both the workspace and committed copies and requires structural equality. Ordinary pushes only verify the committed baseline and never rewrite it.
