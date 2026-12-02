@@ -234,6 +234,25 @@ internal class BudgetStore(
         entries: List<IncomeEntry>,
         expenses: List<Expense>? = null
     ): String? {
+        // Every legacy financial commit must preserve the same relationship
+        // invariant as Room: a linked carryover income row points to exactly one
+        // existing transfer expense and both values represent the same kopecks.
+        requireUniqueCarryoverExpenseLinks(entries)
+        val persistedExpenses = expenses ?: loadExpenses()
+        val expensesById = persistedExpenses.associateBy { it.id }
+        entries.forEach { entry ->
+            val linkedExpenseId = entry.linkedExpenseId ?: return@forEach
+            val linkedExpense = expensesById[linkedExpenseId]
+                ?: throw IllegalArgumentException(
+                    "Для записи переноса «" + entry.title + "» не найден расход #" + linkedExpenseId + "."
+                )
+            require(
+                Money.fromLegacyRubles(linkedExpense.amount).minorUnits ==
+                    Money.fromLegacyRubles(entry.amount).minorUnits
+            ) {
+                "Сумма переноса «" + entry.title + "» не совпадает со связанным расходом #" + linkedExpenseId + "."
+            }
+        }
         val incomeJson = incomeLedger.encodeForPersistence(entries)
         val periodRows = entries.groupBy { it.periodStart to it.periodEnd }
             .map { (period, rows) ->
@@ -357,7 +376,8 @@ internal class BudgetStore(
             val original = currentEntries.single { it.id == entry.id }
             val updatedEntries = currentEntries.map { if (it.id == entry.id) entry else it }
             requireUniqueCarryoverExpenseLinks(updatedEntries)
-            var currentExpenses = loadExpenses()
+            val originalExpenses = loadExpenses()
+            var currentExpenses = originalExpenses
             val oldLinkedId = original.linkedExpenseId
             val newLinkedId = entry.linkedExpenseId
 
@@ -377,7 +397,7 @@ internal class BudgetStore(
                     if (it.id == newLinkedId) it.copy(amount = entry.amount) else it
                 }
             }
-            val updatedExpenses = currentExpenses.takeIf { it != loadExpenses() }
+            val updatedExpenses = currentExpenses.takeIf { it != originalExpenses }
             prepareUndoSnapshot()
             commitIncomeState(updatedEntries, updatedExpenses)
         }
