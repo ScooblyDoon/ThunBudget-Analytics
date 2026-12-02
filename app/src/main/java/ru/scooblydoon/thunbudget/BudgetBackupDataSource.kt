@@ -72,7 +72,7 @@ internal class RoomBudgetBackupDataSource(
                     val result = LegacyBackupV1RoomRestoreCoordinator(
                         roomBackupV2Coordinator = backupCoordinator
                     ).restoreV1Backup(json)
-                    result.managedRestore.managedRestore.restored.retainedPreferences
+                    result.managedRestore.restored.retainedPreferences
                 }
                 RoomBackupV2Codec.SCHEMA_VERSION -> {
                     backupCoordinator.restoreBackup(json).restored.retainedPreferences
