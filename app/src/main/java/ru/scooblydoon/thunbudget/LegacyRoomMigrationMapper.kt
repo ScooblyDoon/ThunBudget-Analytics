@@ -104,6 +104,7 @@ internal object LegacyRoomMigrationMapper {
         )
         val expenses = mapExpenses(snapshot.expenses)
         val incomeEntries = mapIncomeEntries(snapshot.incomeEntries)
+        validateCarryoverLinks(expenses, incomeEntries)
         val categories = mapCategories(snapshot.categories)
         val periodPlans = mapPeriodCategoryPlans(snapshot.reportingPeriodCategoryPlans)
         val recurringPayments = mapRecurringPayments(snapshot.recurringPayments)
@@ -239,6 +240,32 @@ internal object LegacyRoomMigrationMapper {
                 linkedExpenseId = row.linkedExpenseId
             )
         }.sortedBy { it.id }
+    }
+
+    /**
+     * A carryover row is the income-side mirror of one concrete transfer
+     * expense. Import must not create dangling, duplicated or differently
+     * valued links: normal Room writes keep this pair in sync atomically.
+     */
+    private fun validateCarryoverLinks(
+        expenses: List<ExpenseEntity>,
+        incomeEntries: List<IncomeEntryEntity>
+    ) {
+        val expensesById = expenses.associateBy { it.id }
+        val linkedExpenseIds = mutableSetOf<Long>()
+        incomeEntries.forEach { income ->
+            val linkedExpenseId = income.linkedExpenseId ?: return@forEach
+            require(linkedExpenseIds.add(linkedExpenseId)) {
+                "Один расход связан с несколькими записями переноса."
+            }
+            val expense = expensesById[linkedExpenseId]
+                ?: throw IllegalArgumentException(
+                    "Для записи переноса «" + income.title + "» не найден связанный расход #" + linkedExpenseId + "."
+                )
+            require(expense.amountMinorUnits == income.amountMinorUnits) {
+                "Сумма переноса «" + income.title + "» не совпадает со связанным расходом #" + linkedExpenseId + "."
+            }
+        }
     }
 
     private fun mapCategories(source: List<BudgetCategory>): List<CategoryEntity> {
