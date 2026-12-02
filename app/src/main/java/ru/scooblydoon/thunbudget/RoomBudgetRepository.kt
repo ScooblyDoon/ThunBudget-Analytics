@@ -58,8 +58,8 @@ internal data class RoomRecurringPaymentConfirmationResult(
  *
  * Every collection replacement is atomic. Money conversion is centralized at
  * the compatibility boundary; database rows and all SQL aggregates remain
- * integer kopecks. This class is not wired into the UI until the migration and
- * the repository call-site conversion are both ready.
+ * integer kopecks. Main screens and write adapters use this repository only
+ * after the production provider verifies the migration marker and settings.
  */
 internal class RoomBudgetRepository(
     private val database: ThunBudgetDatabase
