@@ -52,6 +52,37 @@ class BudgetStorageBackendCutoverStateAndroidTest {
     }
 
     @Test
+    fun legacyStoreInitializationIsSkippedAfterMigrationLockIsInstalled() {
+        assertTrue(BudgetStorageBackendSelection.beginMigrationBeforeUi(preferences))
+        var initializationExecuted = false
+
+        assertFalse(
+            BudgetStorageBackendSelection.runLegacyStoreInitializationIfAllowed(preferences) {
+                initializationExecuted = true
+            }
+        )
+        assertFalse(initializationExecuted)
+    }
+
+    @Test
+    fun explicitLegacyNormalizationRequiresTheDurableMigrationLock() {
+        var initializationExecuted = false
+        val rejected = runCatching {
+            BudgetStorageBackendSelection.withLockedLegacyStoreInitialization(preferences) {
+                initializationExecuted = true
+            }
+        }
+        assertTrue(rejected.isFailure)
+        assertFalse(initializationExecuted)
+
+        assertTrue(BudgetStorageBackendSelection.beginMigrationBeforeUi(preferences))
+        BudgetStorageBackendSelection.withLockedLegacyStoreInitialization(preferences) {
+            initializationExecuted = true
+        }
+        assertTrue(initializationExecuted)
+    }
+
+    @Test
     fun selectedRoomInstallationClearsAStaleMigrationLock() {
         check(
             preferences.edit()
