@@ -47,10 +47,19 @@ internal class LegacyRoomMigrationRunner(
             require(snapshot.matches(preflight.batch)) {
                 "Итоговая сверка Room не совпала с исходным снимком."
             }
+            target.verifyDatabaseIntegrity()
             return imported to snapshot
         }
 
-        var store = createStore()
+        var store = try {
+            createStore()
+        } catch (error: Exception) {
+            if (!RoomDatabaseCorruptionClassifier.isCorruption(error)) throw error
+            // Room can fail while opening the database, before the first DAO
+            // call. The verified legacy safety copy still permits a safe rebuild.
+            recreateStoreAfterCorruption(error) ?: throw error
+        }
+
         val (importResult, persisted) = try {
             importAndRead(store)
         } catch (error: Exception) {
