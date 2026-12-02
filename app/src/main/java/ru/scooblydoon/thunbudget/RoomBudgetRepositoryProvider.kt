@@ -91,12 +91,31 @@ internal class RoomBudgetRepositoryProvider(
             cachedRepository?.let { return@withLock it }
 
             val repository = RoomBudgetRepository(databaseFactory())
+            val persistedSnapshot = repository.readSnapshot()
             check(repository.isMigrationComplete()) {
                 "Room пока не готова: миграция исходных данных не подтверждена."
             }
+            check(persistedSnapshot.budgetSettings != null) {
+                "Room пока не готова: настройки бюджета не найдены в импортированном снимке."
+            }
+
+            // Reuse the strict portable-backup validator as the production
+            // readiness audit. This checks every table's structural/domain
+            // invariants and all cross-table references before the repository
+            // is cached or any screen/write adapter can observe it.
+            try {
+                RoomBackupV2Codec.encode(persistedSnapshot, emptyMap())
+            } catch (error: Exception) {
+                throw IllegalStateException(
+                    "Room пока не готова: проверка целостности импортированного снимка не пройдена: " +
+                        (error.message ?: "некорректные данные."),
+                    error
+                )
+            }
+
             val snapshot = repository.readDomainSnapshot()
             check(snapshot.budgetSettings != null) {
-                "Room пока не готова: настройки бюджета не найдены в импортированном снимке."
+                "Room пока не готова: настройки бюджета не прошли проверку доменной модели."
             }
             check(snapshot.migrationMarkers.size == 1) {
                 "Room пока не готова: найдено некорректное состояние маркера миграции."
