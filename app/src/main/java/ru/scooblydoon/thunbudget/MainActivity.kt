@@ -75,7 +75,7 @@ internal data class PeriodIncome(
 
 internal class BudgetStore(
     context: Context,
-    preferencesFileName: String = "thunbudget"
+    private val preferencesFileName: String = "thunbudget"
 ) {
     companion object {
         const val AUTO_REDISTRIBUTION_ENABLED_KEY = "budget_auto_redistribution_enabled"
