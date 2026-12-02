@@ -1310,6 +1310,12 @@ internal class BudgetStore(context: Context) {
     }.getOrDefault(false)
 
     fun resetAllData(): Boolean = runCatching {
+        check(!BudgetStorageBackendSelection.isMigrationLocked(prefs)) {
+            "Сброс временно недоступен во время переноса данных."
+        }
+        check(!prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
+            "Сброс legacy-хранилища запрещён после переключения на Room."
+        }
         val rawFolder = prefs.getString(ExternalBackupSettings.URI_KEY, null)
         if (!rawFolder.isNullOrBlank()) {
             runCatching {
@@ -1319,7 +1325,11 @@ internal class BudgetStore(context: Context) {
                 )
             }
         }
-        check(prefs.edit().clear().commit()) { "Не удалось полностью очистить локальные данные." }
+        val clearEditor = BudgetStorageBackendSelection.preserveBackendSelection(
+            prefs,
+            prefs.edit().clear()
+        )
+        check(clearEditor.commit()) { "Не удалось полностью очистить локальные данные." }
         saveAutomaticBackup()
         BudgetWidgetProvider.refreshAll(appContext)
         true
@@ -1395,7 +1405,16 @@ internal class BudgetStore(context: Context) {
         val externalLastSuccess = prefs.getString(ExternalBackupSettings.LAST_SUCCESS_KEY, null)
         val externalLastError = prefs.getString(ExternalBackupSettings.LAST_ERROR_KEY, null)
         val permissionRequestedOnThisDevice = prefs.getBoolean("payment_notification_permission_requested", false)
-        val editor = prefs.edit().clear()
+        check(!prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
+            "Восстановление legacy-копии запрещено после переключения на Room."
+        }
+        // Keep both installation-local migration flags even though the archive
+        // itself replaces every financial preference. This is essential when
+        // the preflight explicitly restores an older verified backup.
+        val editor = BudgetStorageBackendSelection.preserveBackendSelection(
+            prefs,
+            prefs.edit().clear()
+        )
             .putString("_pre_restore_backup", safetyBackup)
             .putBoolean("payment_notification_permission_requested", permissionRequestedOnThisDevice)
         retainedAutoBackups.forEach { (key, value) -> editor.putString(key, value) }
