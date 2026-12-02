@@ -86,12 +86,40 @@ internal class BudgetStore(context: Context) {
 
     init {
         // Once Room is selected, this object is retained only for device-local
-        // preferences. Never migrate, repair or restore the legacy financial store.
-        val roomSelected = prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)
-        if (!roomSelected) {
-            incomeLedger.migrateLegacyIfNeeded()
-            // Never replace the last good backup with data that fails integrity checks.
-            if (!isCurrentDataValid() && hasAutomaticBackup()) restoreAutomaticBackup()
+        // preferences. Before Room cutover, legacy normalization is allowed only
+        // while no migration lock exists. A concurrent widget/worker constructor
+        // must never migrate or restore SharedPreferences during the Room preflight.
+        if (!prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)) {
+            BudgetStorageBackendSelection.runLegacyStoreInitializationIfAllowed(prefs) {
+                initializeLegacyFinancialStoreBestEffort()
+            }
+        }
+    }
+
+    private fun initializeLegacyFinancialStoreBestEffort() {
+        incomeLedger.migrateLegacyIfNeeded()
+        // Never replace the last good backup with data that fails integrity checks.
+        if (!isCurrentDataValid() && hasAutomaticBackup()) restoreAutomaticBackup()
+    }
+
+    /**
+     * MainActivity invokes this only after installing the durable migration lock
+     * and acquiring the shared financial-write gate. It preserves the legacy
+     * startup repair behavior, but now fails explicitly if the income ledger
+     * cannot be normalized before the source snapshot is fingerprinted.
+     */
+    fun prepareLegacyFinancialStoreForRoomMigration() {
+        BudgetStorageBackendSelection.withLockedLegacyStoreInitialization(prefs) {
+            var migrationCompleted = incomeLedger.migrateLegacyIfNeeded()
+            if (!isCurrentDataValid() && hasAutomaticBackup()) {
+                check(restoreAutomaticBackup()) {
+                    "Не удалось восстановить проверенную резервную копию исходного бюджета."
+                }
+                migrationCompleted = incomeLedger.migrateLegacyIfNeeded()
+            }
+            check(migrationCompleted && prefs.getBoolean(IncomeLedgerRepository.MIGRATION_KEY, false)) {
+                "Не удалось безопасно завершить перенос старого журнала доходов перед миграцией Room."
+            }
         }
     }
 
@@ -1580,18 +1608,6 @@ private fun ThunBudgetApp() {
             }
         }
     }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            val notificationPrefs = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
-            if (!notificationPrefs.getBoolean("payment_notification_permission_requested", false)) {
-                paymentNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        } else {
-            RecurringPaymentNotifications.checkAndReschedule(context)
-        }
-    }
     val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     // Compact spacing is selected from the available window constraints.
@@ -1683,12 +1699,69 @@ private fun ThunBudgetApp() {
                 check(BudgetStorageBackendSelection.isMigrationLocked(storagePreferences)) {
                     "Не установлена блокировка финансовых операций. Перезапусти приложение и повтори перенос."
                 }
-                // The runner creates and verifies a local rollback snapshot before opening Room.
-                // The selector is committed only after the importer has reconciled every table
-                // and the migration marker against the exact source fingerprint.
-                createLegacyRoomMigrationRunner(context.applicationContext, store).migrate()
+                // BudgetStore normally performs this legacy normalization in its constructor.
+                // MainActivity set the durable lock before Compose, so run it explicitly here,
+                // under the shared write gate and before the migration fingerprint is captured.
+                store.prepareLegacyFinancialStoreForRoomMigration()
+
+                // The runner creates and verifies a rollback snapshot before opening Room,
+                // then imports and reconciles every persisted table and the source fingerprint.
+                val migrationOutcome =
+                    createLegacyRoomMigrationRunner(context.applicationContext, store).migrate()
+
+                // Exercise the same production provider used by every Room screen/write adapter
+                // before changing the authoritative-store selector. This forces Room marker,
+                // settings and full domain-mapping validation while legacy remains authoritative.
+                val verifiedRoomSnapshot = RoomBudgetRepositoryProvider
+                    .forContext(context.applicationContext)
+                    .withReadyRepository { repository -> repository.readSnapshot() }
+
+                val migrationSummary = migrationOutcome.summary
+                fun exactMinorUnits(values: Iterable<Long>): Long =
+                    values.fold(0L) { total, value -> Math.addExact(total, value) }
+
+                check(verifiedRoomSnapshot.migrationMarkers.singleOrNull {
+                    it.migrationKey == LegacyRoomMigrationMapper.MIGRATION_KEY
+                }?.sourceFingerprint == migrationOutcome.sourcePreferencesFingerprint) {
+                    "Маркер Room не совпадает с отпечатком проверенного исходного снимка."
+                }
+                check(verifiedRoomSnapshot.budgetSettings != null) {
+                    "В рабочем репозитории Room отсутствуют настройки бюджета."
+                }
+                check(verifiedRoomSnapshot.expenses.size == migrationSummary.expenseCount &&
+                    exactMinorUnits(verifiedRoomSnapshot.expenses.map { it.amountMinorUnits }) ==
+                    migrationSummary.expenseTotalMinorUnits &&
+                    verifiedRoomSnapshot.expenses.groupBy { it.categoryName }
+                        .mapValues { (_, rows) -> exactMinorUnits(rows.map { it.amountMinorUnits }) } ==
+                    migrationSummary.expenseTotalsByCategoryMinorUnits) {
+                    "Проверка расходов через рабочий репозиторий Room не совпала с исходным снимком."
+                }
+                check(verifiedRoomSnapshot.incomeEntries.size == migrationSummary.incomeEntryCount &&
+                    exactMinorUnits(verifiedRoomSnapshot.incomeEntries.map { it.amountMinorUnits }) ==
+                    migrationSummary.incomeTotalMinorUnits &&
+                    verifiedRoomSnapshot.incomeEntries.groupBy { it.periodStartIso to it.periodEndIso }
+                        .mapValues { (_, rows) -> exactMinorUnits(rows.map { it.amountMinorUnits }) } ==
+                    migrationSummary.incomeTotalsByPeriodMinorUnits) {
+                    "Проверка доходов через рабочий репозиторий Room не совпала с исходным снимком."
+                }
+                check(
+                    verifiedRoomSnapshot.categories.size == migrationSummary.categoryCount &&
+                    verifiedRoomSnapshot.periodCategoryPlans.size == migrationSummary.periodCategoryPlanCount &&
+                    verifiedRoomSnapshot.recurringPayments.size == migrationSummary.recurringPaymentCount &&
+                    verifiedRoomSnapshot.recurringPaymentCompletions.size == migrationSummary.recurringPaymentCompletionCount &&
+                    verifiedRoomSnapshot.flexiblePeriods.size == migrationSummary.flexiblePeriodCount &&
+                    verifiedRoomSnapshot.manualCategoryAllocations.size == migrationSummary.manualCategoryAllocationCount &&
+                    verifiedRoomSnapshot.budgetRedistributionTransfers.size == migrationSummary.budgetRedistributionTransferCount &&
+                    exactMinorUnits(verifiedRoomSnapshot.budgetRedistributionTransfers.map { it.amountMinorUnits }) ==
+                    migrationSummary.budgetRedistributionTotalMinorUnits
+                ) {
+                    "Сверка дополнительных таблиц Room не совпала с исходным снимком."
+                }
+
+                // Only now is Room proven readable through the production path;
+                // a failure above leaves the selector on SharedPreferences and the lock in place.
                 check(BudgetStorageBackendSelection.markRoomSelected(storagePreferences)) {
-                    "Данные перенесены, но не удалось зафиксировать переключение на Room. Повтори проверку."
+                    "Данные перенесены и проверены, но не удалось зафиксировать переключение на Room. Повтори проверку."
                 }
             }
             activeBackend = BudgetStorageBackendSelection.Backend.ROOM
@@ -1698,6 +1771,19 @@ private fun ThunBudgetApp() {
             roomMigrationError = error.message ?: "Не удалось безопасно перенести данные в Room."
             screenDataRefreshing = false
             android.util.Log.e("ThunBudget", "Room migration stopped; legacy data was kept intact and cutover was not released.", error)
+        }
+    }
+    LaunchedEffect(roomMigrationReady) {
+        if (!roomMigrationReady) return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val notificationPrefs = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+            if (!notificationPrefs.getBoolean("payment_notification_permission_requested", false)) {
+                paymentNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            RecurringPaymentNotifications.checkAndReschedule(context)
         }
     }
     LaunchedEffect(screenDataReady, automaticBackupDataSource) {
