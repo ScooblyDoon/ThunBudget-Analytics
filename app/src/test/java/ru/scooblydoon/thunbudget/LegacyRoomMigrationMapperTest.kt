@@ -221,7 +221,6 @@ class LegacyRoomMigrationMapperTest {
         val reordered = original.copy(
             expenses = original.expenses.reversed(),
             incomeEntries = original.incomeEntries.reversed(),
-            categories = original.categories.reversed(),
             recurringPayments = original.recurringPayments.reversed(),
             flexiblePeriods = original.flexiblePeriods.reversed(),
             budgetRedistributionTransfers = original.budgetRedistributionTransfers.reversed()
@@ -235,6 +234,24 @@ class LegacyRoomMigrationMapperTest {
             second.budgetRedistributionTransfers.single().id
         )
         assertEquals(64, first.sourceFingerprint.length)
+    }
+
+    @Test
+    fun sourceFingerprintChangesWhenUserVisibleCategoryOrderChanges() {
+        val original = snapshot()
+        val reorderedCategories = original.copy(categories = original.categories.reversed())
+        val reorderedManualSnapshot = original.copy(
+            manualCategoryAllocations = original.manualCategoryAllocations?.reversed()
+        )
+
+        assertNotEquals(
+            LegacyRoomMigrationMapper.map(original).sourceFingerprint,
+            LegacyRoomMigrationMapper.map(reorderedCategories).sourceFingerprint
+        )
+        assertNotEquals(
+            LegacyRoomMigrationMapper.map(original).sourceFingerprint,
+            LegacyRoomMigrationMapper.map(reorderedManualSnapshot).sourceFingerprint
+        )
     }
 
     @Test
