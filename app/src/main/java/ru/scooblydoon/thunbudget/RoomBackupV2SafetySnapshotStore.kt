@@ -45,6 +45,7 @@ internal class RoomBackupV2SafetySnapshotStore(
         private val FILE_NAME_PATTERN =
             Regex("""^room-backup-v2-safety-(\d+)-([0-9a-f-]{36})\.tbsnap$""")
         private val SHA256_PATTERN = Regex("""^[0-9a-f]{64}$""")
+        private val TEMP_FILE_PATTERN = Regex("""^\\.room-backup-v2-[A-Za-z0-9-]+\\.tmp$""")
         const val DEFAULT_MAX_SNAPSHOTS = 5
     }
 
@@ -189,6 +190,37 @@ internal class RoomBackupV2SafetySnapshotStore(
         }
         check(!file.exists()) {
             "Защитная копия Room v2 всё ещё доступна после удаления."
+        }
+    }
+
+    /**
+     * Removes only files owned by this store, including interrupted temporary writes.
+     * Unrelated files in the same directory are left untouched.
+     */
+    fun clear() {
+        if (!directory.exists()) return
+        val files = directory.listFiles()
+            ?: error("Не удалось прочитать каталог защитных копий Room v2.")
+        val ownedFiles = files.filter {
+            FILE_NAME_PATTERN.matches(it.name) || TEMP_FILE_PATTERN.matches(it.name)
+        }
+        ownedFiles.forEach { file ->
+            require(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                "Каталог защитных копий содержит небезопасный файловый объект."
+            }
+            check(Files.deleteIfExists(file.toPath())) {
+                "Не удалось удалить локальную копию Room v2."
+            }
+            check(!file.exists()) {
+                "Локальная копия Room v2 осталась после удаления."
+            }
+        }
+        val remaining = directory.listFiles()
+            ?: error("Не удалось проверить очистку каталога Room v2.")
+        check(remaining.none {
+            FILE_NAME_PATTERN.matches(it.name) || TEMP_FILE_PATTERN.matches(it.name)
+        }) {
+            "Не все локальные копии Room v2 удалось удалить."
         }
     }
 

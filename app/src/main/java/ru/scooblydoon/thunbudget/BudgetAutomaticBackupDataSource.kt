@@ -25,6 +25,11 @@ internal class RoomAutomaticBackupWriter(
         maxSnapshots = 6
     )
 
+    suspend fun clearHistory() = withContext(Dispatchers.IO) {
+        snapshots.clear()
+        Unit
+    }
+
     suspend fun save(repository: RoomBudgetRepository) = withContext(Dispatchers.IO) {
         val coordinator = RoomBackupV2Coordinator(
             repository = repository,

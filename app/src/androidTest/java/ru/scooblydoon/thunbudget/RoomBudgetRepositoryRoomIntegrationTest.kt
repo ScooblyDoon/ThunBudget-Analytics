@@ -1602,6 +1602,195 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         }
     }
 
+    @Test
+    fun roomResetClearsAllBudgetDataPreservesMigrationGateAndReplacesLocalBackupHistory() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, ThunBudgetDatabase::class.java).build()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "room-reset-test-").toFile()
+        val automaticDirectory = root.resolve("automatic")
+        val undoDirectory = root.resolve("undo")
+        val restoreDirectory = root.resolve("restore")
+        val preferencesName = "room-reset-test-preferences"
+        val preferences = context.getSharedPreferences(preferencesName, 0)
+        try {
+            preferences.edit()
+                .putBoolean(RoomBudgetResetDataSource.ROOM_BACKEND_SELECTED_KEY, true)
+                .putString("income", "250000")
+                .putBoolean("dark_theme", true)
+                .commit()
+
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 25_000_000L,
+                    savingsGoalPercent = 35.0,
+                    reportingFirstStartDay = 7,
+                    reportingFirstEndDay = 21,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = true,
+                    analyticsAutoAllocationEnabled = true,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            val repository = RoomBudgetRepository(database)
+            repository.updateDomainSnapshot { current ->
+                current.copy(
+                    expenses = listOf(
+                        Expense(991L, "Покупка", "Пользовательская", 500.0, "2026-11-25")
+                    ),
+                    incomeEntries = listOf(
+                        IncomeEntry(
+                            id = "reset-income",
+                            title = "Зарплата",
+                            amount = 75_000.0,
+                            date = "2026-11-25",
+                            periodStart = "2026-11-24",
+                            periodEnd = "2026-12-08"
+                        )
+                    ),
+                    categories = listOf(BudgetCategory("Пользовательская", 100.0)),
+                    reportingPeriodCategoryPlans = mapOf(
+                        ("2026-11-24" to "2026-12-08") to mapOf("Пользовательская" to 100.0)
+                    ),
+                    recurringPayments = listOf(
+                        RecurringPayment(
+                            id = "reset-rent",
+                            title = "Аренда",
+                            amount = 20_000.0,
+                            category = "Жильё",
+                            dayOfMonth = 10,
+                            active = true,
+                            completedMonths = setOf("2026-11")
+                        )
+                    ),
+                    flexiblePeriods = listOf(
+                        FlexiblePeriodDefinition(
+                            id = "reset-flexible",
+                            name = "Пользовательский период",
+                            start = LocalDate.parse("2026-11-01"),
+                            end = LocalDate.parse("2026-11-15")
+                        )
+                    ),
+                    manualCategoryAllocations = listOf(BudgetCategory("Пользовательская", 100.0)),
+                    budgetRedistributionTransfers = listOf(
+                        AppliedBudgetRedistributionTransfer(
+                            periodStart = LocalDate.parse("2026-11-24"),
+                            periodEnd = LocalDate.parse("2026-12-08"),
+                            fromCategory = "Пользовательская",
+                            toCategory = "Резерв",
+                            amount = 10.0,
+                            proposalFingerprint = "d".repeat(64),
+                            appliedAt = "2026-11-26T12:00:00Z"
+                        )
+                    )
+                )
+            }
+
+            val seeded = repository.readSnapshot()
+            val backupJson = RoomBackupV2Codec.encode(
+                snapshot = seeded,
+                retainedPreferences = mapOf("dark_theme" to true),
+                createdAt = Instant.parse("2026-12-01T10:00:00Z")
+            )
+            val validBackup: (String) -> Boolean = {
+                runCatching { RoomBackupV2Codec.decode(it) }.isSuccess
+            }
+            val automaticStore = RoomBackupV2SafetySnapshotStore(automaticDirectory, validBackup, 6)
+            val undoStore = RoomBackupV2SafetySnapshotStore(undoDirectory, validBackup, 1)
+            val restoreStore = RoomBackupV2SafetySnapshotStore(restoreDirectory, validBackup)
+            automaticStore.save(backupJson, 1_000L)
+            undoStore.save(backupJson, 1_000L)
+            restoreStore.save(backupJson, 1_000L)
+
+            val undoSnapshotAttempts = AtomicInteger(0)
+            val provider = RoomBudgetRepositoryProvider(
+                beforeSuccessfulWrite = { undoSnapshotAttempts.incrementAndGet() },
+                databaseFactory = { database }
+            )
+            val resetSource = RoomBudgetResetDataSource(
+                context = context,
+                provider = provider,
+                automaticBackupDirectory = automaticDirectory,
+                actionUndoDirectory = undoDirectory,
+                restoreSafetyDirectory = restoreDirectory,
+                preferencesFileName = preferencesName,
+                refreshWidgets = {}
+            )
+
+            val reset = resetSource.reset(
+                currentPeriodStart = "2026-11-24",
+                currentPeriodEnd = "2026-12-08",
+                selectedReportingPeriod = 1
+            )
+            assertTrue(reset.cleanupWarnings.toString(), reset.cleanupWarnings.isEmpty())
+            assertEquals(0, undoSnapshotAttempts.get())
+            assertTrue(reset.snapshot.expenses.isEmpty())
+            assertTrue(reset.snapshot.incomeEntries.isEmpty())
+            assertTrue(reset.snapshot.periodIncomes.isEmpty())
+            assertEquals(
+                listOf(
+                    BudgetCategory("Продукты", 25.0),
+                    BudgetCategory("Транспорт", 10.0),
+                    BudgetCategory("Жильё и ЖКХ", 20.0),
+                    BudgetCategory("Кафе и развлечения", 10.0),
+                    BudgetCategory("Покупки", 10.0),
+                    BudgetCategory("Здоровье", 5.0),
+                    BudgetCategory("Накопления", 10.0),
+                    BudgetCategory("Прочее", 10.0)
+                ),
+                reset.snapshot.categories
+            )
+            assertEquals(100_000.0, reset.snapshot.monthlyIncome, 0.001)
+            assertEquals(10.0, reset.snapshot.savingsGoalPercent, 0.001)
+            assertEquals(9, reset.snapshot.reportingFirstStartDay)
+            assertEquals(23, reset.snapshot.reportingFirstEndDay)
+            assertEquals("2026-11-24", reset.snapshot.currentPeriodStart)
+            assertEquals("2026-12-08", reset.snapshot.currentPeriodEnd)
+            assertEquals(1, reset.snapshot.selectedReportingPeriod)
+            assertFalse(reset.snapshot.autoRedistributionEnabled)
+            assertFalse(reset.snapshot.analyticsAutoAllocationEnabled)
+            assertNull(reset.snapshot.manualCategoryAllocations)
+
+            val persisted = provider.withReadyRepository { it.readDomainSnapshot() }
+            assertEquals(seeded.migrationMarkers, persisted.migrationMarkers)
+            assertTrue(persisted.expenses.isEmpty())
+            assertTrue(persisted.incomeEntries.isEmpty())
+            assertTrue(persisted.reportingPeriodCategoryPlans.isEmpty())
+            assertTrue(persisted.recurringPayments.isEmpty())
+            assertTrue(persisted.flexiblePeriods.isEmpty())
+            assertNull(persisted.manualCategoryAllocations)
+            assertTrue(persisted.budgetRedistributionTransfers.isEmpty())
+            assertEquals(10_000_000L, persisted.budgetSettings?.baseIncomeMinorUnits)
+            assertEquals(10.0, persisted.budgetSettings?.savingsGoalPercent ?: -1.0, 0.001)
+
+            assertEquals(0, undoStore.validCount())
+            assertEquals(0, restoreStore.validCount())
+            assertEquals(1, automaticStore.validCount())
+            val cleanBackup = RoomBackupV2Codec.decode(
+                automaticStore.read(requireNotNull(automaticStore.latest()))
+            )
+            assertTrue(cleanBackup.snapshot.expenses.isEmpty())
+            assertTrue(cleanBackup.snapshot.incomeEntries.isEmpty())
+
+            assertEquals(
+                setOf(
+                    RoomBudgetResetDataSource.ROOM_BACKEND_SELECTED_KEY,
+                    RoomActionUndoWriter.RESET_CUTOFF_KEY,
+                    RoomAutomaticBackupWriter.LAST_SUCCESS_KEY
+                ),
+                preferences.all.keys
+            )
+            assertFalse(preferences.contains("income"))
+            assertFalse(preferences.contains("dark_theme"))
+        } finally {
+            database.close()
+            preferences.edit().clear().commit()
+            root.deleteRecursively()
+        }
+    }
+
     private fun migrationMarker() = LegacyMigrationMarkerEntity(
         migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
         sourceFingerprint = "b".repeat(64),

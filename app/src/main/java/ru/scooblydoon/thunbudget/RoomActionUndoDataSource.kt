@@ -40,7 +40,12 @@ internal class RoomActionUndoWriter(
             createdAt = createdAt
         )
         snapshots.save(json, createdAt.toEpochMilli())
-        check(preferences.edit().remove(LAST_ERROR_KEY).commit()) {
+        check(
+            preferences.edit()
+                .remove(LAST_ERROR_KEY)
+                .remove(RESET_CUTOFF_KEY)
+                .commit()
+        ) {
             "Не удалось обновить состояние отмены последнего действия."
         }
         Unit
@@ -48,6 +53,7 @@ internal class RoomActionUndoWriter(
 
     companion object {
         const val LAST_ERROR_KEY = "room_action_undo_last_error"
+        const val RESET_CUTOFF_KEY = "room_action_undo_reset_cutoff_epoch_ms"
     }
 }
 
@@ -83,11 +89,11 @@ internal class RoomActionUndoDataSource(
     )
 
     override suspend fun hasUndo(): Boolean = withContext(Dispatchers.IO) {
-        undoSnapshots.latest() != null
+        latestUsableUndo() != null
     }
 
     override suspend fun undo(): BudgetScreenDataSnapshot? = withContext(Dispatchers.IO) {
-        val undoPoint = undoSnapshots.latest() ?: return@withContext null
+        val undoPoint = latestUsableUndo() ?: return@withContext null
         val json = undoSnapshots.read(undoPoint)
         val payload = RoomBackupV2Codec.decode(json)
 
@@ -120,6 +126,15 @@ internal class RoomActionUndoDataSource(
 
             BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
         }
+    }
+
+    private fun latestUsableUndo(): SavedRoomBackupV2SafetySnapshot? {
+        val latest = undoSnapshots.latest() ?: return null
+        val resetCutoff = preferences.getLong(
+            RoomActionUndoWriter.RESET_CUTOFF_KEY,
+            Long.MIN_VALUE
+        )
+        return latest.takeIf { it.createdAtEpochMillis > resetCutoff }
     }
 
     private fun applyPortablePreferences(restored: Map<String, Any>) {
