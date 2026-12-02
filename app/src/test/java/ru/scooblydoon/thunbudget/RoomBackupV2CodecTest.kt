@@ -69,6 +69,36 @@ class RoomBackupV2CodecTest {
     }
 
     @Test
+    fun capturesOnlyExplicitlySupportedPortablePreferences() {
+        val captured = RoomBackupV2Codec.capturePortablePreferences(
+            mapOf(
+                "dark_theme" to true,
+                "widget_hide_amounts" to false,
+                "dashboard_order" to "[\"period\"]",
+                "assistant_memory_v1" to "{\"schemaVersion\":1}",
+                "payment_notification_permission_requested" to true,
+                "external_backup_tree_uri" to "content://private-folder",
+                "income" to "120000"
+            )
+        )
+
+        assertEquals(
+            mapOf(
+                "dark_theme" to true,
+                "widget_hide_amounts" to false,
+                "dashboard_order" to "[\"period\"]",
+                "assistant_memory_v1" to "{\"schemaVersion\":1}"
+            ),
+            captured
+        )
+        assertEquals(
+            setOf("dark_theme", "widget_hide_amounts", "dashboard_order", "navigation_order",
+                "assistant_memory_v1", "assistant_recognition_aliases_v1"),
+            RoomBackupV2Codec.portablePreferenceKeys()
+        )
+    }
+
+    @Test
     fun rejectsMissingOrInvalidMigrationMarker() {
         val source = sampleSnapshot()
 

@@ -293,6 +293,21 @@ internal object RoomBackupV2Codec {
         settings.selectedReportingPeriod?.let { require(it in -1..1) }
     }
 
+    internal fun capturePortablePreferences(source: Map<String, *>): Map<String, Any> =
+        buildMap {
+            source.forEach { (key, value) ->
+                if (isSupportedPreference(key, value)) {
+                    put(key, requireNotNull(value))
+                }
+            }
+        }
+
+    internal fun portablePreferenceKeys(): Set<String> =
+        stringPreferenceKeys + booleanPreferenceKeys
+
+    internal fun isSupportedPortablePreference(key: String, value: Any?): Boolean =
+        isSupportedPreference(key, value)
+
     private fun isSupportedPreference(key: String, value: Any?): Boolean = when {
         key in stringPreferenceKeys -> value is String
         key in booleanPreferenceKeys -> value is Boolean

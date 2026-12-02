@@ -380,3 +380,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - Automatic redistribution in the Overview now uses the write contract and shares the financial-write mutex with expense, income, recurring-payment and category operations. The calculation, proposal fingerprint and presentation are unchanged.
 - Added SQLite-backed integration coverage for appending a proposal, preventing duplicate application, retaining historical transfers, undoing the proposal and rejecting a repeated undo.
 - The active app still selects SharedPreferences. Room access remains protected by the migration marker gate; Room-specific undo/restore and the rest of the remaining callers must be completed before the production backend can be switched.
+
+
+## 30. Manual backup export/restore contract for v2 (2026-12-02)
+
+- Added a common suspend `BudgetBackupDataSource` contract for manual JSON export and restore.
+- The active SharedPreferences adapter preserves the existing v1 format and executes file/JSON work off the Compose main thread.
+- Added the post-cutover Room adapter: export uses the checksummed Room v2 codec; restore accepts both v2 and legacy v1 archives. The v1 adapter validates and converts the archive to v2 before the Room coordinator performs its verified app-private rollback snapshot and atomic restore transaction.
+- Portable UI preferences are filtered by one explicit allowlist. OS notification permission, selected external-folder URI grants, automatic-backup worker state and internal recovery metadata never enter a Room v2 archive.
+- Wired the Settings manual export/import launchers through the common contract and made UI reconciliation consume one returned screen snapshot. The active adapter remains SharedPreferences until global cutover; Room backup is not enabled for users in this increment.
+- Automatic/external backup workers, automatic backup rotation, previous-restore undo, action Undo and Reset remain separate migration tasks.

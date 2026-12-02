@@ -1583,6 +1583,11 @@ private fun ThunBudgetApp() {
     var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val screenDataSource = remember(store) { SharedPreferencesBudgetScreenDataSource(store) }
+    // Manual backup currently keeps the legacy v1 backend active. The Room adapter
+    // is ready for the cutover once all production callers have migrated.
+    val budgetBackupDataSource = remember(store) {
+        SharedPreferencesBudgetBackupDataSource(store)
+    }
     val flexiblePeriodWriteDataSource = remember(store) {
         SharedPreferencesFlexiblePeriodWriteDataSource(store)
     }
@@ -2952,35 +2957,52 @@ private fun ThunBudgetApp() {
     }
     val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
-            backupMessage = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(store.exportBackup().toByteArray(Charsets.UTF_8)) }
-                    ?: error("Не удалось открыть файл для записи.")
-                "Резервная копия успешно сохранена."
-            }.getOrElse { "Не удалось создать копию: ${it.message ?: "ошибка записи"}" }
+            screenDataScope.launch {
+                backupMessage = runCatching {
+                    val json = budgetBackupDataSource.exportBackup()
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use {
+                            it.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("Не удалось открыть файл для записи.")
+                    }
+                    "Резервная копия успешно сохранена."
+                }.getOrElse { "Не удалось создать копию: ${it.message ?: "ошибка записи"}" }
+            }
         }
     }
     val backupImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            backupMessage = runCatching {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: error("Не удалось прочитать выбранный файл.")
-                check(store.restoreBackup(json)) { "Файл повреждён или имеет неподдерживаемый формат." }
-                income = store.loadIncome()
-                savingsGoal = store.loadSavingsGoal()
-                categories = store.loadCategories()
-                autoRedistributionEnabled = store.loadAutoRedistributionEnabled()
-                redistributionLedger = store.loadBudgetRedistributionLedger()
-                expenses = store.loadExpenses()
-                recurringPayments = store.loadRecurringPayments()
-                periodIncomes = store.loadPeriodIncomes()
-                incomeEntries = store.loadIncomeEntries()
-                flexiblePeriods = store.loadFlexiblePeriods()
-                periodStart = store.loadPeriodStart() ?: periodStart
-                periodEnd = store.loadPeriodEnd() ?: periodEnd
-                selectedPeriod = -1
-                store.saveSelectedPeriod(-1)
-                "Данные успешно восстановлены из резервной копии."
-            }.getOrElse { "Не удалось восстановить данные: ${it.message ?: "ошибка чтения"}" }
+            screenDataScope.launch {
+                backupMessage = runCatching {
+                    val json = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Не удалось прочитать выбранный файл.")
+                    }
+                    val restored = budgetBackupDataSource.restoreBackup(json).snapshot
+                    income = restored.monthlyIncome
+                    savingsGoal = restored.savingsGoalPercent
+                    categories = restored.categories
+                    autoRedistributionEnabled = restored.autoRedistributionEnabled
+                    autoAllocationEnabled = restored.analyticsAutoAllocationEnabled
+                    redistributionLedger = restored.budgetRedistributionTransfers
+                    manualAllocationSnapshot = restored.manualCategoryAllocations ?: restored.categories
+                    expenses = restored.expenses
+                    recurringPayments = restored.recurringPayments
+                    periodIncomes = restored.periodIncomes
+                    incomeEntries = restored.incomeEntries
+                    flexiblePeriods = restored.flexiblePeriods
+                    reportingPeriodCategoryPlans = restored.reportingPeriodCategoryPlans
+                    firstPeriodStartDay = restored.reportingFirstStartDay
+                    firstPeriodEndDay = restored.reportingFirstEndDay
+                    savedPeriodStart = restored.currentPeriodStart
+                    savedPeriodEnd = restored.currentPeriodEnd
+                    selectedPeriod = restored.selectedReportingPeriod ?: -1
+                    restored.currentPeriodStart?.let { periodStart = it }
+                    restored.currentPeriodEnd?.let { periodEnd = it }
+                    screenDataReady = true
+                    "Данные успешно восстановлены из резервной копии."
+                }.getOrElse { "Не удалось восстановить данные: ${it.message ?: "ошибка чтения"}" }
+            }
         }
     }
     // App-wide Material 3 roles are derived from the shared Balance Pro tokens.
