@@ -408,3 +408,13 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - URI grants and worker status remain device-local and are not exported with the financial backup. External file naming, byte-for-byte read-back verification, retention policy and scheduling debounce are unchanged.
 - The cutover flag is not written by this increment. SharedPreferences remains the active production backend until every foreground/background caller and the migration reconciliation gate are ready.
 - Added JVM coverage for default legacy routing and explicit Room routing.
+
+## 33. Internal automatic backup rotation contract (2026-12-02)
+
+- Added BudgetAutomaticBackupDataSource for saving, counting, restoring the latest automatic backup and undoing the latest restore.
+- The SharedPreferences adapter delegates to the existing six-slot, validated v1 rotation and preserves current restore behavior.
+- The Room adapter writes six checksummed schema-v2 snapshots under the app-private room-automatic-backups directory. It does not write financial data into legacy SharedPreferences backup keys.
+- Room automatic restore is performed through the verified Room backup coordinator; before applying the selected archive, a separate app-private pre-restore safety snapshot is created. The previous-restore action applies that safety snapshot through the same verified restore path.
+- The snapshot store now exposes a validated count that skips corrupted/unrelated files. Added JVM coverage for corrupt-file filtering and SQLite-backed instrumentation coverage for rotation, latest restore and restore undo.
+- A common factory resolves the already-defined storage-backend selector. Existing installations remain on SharedPreferences by default. The factory does not activate the Room flag and is not yet substituted into startup or all Room write callers.
+- Remaining integration work is to route post-write Room changes through this automatic snapshot contract and move startup recovery, Undo and Reset entry points behind their respective contracts before the final cutover.

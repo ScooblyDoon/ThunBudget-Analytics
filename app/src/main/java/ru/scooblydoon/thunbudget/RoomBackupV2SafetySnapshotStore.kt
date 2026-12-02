@@ -178,6 +178,23 @@ internal class RoomBackupV2SafetySnapshotStore(
     }
 
     /**
+     * Returns the number of valid snapshots currently retained by this store.
+     * Corrupt, incomplete and unrelated files are ignored.
+     */
+    fun validCount(): Int {
+        val files = directory.listFiles() ?: return 0
+        return files.asSequence()
+            .filter { FILE_NAME_PATTERN.matches(it.name) }
+            .count { file ->
+                runCatching {
+                    val metadata = readMetadata(file)
+                    read(metadata)
+                    true
+                }.getOrDefault(false)
+            }
+    }
+
+    /**
      * Returns the newest valid safety copy. A damaged newer file is skipped;
      * it is never returned as a rollback candidate.
      */

@@ -107,6 +107,17 @@ class RoomBackupV2SafetySnapshotStoreTest {
     }
 
     @Test
+    fun validCountIgnoresCorruptAndUnrelatedFiles() = withTempDirectory { directory ->
+        val store = store(directory)
+        store.save(payload, createdAtEpochMillis = 1000L)
+        val corrupt = store.save(payload, createdAtEpochMillis = 2000L)
+        File(directory, corrupt.fileName).writeText("corrupt")
+        File(directory, "unrelated.tmp").writeText("ignored")
+
+        assertEquals(1, store.validCount())
+    }
+
+    @Test
     fun returnsNullWhenNoValidSafetySnapshotExists() = withTempDirectory { directory ->
         val store = store(directory)
         assertNull(store.latest())
