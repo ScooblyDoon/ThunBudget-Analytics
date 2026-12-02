@@ -9,6 +9,8 @@ import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import java.time.LocalDate
+import java.time.YearMonth
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -215,6 +217,73 @@ class BudgetStorageBackendCutoverStateAndroidTest {
         assertTrue(deleteWarning == null)
         assertTrue(store.loadExpenses().isEmpty())
         assertTrue(store.loadIncomeEntries().isEmpty())
+    }
+
+    @Test
+    fun recurringConfirmationKeepsAnAlreadyRecordedCarryoverExpenseAndIncomeLinked() {
+        val expenseId = 603L
+        val periodStart = "2026-11-24"
+        val periodEnd = "2026-12-08"
+        val transferExpense = Expense(
+            id = expenseId,
+            title = "Перенос остатка",
+            category = "Перенос средств",
+            amount = 100.0,
+            date = periodStart
+        )
+        val carryoverIncome = IncomeEntry(
+            id = "carryover-recurring-603",
+            title = "Перенос остатка",
+            amount = 100.0,
+            date = periodStart,
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            isCarryover = true,
+            linkedExpenseId = expenseId
+        )
+        check(
+            preferences.edit()
+                .putString(
+                    "expenses",
+                    """[{"id":603,"title":"Перенос остатка","category":"Перенос средств","amount":100.0,"date":"2026-11-24"}]"""
+                )
+                .putString("categories", """[{"name":"Перенос средств","percent":0.0}]""")
+                .putString("income", "100000")
+                .putString("savings", "10")
+                .putString("period_incomes", "[]")
+                .putString(
+                    IncomeLedgerRepository.ENTRIES_KEY,
+                    IncomeLedgerRepository(preferences).encodeForPersistence(listOf(carryoverIncome))
+                )
+                .putBoolean(IncomeLedgerRepository.MIGRATION_KEY, true)
+                .commit()
+        )
+        val payment = RecurringPayment(
+            id = "transfer-template-603",
+            title = transferExpense.title,
+            amount = transferExpense.amount,
+            category = transferExpense.category,
+            dayOfMonth = 24
+        )
+        RecurringPaymentStore(context, "budget_storage_cutover_state_test").save(listOf(payment))
+
+        val store = BudgetStore(
+            context,
+            preferencesFileName = "budget_storage_cutover_state_test"
+        )
+        val result = store.confirmRecurringPaymentAtomically(
+            paymentId = payment.id,
+            month = YearMonth.of(2026, 11),
+            expenseId = 9999L,
+            today = LocalDate.parse("2026-11-25")
+        )
+
+        assertEquals(transferExpense, result?.recordedExpense)
+        assertEquals(null, result?.createdExpense)
+        assertEquals(listOf(transferExpense), store.loadExpenses())
+        assertEquals(listOf(carryoverIncome), store.loadIncomeEntries())
+        assertTrue(store.loadRecurringPayments().single().isCompleted(YearMonth.of(2026, 11)))
+        assertEquals(100.0, store.loadPeriodIncomes().single().carryoverAmount, 0.0)
     }
 
     @Test
