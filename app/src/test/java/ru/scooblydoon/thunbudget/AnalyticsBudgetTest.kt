@@ -672,6 +672,54 @@ class AnalyticsBudgetTest {
     }
 
     @Test
+    fun calendarMonthExpensesUseCalendarDatesNotConfiguredReportingCycle() {
+        val today = java.time.LocalDate.parse("2026-12-03")
+        val expenses = listOf(
+            Expense(1L, "Ноябрьская покупка", "Продукты", 100.0, "2026-11-30"),
+            Expense(2L, "Первое декабря", "Продукты", 1000.0, "2026-12-01"),
+            Expense(3L, "Второе декабря", "Продукты", 2000.0, "2026-12-02"),
+            Expense(4L, "Третье декабря", "Транспорт", 3000.0, "2026-12-03"),
+            Expense(5L, "Будущая покупка", "Продукты", 4000.0, "2026-12-04"),
+            Expense(6L, "Перенос остатка", "Перенос средств", 5000.0, "2026-12-02"),
+            Expense(7L, "Январская покупка", "Продукты", 6000.0, "2027-01-01")
+        )
+
+        val december = AnalyticsBudgetCalculator.calendarMonthCashExpenses(
+            expenses, YearMonth.of(2026, 12), today
+        )
+
+        assertEquals(listOf(2L, 3L, 4L), december.map { it.id }.sorted())
+        assertEquals(6000.0, AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
+            expenses, YearMonth.of(2026, 12), today
+        ), 0.001)
+        // The separate reporting-cycle helper still intentionally follows 9–23 / 24–8.
+        assertEquals(0.0, AnalyticsBudgetCalculator.reportingCycleCashExpenseTotal(
+            expenses, YearMonth.of(2026, 12), today, 9, 23
+        ), 0.001)
+    }
+
+    @Test
+    fun completedCalendarMonthsIncludeTheirFullMonthIncludingFebruaryLeapDay() {
+        val today = java.time.LocalDate.parse("2026-03-01")
+        val expenses = listOf(
+            Expense(1L, "Февраль 28", "Продукты", 100.0, "2025-02-28"),
+            Expense(2L, "Февраль 29", "Продукты", 200.0, "2024-02-29"),
+            Expense(3L, "Первое марта", "Продукты", 300.0, "2026-03-01")
+        )
+
+        assertEquals(java.time.LocalDate.parse("2025-02-28"),
+            AnalyticsBudgetCalculator.calendarMonthExpenseEnd(YearMonth.of(2025, 2), today))
+        assertEquals(java.time.LocalDate.parse("2024-02-29"),
+            AnalyticsBudgetCalculator.calendarMonthExpenseEnd(YearMonth.of(2024, 2), today))
+        assertEquals(100.0, AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
+            expenses, YearMonth.of(2025, 2), today
+        ), 0.001)
+        assertEquals(200.0, AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
+            expenses, YearMonth.of(2024, 2), today
+        ), 0.001)
+    }
+
+    @Test
     fun reportingCycleExpenseRangeUsesBothFullPeriodsAndCutsAtToday() {
         val active = AnalyticsBudgetCalculator.reportingCycleExpenseRange(
             java.time.YearMonth.of(2026, 11), java.time.LocalDate.parse("2026-11-27")

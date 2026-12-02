@@ -2512,8 +2512,18 @@ private fun ThunBudgetApp() {
                 (analyticsCycleLedgerAdjustments[name] ?: 0.0)
             ).coerceAtLeast(0.0)
     }
-    // All reporting-month category views use the same two-period plan.
-    val analyticsMonthPlanAmounts = analyticsCyclePlanAmounts
+    // Calendar-month category budgets use only the calendar-day overlap of
+    // each saved reporting-period plan with the selected calendar month.
+    val analyticsMonthPlanAmounts = ReportingPeriodCategoryPlanCalculator.monthlyPlan(
+        currentShares = currentCategoryShares,
+        periodIncomes = periodIncomes,
+        savedPlans = plansForAnalytics,
+        month = analyticsMonth,
+        forecastIncome = calendarMonthIncomeEstimate.forecastIncome,
+        firstStartDay = firstPeriodStartDay,
+        firstEndDay = firstPeriodEndDay,
+        incomeEntries = incomeEntries
+    )
     val totalActualSpent=expenses.filter {
         it.date >= periodStart && it.date <= periodEnd && it.date <= today.toString()
     }.sumOf { it.amount }
@@ -4165,9 +4175,14 @@ private fun ThunBudgetApp() {
                     }
                     item { Divider(); Text("Расходы за выбранный отчётный период",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold) }
                     item {
+                        val periodProposal = ReportingPeriodCalculator.propose(
+                            analyticsPeriodMonth, firstPeriodStartDay, firstPeriodEndDay
+                        )
+                        val firstPeriodLabel = "${periodProposal.first.start.dayOfMonth}–${periodProposal.first.end.dayOfMonth}"
+                        val secondPeriodLabel = "${periodProposal.second.start.dayOfMonth}–${periodProposal.second.end.dayOfMonth}"
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            FilterChip(selected=analyticsPeriodType==0,onClick={analyticsPeriodType=0},label={Text("9–23")})
-                            FilterChip(selected=analyticsPeriodType==1,onClick={analyticsPeriodType=1},label={Text("24–8")})
+                            FilterChip(selected=analyticsPeriodType==0,onClick={analyticsPeriodType=0},label={Text(firstPeriodLabel)})
+                            FilterChip(selected=analyticsPeriodType==1,onClick={analyticsPeriodType=1},label={Text(secondPeriodLabel)})
                         }
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             TextButton(onClick={analyticsPeriodMonth=analyticsPeriodMonth.minusMonths(1)}) { Text("‹") }
@@ -4181,7 +4196,15 @@ private fun ThunBudgetApp() {
                         val pEnd=if(analyticsPeriodType==0) periodProposal.first.end else periodProposal.second.end
                         val visibleEnd=minOf(pEnd,today)
                         val periodTotal=if(visibleEnd.isBefore(pStart)) 0.0 else expenses.filter { it.date>=pStart.toString() && it.date<=visibleEnd.toString() }.sumOf { it.amount }
+                        val periodIncomeTotal = incomeEntries.asSequence()
+                            .filter { it.periodStart == pStart.toString() && it.periodEnd == pEnd.toString() && !it.isCarryover }
+                            .sumOf { it.amount.coerceAtLeast(0.0) }
                         MetricCard("${pStart.format(formatter)} — ${pEnd.format(formatter)} · потрачено",money(periodTotal),Modifier.fillMaxWidth())
+                        Text(
+                            "Получено за период: ${money(periodIncomeTotal)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     item { TextButton(onClick={showPeriodCategories=!showPeriodCategories; persistUiExpanded(context,"period_categories",showPeriodCategories)},modifier=Modifier.fillMaxWidth()) { Text(if(showPeriodCategories) "Скрыть категории ▲" else "Показать категории ▼") } }
                     if(showPeriodCategories) items(categories.filterNot { it.name.equals("Перенос средств", true) },key={ "period-"+it.name }) { cat ->
@@ -4226,22 +4249,30 @@ private fun ThunBudgetApp() {
                             Text(analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale("ru","RU")).withLocale(Locale("ru","RU"))),modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
                             TextButton(onClick={if(analyticsMonth<YearMonth.now()) analyticsMonth=analyticsMonth.plusMonths(1)}) { Text("›") }
                         }
-                        val monthTotal = AnalyticsBudgetCalculator.reportingCycleCashExpenseTotal(
-                            expenses, analyticsMonth, today, firstPeriodStartDay, firstPeriodEndDay
+                        val monthTotal = AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
+                            expenses, analyticsMonth, today
                         )
                         MetricCard("Итого за отчётный месяц",money(monthTotal),Modifier.fillMaxWidth())
                         Text(
-                            "${analyticsCycleExpenseRange.start.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))} — ${analyticsCycleExpenseRange.end.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))}",
+                            "Получено за календарный месяц: ${money(calendarMonthIncomeEstimate.enteredIncome)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "${analyticsMonth.atDay(1).format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))} — ${analyticsMonth.atEndOfMonth().format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     item {
-                        val currentFrom = analyticsCycleExpenseRange.start
-                        val currentTo = analyticsCycleExpenseRange.visibleEnd
-                        val monthCashExpenses = AnalyticsBudgetCalculator.cashExpensesInRange(expenses, currentFrom, currentTo)
-                        val currentTotal = monthCashExpenses.sumOf { it.amount }
-                        val elapsedDays = analyticsCycleExpenseRange.elapsedDays.toLong()
+                        val currentFrom = analyticsMonth.atDay(1)
+                        val currentTo = AnalyticsBudgetCalculator.calendarMonthExpenseEnd(analyticsMonth, today)
+                        val monthCashExpenses = AnalyticsBudgetCalculator.calendarMonthCashExpenses(
+                            expenses, analyticsMonth, today
+                        )
+                        val currentTotal = monthCashExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
+                        val elapsedDays = if (currentTo.isBefore(currentFrom)) 0L else
+                            java.time.temporal.ChronoUnit.DAYS.between(currentFrom, currentTo) + 1L
                         val dailyAverage = if (elapsedDays > 0) currentTotal / elapsedDays else 0.0
                         val topCategory = categories.filterNot { it.name.equals("Перенос средств", true) }.map { cat ->
                             cat.name to monthCashExpenses.filter { it.category == cat.name }.sumOf { it.amount }
@@ -4258,10 +4289,11 @@ private fun ThunBudgetApp() {
                     }
                     item { TextButton(onClick={showMonthCategories=!showMonthCategories; persistUiExpanded(context,"month_categories",showMonthCategories)},modifier=Modifier.fillMaxWidth()) { Text(if(showMonthCategories) "Скрыть категории ▲" else "Показать категории ▼") } }
                     if(showMonthCategories) items(categories.filterNot { it.name.equals("Перенос средств", true) },key={ "month-"+it.name }) { cat ->
-                        val from=analyticsCycleExpenseRange.start
-                        val to=analyticsCycleExpenseRange.visibleEnd
-                        val fact=AnalyticsBudgetCalculator.cashExpensesInRange(expenses, from, to)
-                            .filter { it.category == cat.name }.sumOf { it.amount }
+                        val monthCashExpenses = AnalyticsBudgetCalculator.calendarMonthCashExpenses(
+                            expenses, analyticsMonth, today
+                        )
+                        val fact=monthCashExpenses
+                            .filter { it.category == cat.name }.sumOf { it.amount.coerceAtLeast(0.0) }
                         val plan=analyticsMonthPlanAmounts[cat.name] ?: 0.0
                         Card(colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
                             Row { Text(cat.name,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold); Text(money(fact),fontWeight=FontWeight.Bold) }
