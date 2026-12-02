@@ -1601,6 +1601,10 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         } finally {
             database.close()
         }
+        // JUnit4 requires every @Test method to have a void/Unit return type.
+        // assertThrows returns the captured exception, so keep the enclosing
+        // runBlocking expression explicitly Unit-valued.
+        Unit
     }
 
     @Test
