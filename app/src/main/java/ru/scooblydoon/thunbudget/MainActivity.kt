@@ -1525,6 +1525,10 @@ internal class BudgetStore(
             val end = LocalDate.parse(row.getString("periodEnd"))
             require(!end.isBefore(start) && !date.isBefore(start) && !date.isAfter(end))
         }
+        LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+            expenseRows = migrationJsonObjectRows(data.getString("expenses"), "expenses"),
+            incomeRows = migrationJsonObjectRows(data.optString("income_entries", "[]"), "income_entries")
+        )
         val categoryPlans = JSONArray(data.optString("reporting_period_category_plans_v1", "[]"))
         for (i in 0 until categoryPlans.length()) {
             val row = categoryPlans.getJSONObject(i)
