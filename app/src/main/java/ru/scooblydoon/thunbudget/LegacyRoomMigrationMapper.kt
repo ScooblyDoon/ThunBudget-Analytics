@@ -271,13 +271,14 @@ internal object LegacyRoomMigrationMapper {
     private fun mapCategories(source: List<BudgetCategory>): List<CategoryEntity> {
         require(source.isNotEmpty()) { "В текущем бюджете отсутствуют категории." }
         validateCategoryNamesAndShares(source, "Текущие категории")
-        return source.map {
+        return source.mapIndexed { index, item ->
             CategoryEntity(
-                name = it.name,
-                percent = it.percent,
-                protectedFromRedistribution = it.protectedFromRedistribution
+                name = item.name,
+                percent = item.percent,
+                protectedFromRedistribution = item.protectedFromRedistribution,
+                sortOrder = index
             )
-        }.sortedBy { it.name.lowercase(Locale.ROOT) }
+        }
     }
 
     private fun mapPeriodCategoryPlans(
@@ -361,13 +362,14 @@ internal object LegacyRoomMigrationMapper {
                 "Ручной снимок распределения содержит некорректную категорию или долю."
             }
         }
-        return source.map {
+        return source.mapIndexed { index, item ->
             ManualCategoryAllocationEntity(
-                categoryName = it.name,
-                percent = it.percent,
-                protectedFromRedistribution = it.protectedFromRedistribution
+                categoryName = item.name,
+                percent = item.percent,
+                protectedFromRedistribution = item.protectedFromRedistribution,
+                sortOrder = index
             )
-        }.sortedBy { it.categoryName.lowercase(Locale.ROOT) }
+        }
     }
 
     private fun mapBudgetTransfers(
@@ -512,7 +514,7 @@ internal object LegacyRoomMigrationMapper {
                 )
             }
             categories.forEach {
-                row("category", it.name, java.lang.Double.toHexString(it.percent), it.protectedFromRedistribution?.toString())
+                row("category", it.name, java.lang.Double.toHexString(it.percent), it.protectedFromRedistribution?.toString(), it.sortOrder.toString())
             }
             periodCategoryPlans.forEach {
                 row("period-plan", it.periodStartIso, it.periodEndIso, it.categoryName, java.lang.Double.toHexString(it.percent))
@@ -530,7 +532,7 @@ internal object LegacyRoomMigrationMapper {
                 row("flexible-period", it.id, it.name, it.startDateIso, it.endDateIso)
             }
             manualCategoryAllocations.forEach {
-                row("manual-allocation", it.categoryName, java.lang.Double.toHexString(it.percent), it.protectedFromRedistribution?.toString())
+                row("manual-allocation", it.categoryName, java.lang.Double.toHexString(it.percent), it.protectedFromRedistribution?.toString(), it.sortOrder.toString())
             }
             budgetRedistributionTransfers.forEach {
                 row(
