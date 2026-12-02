@@ -158,6 +158,14 @@
 После обновления обязательна чистая CI-проверка Debug/Release KSP, генерации JSON-схемы, unit-тестов, компиляции SQLite instrumentation tests и проверки установленного release-сертификата. До получения этих результатов экспорт считается включённым в исходниках, но **ещё не подтверждённым успешной сборкой**. Не запускать AutoMigration и не менять версию пользовательской базы до отдельного набора migration regression tests.
  
 
+## 9.1 Generated Room schema baseline (2026-12-02)
+
+- CI run #1130 successfully generated Room schema version 1 for all 11 entities.
+- The generated JSON is committed at `app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/1.json`.
+- The baseline records the actual Room identity hash and indexes/foreign key metadata from the Room compiler; it is not hand-authored.
+- The 398 JVM unit tests in run #1130 passed (0 failures, 0 errors, 0 skipped). CI also compiled Android instrumentation-test sources, but did not yet execute them on an emulator.
+- The Android workflow now checks that the committed schema matches KSP output and runs Room SQLite instrumentation tests on an AOSP API 35 emulator. The first run of this added emulator gate is still pending.
+
 ## 10. Repository layer progress (2026-12-01)
 
 Added `RoomBudgetRepository` as the application-facing persistence boundary.

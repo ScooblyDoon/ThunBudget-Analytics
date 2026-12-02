@@ -37,6 +37,48 @@ jobs:
         run: gradle :app:testDebugUnitTest
       - name: Compile Room SQLite instrumentation tests
         run: gradle :app:compileDebugAndroidTestKotlin
+      - name: Verify committed Room schema export
+        run: |
+          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/1.json"
+          test -s "$SCHEMA"
+          git ls-files --error-unmatch "$SCHEMA"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path("app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/1.json")
+          schema = json.loads(path.read_text(encoding="utf-8"))
+          database = schema["database"]
+          assert database["version"] == 1, database.get("version")
+          entities = {entity["tableName"]: entity for entity in database["entities"]}
+          required = {
+              "expenses", "income_entries", "categories", "period_category_plans",
+              "recurring_payments", "recurring_payment_completions", "flexible_periods",
+              "manual_category_allocations", "budget_redistribution_transfers",
+              "budget_settings", "legacy_migration_markers",
+          }
+          assert set(entities) == required, sorted(entities)
+          for table, field in (
+              ("expenses", "amountMinorUnits"),
+              ("income_entries", "amountMinorUnits"),
+              ("recurring_payments", "amountMinorUnits"),
+              ("budget_redistribution_transfers", "amountMinorUnits"),
+              ("budget_settings", "baseIncomeMinorUnits"),
+          ):
+              columns = {item["columnName"]: item for item in entities[table]["fields"]}
+              assert columns[field]["affinity"] == "INTEGER", (table, field, columns[field])
+          print(f"Validated Room schema v{database['version']}: {len(entities)} tables; monetary values use INTEGER minor units.")
+          PY
+          git diff --exit-code -- "$SCHEMA"
+      - name: Run Room SQLite instrumentation tests on AOSP emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: default
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: gradle :app:connectedDebugAndroidTest
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
