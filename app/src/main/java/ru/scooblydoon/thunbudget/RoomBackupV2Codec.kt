@@ -184,6 +184,21 @@ internal object RoomBackupV2Codec {
                 "Перенос средств не может одновременно быть дополнительным доходом."
             }
         }
+        val expensesById = snapshot.expenses.associateBy { it.id }
+        val linkedExpenseIds = mutableSetOf<Long>()
+        snapshot.incomeEntries.forEach { income ->
+            val linkedExpenseId = income.linkedExpenseId ?: return@forEach
+            require(linkedExpenseIds.add(linkedExpenseId)) {
+                "Один расход не может быть связан с несколькими записями переноса."
+            }
+            val expense = expensesById[linkedExpenseId]
+                ?: throw IllegalArgumentException(
+                    "Для записи переноса «" + income.title + "» не найден связанный расход."
+                )
+            require(expense.amountMinorUnits == income.amountMinorUnits) {
+                "Сумма переноса не совпадает со связанным расходом."
+            }
+        }
 
         requireUnique(
             snapshot.categories.map { it.name.trim().lowercase(Locale.ROOT) },
