@@ -199,6 +199,22 @@ internal object BudgetStorageBackendSelection {
             preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)
 
     /**
+     * Legacy restore/reset paths replace most of the SharedPreferences file.
+     * These two control flags are installation-local state and must survive
+     * those replacements; otherwise a recovery restore can silently unlock
+     * writers in the middle of the Room preflight.
+     */
+    fun preserveBackendSelection(
+        preferences: SharedPreferences,
+        editor: SharedPreferences.Editor
+    ): SharedPreferences.Editor = editor
+        .putBoolean(ROOM_SELECTED_KEY, preferences.getBoolean(ROOM_SELECTED_KEY, false))
+        .putBoolean(
+            ROOM_MIGRATION_IN_PROGRESS_KEY,
+            preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)
+        )
+
+    /**
      * Serializes widget quick-entry mutations against the one-time SharedPreferences-to-Room
      * import. The caller must re-check the selected backend after acquiring this gate.
      */
