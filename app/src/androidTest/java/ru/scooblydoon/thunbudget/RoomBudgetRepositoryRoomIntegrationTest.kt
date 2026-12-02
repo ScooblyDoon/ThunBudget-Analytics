@@ -1815,6 +1815,9 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         assertTrue(legacy.flexiblePeriods is SharedPreferencesFlexiblePeriodWriteDataSource)
         assertTrue(legacy.redistribution is SharedPreferencesBudgetRedistributionWriteDataSource)
         assertTrue(legacy.backup is SharedPreferencesBudgetBackupDataSource)
+        assertTrue(legacy.automaticBackup is SharedPreferencesBudgetAutomaticBackupDataSource)
+        assertTrue(legacy.reset is SharedPreferencesBudgetResetDataSource)
+        assertTrue(legacy.periodSettings is SharedPreferencesBudgetPeriodSettingsDataSource)
         assertTrue(legacy.actionUndo is SharedPreferencesBudgetActionUndoDataSource)
         assertNull(legacy.roomProvider)
 
@@ -1831,6 +1834,9 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         assertTrue(room.flexiblePeriods is RoomFlexiblePeriodWriteDataSource)
         assertTrue(room.redistribution is RoomBudgetRedistributionWriteDataSource)
         assertTrue(room.backup is RoomBudgetBackupDataSource)
+        assertTrue(room.automaticBackup is RoomBudgetAutomaticBackupDataSource)
+        assertTrue(room.reset is RoomBudgetResetDataSource)
+        assertTrue(room.periodSettings is RoomBudgetPeriodSettingsDataSource)
         assertTrue(room.actionUndo is RoomActionUndoDataSource)
         assertNotNull(room.roomProvider)
     }

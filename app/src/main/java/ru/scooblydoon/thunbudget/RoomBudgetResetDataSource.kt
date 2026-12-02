@@ -15,9 +15,9 @@ import java.time.LocalDate
  * separately because the Room transaction may already have committed.
  */
 internal data class RoomBudgetResetResult(
-    val snapshot: BudgetScreenDataSnapshot,
-    val cleanupWarnings: List<String>
-)
+    override val snapshot: BudgetScreenDataSnapshot,
+    override val cleanupWarnings: List<String>
+) : BudgetResetOutcome
 
 /**
  * Room reset adapter for the post-cutover app.
@@ -36,7 +36,7 @@ internal class RoomBudgetResetDataSource(
     restoreSafetyDirectory: File = File(context.applicationContext.filesDir, "room-backup-v2-safety"),
     preferencesFileName: String = "thunbudget",
     private val refreshWidgets: (() -> Unit)? = null
-) {
+) : BudgetResetDataSource {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(preferencesFileName, Context.MODE_PRIVATE)
     private val automaticBackupWriter = RoomAutomaticBackupWriter(
@@ -54,7 +54,7 @@ internal class RoomBudgetResetDataSource(
         isValidBackup = { json -> runCatching { RoomBackupV2Codec.decode(json) }.isSuccess }
     )
 
-    suspend fun reset(
+    override suspend fun reset(
         currentPeriodStart: String,
         currentPeriodEnd: String,
         selectedReportingPeriod: Int

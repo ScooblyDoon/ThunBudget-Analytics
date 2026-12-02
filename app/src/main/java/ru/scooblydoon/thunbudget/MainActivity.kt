@@ -390,6 +390,23 @@ internal class BudgetStore(context: Context) {
         require(period in -1..1)
         check(prefs.edit().putInt("selected_reporting_period", period).commit())
     }
+    fun savePeriodSelection(selectedPeriod: Int, start: String, end: String) {
+        require(selectedPeriod in -1..1)
+        val parsedStart = LocalDate.parse(start)
+        val parsedEnd = LocalDate.parse(end)
+        require(!parsedEnd.isBefore(parsedStart)) {
+            "Окончание отчётного периода раньше его начала."
+        }
+        check(
+            prefs.edit()
+                .putInt("selected_reporting_period", selectedPeriod)
+                .putString("period_start", parsedStart.toString())
+                .putString("period_end", parsedEnd.toString())
+                .commit()
+        ) { "Не удалось сохранить выбранный отчётный период." }
+        saveAutomaticBackup()
+        BudgetWidgetProvider.refreshAll(appContext)
+    }
     fun savePeriod(start:String,end:String) { prefs.edit().putString("period_start",start).putString("period_end",end).commit(); saveAutomaticBackup() }
     fun loadFirstPeriodStartDay(): Int = (prefs.getString("reporting_first_start_day", "9")?.toIntOrNull() ?: 9).coerceIn(1, 31)
     fun loadFirstPeriodEndDay(): Int = (prefs.getString("reporting_first_end_day", "23")?.toIntOrNull() ?: 23).coerceIn(1, 31)
@@ -1589,6 +1606,9 @@ private fun ThunBudgetApp() {
     }
     val screenDataSource = mainDataSources.screen
     val budgetBackupDataSource = mainDataSources.backup
+    val automaticBackupDataSource = mainDataSources.automaticBackup
+    val budgetResetDataSource = mainDataSources.reset
+    val periodSettingsDataSource = mainDataSources.periodSettings
     val actionUndoDataSource = mainDataSources.actionUndo
     val flexiblePeriodWriteDataSource = mainDataSources.flexiblePeriods
     val flexiblePeriodWriteMutex = remember { Mutex() }
@@ -1661,6 +1681,16 @@ private fun ThunBudgetApp() {
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var hasAutomaticBackup by remember { mutableStateOf(false) }
+    var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
+    LaunchedEffect(showSettings, automaticBackupDataSource) {
+        if (showSettings) {
+            runCatching { automaticBackupDataSource.hasAutomaticBackup() }
+                .onSuccess { hasAutomaticBackup = it }
+            runCatching { automaticBackupDataSource.hasPreviousRestoreBackup() }
+                .onSuccess { hasPreviousRestoreBackup = it }
+        }
+    }
     var darkTheme by remember { mutableStateOf(store.loadDarkTheme()) }
     SideEffect {
         (context as? Activity)?.window?.let { window ->
@@ -4755,7 +4785,7 @@ private fun ThunBudgetApp() {
             saveExpenseCollection(expenses.filterNot { it.id==selected.id }); selectedExpense=null
         })
     }
-    if(showSettings) SettingsDialog(income,savingsGoal,categories,periodStart,periodEnd,darkTheme=darkTheme,onThemeChange={ darkTheme=it; store.saveDarkTheme(it) },onRequestReset={showResetConfirmation=true},hasPreviousRestoreBackup=store.hasPreviousRestoreBackup(),hasAutomaticBackup=store.hasAutomaticBackup(),externalBackupFolder=externalBackupFolder,externalBackupLastSuccess=store.externalBackupLastSuccess(),externalBackupLastError=store.externalBackupLastError(),onChooseExternalFolder={ externalBackupFolderLauncher.launch(null) },onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },onClearExternalFolder={
+    if(showSettings) SettingsDialog(income,savingsGoal,categories,periodStart,periodEnd,darkTheme=darkTheme,onThemeChange={ darkTheme=it; store.saveDarkTheme(it) },onRequestReset={showResetConfirmation=true},hasPreviousRestoreBackup=hasPreviousRestoreBackup,hasAutomaticBackup=hasAutomaticBackup,externalBackupFolder=externalBackupFolder,externalBackupLastSuccess=store.externalBackupLastSuccess(),externalBackupLastError=store.externalBackupLastError(),onChooseExternalFolder={ externalBackupFolderLauncher.launch(null) },onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },onClearExternalFolder={
         externalBackupFolder?.let { raw -> runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         store.setExternalBackupFolder(null)
         externalBackupFolder=null
@@ -4770,15 +4800,28 @@ private fun ThunBudgetApp() {
         )
     },onRestoreAutomatic={
         screenDataScope.launch {
-            val restored = withContext(Dispatchers.IO) { store.restoreAutomaticBackup() }
-            if (restored) {
-                val snapshot = screenDataSource.load()
-                applyScreenDataSnapshot(snapshot, restorePeriodSelection = true)
-                selectedPeriod = -1
-                withContext(Dispatchers.IO) { store.saveSelectedPeriod(-1) }
-                backupMessage = "Автоматическая резервная копия восстановлена."
-            } else {
-                backupMessage = "Не удалось восстановить автоматическую копию."
+            try {
+                val restored = automaticBackupDataSource.restoreAutomaticBackup()
+                if (restored != null) {
+                    val periodSnapshot = restored.snapshot
+                    val periodStartToKeep = periodSnapshot.currentPeriodStart ?: periodStart
+                    val periodEndToKeep = periodSnapshot.currentPeriodEnd ?: periodEnd
+                    val snapshot = periodSettingsDataSource.saveSelection(
+                        selectedPeriod = -1,
+                        periodStart = periodStartToKeep,
+                        periodEnd = periodEndToKeep
+                    )
+                    applyScreenDataSnapshot(snapshot, restorePeriodSelection = true)
+                    canUndo = actionUndoDataSource.hasUndo()
+                    backupMessage = "Автоматическая резервная копия восстановлена."
+                } else {
+                    backupMessage = "Не удалось восстановить автоматическую копию."
+                }
+                hasAutomaticBackup = automaticBackupDataSource.hasAutomaticBackup()
+                hasPreviousRestoreBackup = automaticBackupDataSource.hasPreviousRestoreBackup()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                backupMessage = error.message ?: "Не удалось восстановить автоматическую копию."
             }
             showSettings = false
         }
@@ -4786,15 +4829,28 @@ private fun ThunBudgetApp() {
         backupExportLauncher.launch("ThunBudget-backup-${LocalDate.now()}.json")
     },onRestore={showSettings=false;showRestoreConfirmation=true},onRestorePrevious={
         screenDataScope.launch {
-            val restored = withContext(Dispatchers.IO) { store.restorePreviousBackup() }
-            if (restored) {
-                val snapshot = screenDataSource.load()
-                applyScreenDataSnapshot(snapshot, restorePeriodSelection = true)
-                selectedPeriod = -1
-                withContext(Dispatchers.IO) { store.saveSelectedPeriod(-1) }
-                backupMessage = "Предыдущее состояние данных восстановлено."
-            } else {
-                backupMessage = "Не удалось восстановить предыдущую копию."
+            try {
+                val restored = automaticBackupDataSource.restorePreviousBackup()
+                if (restored != null) {
+                    val periodSnapshot = restored.snapshot
+                    val periodStartToKeep = periodSnapshot.currentPeriodStart ?: periodStart
+                    val periodEndToKeep = periodSnapshot.currentPeriodEnd ?: periodEnd
+                    val snapshot = periodSettingsDataSource.saveSelection(
+                        selectedPeriod = -1,
+                        periodStart = periodStartToKeep,
+                        periodEnd = periodEndToKeep
+                    )
+                    applyScreenDataSnapshot(snapshot, restorePeriodSelection = true)
+                    canUndo = actionUndoDataSource.hasUndo()
+                    backupMessage = "Предыдущее состояние данных восстановлено."
+                } else {
+                    backupMessage = "Не удалось восстановить предыдущую копию."
+                }
+                hasAutomaticBackup = automaticBackupDataSource.hasAutomaticBackup()
+                hasPreviousRestoreBackup = automaticBackupDataSource.hasPreviousRestoreBackup()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                backupMessage = error.message ?: "Не удалось восстановить предыдущую копию."
             }
             showSettings = false
         }
@@ -4822,14 +4878,10 @@ private fun ThunBudgetApp() {
             Button(onClick={
                 showResetConfirmation = false
                 screenDataScope.launch {
-                    val reset = withContext(Dispatchers.IO) { store.resetAllData() }
-                    if (reset) {
-                        val snapshot = screenDataSource.load()
-                        applyScreenDataSnapshot(snapshot)
-
+                    try {
                         val resetToday = LocalDate.now()
-                        val resetFirstStartDay = snapshot.reportingFirstStartDay
-                        val resetFirstEndDay = snapshot.reportingFirstEndDay
+                        val resetFirstStartDay = 9
+                        val resetFirstEndDay = 23
                         val resetBaseMonth = YearMonth.from(
                             if (resetToday.dayOfMonth < resetFirstStartDay) resetToday.minusMonths(1) else resetToday
                         )
@@ -4859,29 +4911,43 @@ private fun ThunBudgetApp() {
                             resetFirstEnd.toString()
                         }
 
-                        selectedPeriod = resetSelectedPeriod
-                        periodStart = resetPeriodStart
-                        periodEnd = resetPeriodEnd
-                        withContext(Dispatchers.IO) {
-                            store.saveSelectedPeriod(resetSelectedPeriod)
-                            store.savePeriod(resetPeriodStart, resetPeriodEnd)
+                        val result = budgetResetDataSource.reset(
+                            currentPeriodStart = resetPeriodStart,
+                            currentPeriodEnd = resetPeriodEnd,
+                            selectedReportingPeriod = resetSelectedPeriod
+                        )
+                        if (result != null) {
+                            applyScreenDataSnapshot(result.snapshot, restorePeriodSelection = true)
+                            canUndo = actionUndoDataSource.hasUndo()
+                            selectedExpense = null
+                            selectedIncomeEntry = null
+                            selectedCategory = null
+                            historyQuery = ""
+                            historyCategoryFilter = "Все категории"
+                            historyYearFilter = "Все годы"
+                            historyMonthNumberFilter = "Все месяцы"
+                            historyDayFilter = "Все числа"
+                            historyFromDate = ""
+                            historyToDate = ""
+                            amountLimit = 100000f
+                            darkTheme = withContext(Dispatchers.IO) { store.loadDarkTheme() }
+                            externalBackupFolder = null
+                            tab = 0
+                            hasAutomaticBackup = automaticBackupDataSource.hasAutomaticBackup()
+                            hasPreviousRestoreBackup = automaticBackupDataSource.hasPreviousRestoreBackup()
+                            backupMessage = buildString {
+                                append("Все данные приложения сброшены. Можно начать новый бюджет.")
+                                if (result.cleanupWarnings.isNotEmpty()) {
+                                    append("\n\nПредупреждения:\n")
+                                    append(result.cleanupWarnings.joinToString("\n"))
+                                }
+                            }
+                        } else {
+                            backupMessage = "Не удалось выполнить полный сброс. Данные не были очищены полностью."
                         }
-                        selectedExpense = null
-                        selectedCategory = null
-                        historyQuery = ""
-                        historyCategoryFilter = "Все категории"
-                        historyYearFilter = "Все годы"
-                        historyMonthNumberFilter = "Все месяцы"
-                        historyDayFilter = "Все числа"
-                        historyFromDate = ""
-                        historyToDate = ""
-                        amountLimit = 100000f
-                        darkTheme = withContext(Dispatchers.IO) { store.loadDarkTheme() }
-                        externalBackupFolder = null
-                        tab = 0
-                        backupMessage = "Все данные приложения сброшены. Можно начать новый бюджет."
-                    } else {
-                        backupMessage = "Не удалось выполнить полный сброс. Данные не были очищены полностью."
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        backupMessage = error.message ?: "Не удалось выполнить полный сброс."
                     }
                     showSettings = false
                 }

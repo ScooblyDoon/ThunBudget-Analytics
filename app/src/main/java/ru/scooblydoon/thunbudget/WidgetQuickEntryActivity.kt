@@ -145,8 +145,6 @@ private fun WidgetQuickEntryScreen(
     }
     var categories by remember { mutableStateOf(emptyList<BudgetCategory>()) }
     val categoryNames = remember(categories) { categories.map { it.name } }
-    var reportingFirstStartDay by remember { mutableStateOf(9) }
-    var reportingFirstEndDay by remember { mutableStateOf(23) }
     var dataLoaded by remember { mutableStateOf(false) }
     var dataLoadError by remember { mutableStateOf<String?>(null) }
     val screenScope = rememberCoroutineScope()
@@ -188,8 +186,6 @@ private fun WidgetQuickEntryScreen(
             categories = snapshot.categories.filterNot {
                 it.name.equals("Перенос средств", ignoreCase = true)
             }
-            reportingFirstStartDay = snapshot.reportingFirstStartDay
-            reportingFirstEndDay = snapshot.reportingFirstEndDay
             category = categories.firstOrNull()?.name ?: "Продукты"
         } catch (error: Exception) {
             if (error is CancellationException) throw error

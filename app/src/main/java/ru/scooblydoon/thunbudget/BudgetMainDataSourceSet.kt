@@ -17,6 +17,9 @@ internal data class BudgetMainDataSourceSet(
     val flexiblePeriods: FlexiblePeriodWriteDataSource,
     val redistribution: BudgetRedistributionWriteDataSource,
     val backup: BudgetBackupDataSource,
+    val automaticBackup: BudgetAutomaticBackupDataSource,
+    val reset: BudgetResetDataSource,
+    val periodSettings: BudgetPeriodSettingsDataSource,
     val actionUndo: BudgetActionUndoDataSource,
     val roomProvider: RoomBudgetRepositoryProvider?
 )
@@ -50,6 +53,9 @@ internal object BudgetMainDataSourceSetFactory {
                     flexiblePeriods = SharedPreferencesFlexiblePeriodWriteDataSource(legacyStore),
                     redistribution = SharedPreferencesBudgetRedistributionWriteDataSource(legacyStore),
                     backup = SharedPreferencesBudgetBackupDataSource(legacyStore),
+                    automaticBackup = SharedPreferencesBudgetAutomaticBackupDataSource(legacyStore),
+                    reset = SharedPreferencesBudgetResetDataSource(legacyStore),
+                    periodSettings = SharedPreferencesBudgetPeriodSettingsDataSource(legacyStore),
                     actionUndo = SharedPreferencesBudgetActionUndoDataSource(legacyStore),
                     roomProvider = null
                 )
@@ -67,6 +73,9 @@ internal object BudgetMainDataSourceSetFactory {
                     flexiblePeriods = RoomFlexiblePeriodWriteDataSource(provider),
                     redistribution = RoomBudgetRedistributionWriteDataSource(provider),
                     backup = RoomBudgetBackupDataSource(appContext, provider),
+                    automaticBackup = RoomBudgetAutomaticBackupDataSource(appContext, provider),
+                    reset = RoomBudgetResetDataSource(appContext, provider),
+                    periodSettings = RoomBudgetPeriodSettingsDataSource(provider),
                     actionUndo = RoomActionUndoDataSource(appContext, provider),
                     roomProvider = provider
                 )
