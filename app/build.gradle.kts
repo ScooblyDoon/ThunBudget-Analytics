@@ -46,6 +46,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { animationsDisabled = true }
+
+    // MigrationTestHelper reads the versioned Room schemas from androidTest assets.
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
 }
 
 kotlin {
