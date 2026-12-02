@@ -125,13 +125,9 @@ jobs:
           disable-animations: true
           script: |
             adb logcat -c
-            set +e
-            gradle :app:connectedDebugAndroidTest --stacktrace
-            test_status=$?
-            mkdir -p app/build/room-instrumentation-diagnostics
-            adb logcat -d -v threadtime > app/build/room-instrumentation-diagnostics/logcat.txt 2>&1 || true
-            adb shell dumpsys activity instrumentation > app/build/room-instrumentation-diagnostics/instrumentation.txt 2>&1 || true
-            exit "$test_status"
+            # The emulator runner executes each script line in its own shell.
+            # Keep Gradle's exit code and diagnostic collection in one shell process.
+            bash -c 'set +e; gradle :app:connectedDebugAndroidTest --stacktrace; test_status=$?; mkdir -p app/build/room-instrumentation-diagnostics; adb logcat -d -v threadtime > app/build/room-instrumentation-diagnostics/logcat.txt 2>&1 || true; adb shell dumpsys activity instrumentation > app/build/room-instrumentation-diagnostics/instrumentation.txt 2>&1 || true; exit "$test_status"'
       - name: Upload Room instrumentation diagnostics
         if: always()
         uses: actions/upload-artifact@v4
