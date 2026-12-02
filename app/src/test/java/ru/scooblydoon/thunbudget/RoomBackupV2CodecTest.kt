@@ -190,6 +190,36 @@ class RoomBackupV2CodecTest {
     }
 
     @Test
+    fun rejectsCarryoverLinksWithMissingExpenseMismatchedAmountOrDuplicateTarget() {
+        val source = sampleSnapshot()
+        val linkedIncome = source.incomeEntries.single()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(incomeEntries = listOf(linkedIncome.copy(linkedExpenseId = 999L))),
+                emptyMap()
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(incomeEntries = listOf(linkedIncome.copy(amountMinorUnits = 12_344L))),
+                emptyMap()
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBackupV2Codec.encode(
+                source.copy(
+                    incomeEntries = listOf(
+                        linkedIncome,
+                        linkedIncome.copy(id = "income-duplicate-link")
+                    )
+                ),
+                emptyMap()
+            )
+        }
+    }
+
+    @Test
     fun rejectsDanglingRecurringPaymentCompletion() {
         val source = sampleSnapshot().copy(
             recurringPaymentCompletions = listOf(
@@ -219,7 +249,7 @@ class RoomBackupV2CodecTest {
             IncomeEntryEntity(
                 id = "income-1",
                 title = "Перенос средств",
-                amountMinorUnits = 5_000L,
+                amountMinorUnits = 12_345L,
                 dateIso = "2026-12-01",
                 periodStartIso = "2026-11-24",
                 periodEndIso = "2026-12-08",
