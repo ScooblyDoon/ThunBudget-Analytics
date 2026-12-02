@@ -1722,8 +1722,8 @@ private fun ThunBudgetApp() {
 
                 check(verifiedRoomSnapshot.migrationMarkers.singleOrNull {
                     it.migrationKey == LegacyRoomMigrationMapper.MIGRATION_KEY
-                }?.sourceFingerprint == migrationOutcome.sourcePreferencesFingerprint) {
-                    "Маркер Room не совпадает с отпечатком проверенного исходного снимка."
+                }?.sourceFingerprint == migrationOutcome.targetDataFingerprint) {
+                    "Маркер Room не совпадает с отпечатком нормализованных целевых данных."
                 }
                 check(verifiedRoomSnapshot.budgetSettings != null) {
                     "В рабочем репозитории Room отсутствуют настройки бюджета."
