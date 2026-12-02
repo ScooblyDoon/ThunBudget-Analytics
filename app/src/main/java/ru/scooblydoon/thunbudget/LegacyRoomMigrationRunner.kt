@@ -60,6 +60,7 @@ internal class LegacyRoomMigrationRunner(
             importResult = importResult,
             safetySnapshot = preflight.safetySnapshot,
             sourcePreferencesFingerprint = preflight.sourcePreferencesFingerprint,
+            targetDataFingerprint = preflight.batch.sourceFingerprint,
             completedAtEpochMillis = marker.completedAtEpochMillis,
             summary = preflight.batch.summary
         )
@@ -77,7 +78,10 @@ internal class LegacyRoomMigrationRunner(
 internal data class LegacyRoomMigrationOutcome(
     val importResult: LegacyRoomMigrationImportResult,
     val safetySnapshot: SavedLegacyRoomSafetySnapshot,
+    /** Hash of the raw, backup-covered SharedPreferences source before conversion. */
     val sourcePreferencesFingerprint: String,
+    /** Hash of normalized Room target rows; this is the value stored in the Room migration marker. */
+    val targetDataFingerprint: String,
     val completedAtEpochMillis: Long,
     val summary: LegacyRoomMigrationSummary
 )
