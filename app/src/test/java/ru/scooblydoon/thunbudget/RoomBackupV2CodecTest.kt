@@ -34,6 +34,8 @@ class RoomBackupV2CodecTest {
     fun preservesLongMinorUnitValuesBeyondDoubleIntegerPrecision() {
         val largeAmount = 9_007_199_254_740_993L
         val source = sampleSnapshot().copy(
+            // This test isolates a standalone expense amount; remove the sample
+            // carryover row so no unrelated cross-table link is left dangling.
             expenses = listOf(
                 ExpenseEntity(
                     id = 1L,
@@ -42,7 +44,8 @@ class RoomBackupV2CodecTest {
                     amountMinorUnits = largeAmount,
                     dateIso = "2026-12-01"
                 )
-            )
+            ),
+            incomeEntries = emptyList()
         )
 
         val restored = RoomBackupV2Codec.decode(RoomBackupV2Codec.encode(source, emptyMap()))
