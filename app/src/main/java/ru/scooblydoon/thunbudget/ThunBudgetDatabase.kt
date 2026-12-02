@@ -1,6 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -9,6 +10,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Upsert
 import androidx.room.Query
 
@@ -65,7 +68,8 @@ data class IncomeEntryEntity(
 data class CategoryEntity(
     @PrimaryKey val name: String,
     val percent: Double,
-    val protectedFromRedistribution: Boolean?
+    val protectedFromRedistribution: Boolean?,
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0
 )
 
 /** Historical category percentages are frozen for each reporting period. */
@@ -131,7 +135,8 @@ data class FlexiblePeriodEntity(
 data class ManualCategoryAllocationEntity(
     @PrimaryKey val categoryName: String,
     val percent: Double,
-    val protectedFromRedistribution: Boolean?
+    val protectedFromRedistribution: Boolean?,
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0
 )
 
 /**
@@ -254,7 +259,7 @@ interface CategoryDao {
     @Query("DELETE FROM categories")
     suspend fun clear()
 
-    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
+    @Query("SELECT * FROM categories ORDER BY sortOrder, name COLLATE NOCASE")
     suspend fun getAll(): List<CategoryEntity>
 
     @Query("SELECT * FROM categories WHERE name = :name LIMIT 1")
@@ -359,7 +364,7 @@ interface FlexiblePeriodDao {
 
 @Dao
 interface ManualCategoryAllocationDao {
-    @Query("SELECT * FROM manual_category_allocations ORDER BY categoryName COLLATE NOCASE")
+    @Query("SELECT * FROM manual_category_allocations ORDER BY sortOrder, categoryName COLLATE NOCASE")
     suspend fun getAll(): List<ManualCategoryAllocationEntity>
 
     @Upsert
@@ -435,7 +440,7 @@ interface LegacyMigrationMarkerDao {
         BudgetSettingsEntity::class,
         LegacyMigrationMarkerEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class ThunBudgetDatabase : RoomDatabase() {
@@ -454,6 +459,44 @@ abstract class ThunBudgetDatabase : RoomDatabase() {
     companion object {
         const val DATABASE_NAME = "thunbudget.db"
 
+        /**
+         * Adds deterministic display positions without rewriting financial data.
+         * Databases created by Room v1 displayed categories alphabetically, so
+         * that order becomes the compatibility baseline for an existing v1 file.
+         */
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE `categories` ADD COLUMN `sortOrder` INTEGER NOT NULL DEFAULT 0"
+                )
+                database.execSQL(
+                    """UPDATE `categories`
+                       SET `sortOrder` = (
+                           SELECT COUNT(*) FROM `categories` AS `preceding`
+                           WHERE `preceding`.`name` COLLATE NOCASE < `categories`.`name` COLLATE NOCASE
+                              OR (
+                                  `preceding`.`name` COLLATE NOCASE = `categories`.`name` COLLATE NOCASE
+                                  AND `preceding`.`name` < `categories`.`name`
+                              )
+                       )"""
+                )
+                database.execSQL(
+                    "ALTER TABLE `manual_category_allocations` ADD COLUMN `sortOrder` INTEGER NOT NULL DEFAULT 0"
+                )
+                database.execSQL(
+                    """UPDATE `manual_category_allocations`
+                       SET `sortOrder` = (
+                           SELECT COUNT(*) FROM `manual_category_allocations` AS `preceding`
+                           WHERE `preceding`.`categoryName` COLLATE NOCASE < `manual_category_allocations`.`categoryName` COLLATE NOCASE
+                              OR (
+                                  `preceding`.`categoryName` COLLATE NOCASE = `manual_category_allocations`.`categoryName` COLLATE NOCASE
+                                  AND `preceding`.`categoryName` < `manual_category_allocations`.`categoryName`
+                              )
+                       )"""
+                )
+            }
+        }
+
         @Volatile
         private var instance: ThunBudgetDatabase? = null
 
@@ -468,7 +511,7 @@ abstract class ThunBudgetDatabase : RoomDatabase() {
                     context.applicationContext,
                     ThunBudgetDatabase::class.java,
                     DATABASE_NAME
-                ).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
             }
     }
 }
