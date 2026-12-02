@@ -299,8 +299,31 @@ internal class BudgetStore(
         )
         val current = incomeLedger.load()
         require(current.none { it.id == entry.id })
+        var updatedExpenses: List<Expense>? = null
+        if (linkedExpenseId != null) {
+            require(isCarryover && !isAdditional) {
+                "Связанный расход может быть указан только для переноса."
+            }
+            require(current.none { it.linkedExpenseId == linkedExpenseId }) {
+                "Расход уже связан с другой записью переноса."
+            }
+            val currentExpenses = loadExpenses()
+            require(currentExpenses.any { it.id == linkedExpenseId }) {
+                "Связанный расход для переноса не найден."
+            }
+            updatedExpenses = currentExpenses.map {
+                if (it.id == linkedExpenseId) it.copy(amount = amount) else it
+            }
+        }
         prepareUndoSnapshot()
-        commitIncomeState(current + entry)
+        commitIncomeState(current + entry, updatedExpenses)
+    }
+
+    private fun requireUniqueCarryoverExpenseLinks(entries: List<IncomeEntry>) {
+        val linkedIds = entries.mapNotNull { it.linkedExpenseId }
+        require(linkedIds.distinct().size == linkedIds.size) {
+            "Один расход не может быть связан с несколькими записями переноса."
+        }
     }
 
     fun addCarryoverAtomically(
@@ -331,17 +354,30 @@ internal class BudgetStore(
             requireCanonicalIncomeJournal()
             val currentEntries = incomeLedger.load()
             require(currentEntries.any { it.id == entry.id }) { "Запись дохода не найдена." }
+            val original = currentEntries.single { it.id == entry.id }
             val updatedEntries = currentEntries.map { if (it.id == entry.id) entry else it }
-            var updatedExpenses: List<Expense>? = null
-            if (entry.isCarryover && entry.linkedExpenseId != null) {
-                val currentExpenses = loadExpenses()
-                require(currentExpenses.any { it.id == entry.linkedExpenseId }) {
+            requireUniqueCarryoverExpenseLinks(updatedEntries)
+            var currentExpenses = loadExpenses()
+            val oldLinkedId = original.linkedExpenseId
+            val newLinkedId = entry.linkedExpenseId
+
+            if (oldLinkedId != null && oldLinkedId != newLinkedId &&
+                updatedEntries.none { it.linkedExpenseId == oldLinkedId }
+            ) {
+                currentExpenses = currentExpenses.filterNot { it.id == oldLinkedId }
+            }
+            if (newLinkedId != null) {
+                require(entry.isCarryover && !entry.isAdditional) {
+                    "Связанный расход может быть указан только для переноса."
+                }
+                require(currentExpenses.any { it.id == newLinkedId }) {
                     "Связанный расход переноса не найден."
                 }
-                updatedExpenses = currentExpenses.map {
-                    if (it.id == entry.linkedExpenseId) it.copy(amount = entry.amount) else it
+                currentExpenses = currentExpenses.map {
+                    if (it.id == newLinkedId) it.copy(amount = entry.amount) else it
                 }
             }
+            val updatedExpenses = currentExpenses.takeIf { it != loadExpenses() }
             prepareUndoSnapshot()
             commitIncomeState(updatedEntries, updatedExpenses)
         }
@@ -381,46 +417,34 @@ internal class BudgetStore(
         linkedExpenseId: Long? = null,
         isAdditional: Boolean = false
     ) {
-        incomeLedger.add(
-            title, amount, LocalDate.parse(date), LocalDate.parse(start), LocalDate.parse(end),
+        val backupWarning = addIncomeEntryAtomically(
+            title, amount, date, start, end,
             isCarryover, linkedExpenseId, isAdditional
         )
-        writeLegacyIncomeMirror()
-        saveAutomaticBackup()
+        check(backupWarning == null) {
+            backupWarning ?: "Не удалось сохранить автоматическую резервную копию."
+        }
     }
 
     fun setPeriodIncomeTotal(start: String, end: String, amount: Double) {
-        val updatedEntries = IncomeLedgerRules.replacePrimaryIncome(
-            incomeLedger.load(), start, end, amount
-        )
-        check(incomeLedger.save(updatedEntries)) { "Не удалось обновить доход за период." }
-        writeLegacyIncomeMirror()
-        saveAutomaticBackup()
+        val backupWarning = setPeriodIncomeTotalAtomically(start, end, amount)
+        check(backupWarning == null) {
+            backupWarning ?: "Не удалось сохранить автоматическую резервную копию."
+        }
     }
 
     fun updateIncomeEntry(entry: IncomeEntry) {
-        check(incomeLedger.update(entry)) { "Не удалось изменить доход." }
-        if (entry.isCarryover && entry.linkedExpenseId != null) {
-            val currentExpenses = loadExpenses()
-            val index = currentExpenses.indexOfFirst { it.id == entry.linkedExpenseId }
-            if (index >= 0) {
-                val updatedExpenses = currentExpenses.toMutableList()
-                updatedExpenses[index] = updatedExpenses[index].copy(amount = entry.amount)
-                saveExpenses(updatedExpenses)
-            }
+        val backupWarning = updateIncomeEntryAtomically(entry)
+        check(backupWarning == null) {
+            backupWarning ?: "Не удалось сохранить автоматическую резервную копию."
         }
-        writeLegacyIncomeMirror()
-        saveAutomaticBackup()
     }
 
     fun deleteIncomeEntry(id: String) {
-        val entry = incomeLedger.load().firstOrNull { it.id == id }
-        check(incomeLedger.delete(id)) { "Не удалось удалить доход." }
-        if (entry?.isCarryover == true && entry.linkedExpenseId != null) {
-            saveExpenses(loadExpenses().filterNot { it.id == entry.linkedExpenseId })
+        val backupWarning = deleteIncomeEntryAtomically(id)
+        check(backupWarning == null) {
+            backupWarning ?: "Не удалось сохранить автоматическую резервную копию."
         }
-        writeLegacyIncomeMirror()
-        saveAutomaticBackup()
     }
 
     fun savePeriodIncomes(items: List<PeriodIncome>) {
