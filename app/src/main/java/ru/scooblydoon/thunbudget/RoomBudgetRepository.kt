@@ -1125,9 +1125,14 @@ internal object RoomBudgetDomainMapper {
         require(items.sumOf { it.percent } <= 100.0001) {
             "Сумма долей категорий превышает 100%."
         }
-        return items.map {
-            CategoryEntity(it.name, it.percent, it.protectedFromRedistribution)
-        }.sortedBy { it.name.lowercase(Locale.ROOT) }
+        return items.mapIndexed { index, item ->
+            CategoryEntity(
+                name = item.name,
+                percent = item.percent,
+                protectedFromRedistribution = item.protectedFromRedistribution,
+                sortOrder = index
+            )
+        }
     }
 
     fun toDomainCategories(items: List<CategoryEntity>): List<BudgetCategory> =
@@ -1246,9 +1251,14 @@ internal object RoomBudgetDomainMapper {
         require(items.all { it.percent.isFinite() && it.percent in 0.0..100.0 }) {
             "Ручной снимок распределения содержит некорректную долю."
         }
-        return items.map {
-            ManualCategoryAllocationEntity(it.name, it.percent, it.protectedFromRedistribution)
-        }.sortedBy { it.categoryName.lowercase(Locale.ROOT) }
+        return items.mapIndexed { index, item ->
+            ManualCategoryAllocationEntity(
+                categoryName = item.name,
+                percent = item.percent,
+                protectedFromRedistribution = item.protectedFromRedistribution,
+                sortOrder = index
+            )
+        }
     }
 
     fun toDomainManualAllocations(
