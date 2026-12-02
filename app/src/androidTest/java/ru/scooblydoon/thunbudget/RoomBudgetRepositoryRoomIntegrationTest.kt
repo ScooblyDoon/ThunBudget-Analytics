@@ -1449,10 +1449,11 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             assertEquals(1 + proposal.transfers.size, applied.size)
             assertTrue(applied.contains(preserved))
             assertTrue(applied.any { it.proposalFingerprint == proposal.fingerprint })
+            val storedLedger = repository.readSnapshot().budgetRedistributionTransfers
+            assertEquals(applied.size, storedLedger.size)
             assertEquals(
-                2,
-                repository.readSnapshot().budgetRedistributionTransfers.size
-                    .let { if (proposal.transfers.size == 1) it else 1 + proposal.transfers.size }
+                applied.sumOf { (it.amount * 100.0).toLong() },
+                storedLedger.sumOf { it.amountMinorUnits }
             )
 
             assertThrows(IllegalStateException::class.java) {
