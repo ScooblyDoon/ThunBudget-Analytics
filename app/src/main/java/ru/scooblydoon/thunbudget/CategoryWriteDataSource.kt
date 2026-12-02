@@ -104,7 +104,7 @@ internal class RoomCategoryWriteDataSource(
         budgetSettings: BudgetSettingsMutation?,
         preserveExactShares: Boolean,
         expenseCollectionOverride: List<Expense>?
-    ): CategoryWriteResult = provider.withReadyRepository { repository ->
+    ): CategoryWriteResult = provider.withWriteRepository { repository ->
         val snapshot = repository.saveCategoryConfiguration(
             items = categories,
             renamedNames = renamedNames,

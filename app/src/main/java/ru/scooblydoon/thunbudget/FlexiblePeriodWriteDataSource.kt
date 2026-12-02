@@ -34,7 +34,7 @@ internal class RoomFlexiblePeriodWriteDataSource(
         periods: List<FlexiblePeriodDefinition>
     ): List<FlexiblePeriodDefinition> {
         val normalized = FlexiblePeriodRules.validateSequence(periods)
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             repository.replaceFlexiblePeriods(normalized)
         }
         return normalized

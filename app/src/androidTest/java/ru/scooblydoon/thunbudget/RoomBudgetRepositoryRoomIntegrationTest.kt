@@ -1375,6 +1375,65 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun providerCreatesAutomaticBackupOnlyAfterAChangedWriteCommits() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, ThunBudgetDatabase::class.java).build()
+        val backupSnapshots = mutableListOf<RoomBudgetSnapshot>()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 1_000_000L,
+                    savingsGoalPercent = 0.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            val provider = RoomBudgetRepositoryProvider(
+                afterSuccessfulWrite = { repository -> backupSnapshots += repository.readSnapshot() },
+                databaseFactory = { database }
+            )
+
+            provider.withReadyRepository { repository ->
+                assertTrue(repository.readSnapshot().expenses.isEmpty())
+            }
+            assertTrue(backupSnapshots.isEmpty())
+
+            val oneExpense = listOf(Expense(1001L, "Тестовый расход", "Продукты", 12.50, "2026-12-02"))
+            provider.withWriteRepository { repository -> repository.replaceExpenses(oneExpense) }
+            assertEquals(1, backupSnapshots.size)
+            assertEquals(1001L, backupSnapshots.single().expenses.single().id)
+
+            provider.withWriteRepository { repository -> repository.replaceExpenses(oneExpense) }
+            assertEquals(1, backupSnapshots.size)
+
+            val rejected = runCatching {
+                provider.withWriteRepository { repository ->
+                    repository.replaceExpenses(
+                        listOf(
+                            Expense(1002L, "Повтор", "Продукты", 5.0, "2026-12-02"),
+                            Expense(1002L, "Повтор 2", "Продукты", 6.0, "2026-12-02")
+                        )
+                    )
+                }
+            }
+            assertTrue(rejected.isFailure)
+            assertEquals(1, backupSnapshots.size)
+            assertEquals(1001L, provider.withReadyRepository { it.readSnapshot() }.expenses.single().id)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun budgetRedistributionApplyAndUndoUseAtomicVerifiedRoomWrites() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(

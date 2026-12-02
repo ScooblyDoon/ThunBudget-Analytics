@@ -1,6 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -22,10 +23,13 @@ import kotlinx.coroutines.withContext
  */
 internal class RoomBudgetRepositoryProvider(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val afterSuccessfulWrite: suspend (RoomBudgetRepository) -> Unit = {},
+    private val onAutomaticBackupFailure: (Throwable) -> Unit = {},
     // Keep the factory last so Kotlin trailing-lambda calls bind to this function parameter.
     private val databaseFactory: () -> ThunBudgetDatabase
 ) {
     private val mutex = Mutex()
+    private val writeMutex = Mutex()
     @Volatile
     private var cachedRepository: RoomBudgetRepository? = null
 
@@ -34,6 +38,32 @@ internal class RoomBudgetRepositoryProvider(
     ): T = withContext(ioDispatcher) {
         val repository = getOrOpenVerifiedRepository()
         operation(repository)
+    }
+
+    /**
+     * Serializes a Room mutation and writes a verified automatic backup only
+     * when the persisted Room snapshot actually changes. Backup failure never
+     * reclassifies an already-committed financial write as failed.
+     */
+    suspend fun <T> withWriteRepository(
+        operation: suspend (RoomBudgetRepository) -> T
+    ): T = withContext(ioDispatcher) {
+        val repository = getOrOpenVerifiedRepository()
+        writeMutex.withLock {
+            val before = repository.readSnapshot()
+            val result = operation(repository)
+            val after = repository.readSnapshot()
+            if (after != before) {
+                try {
+                    afterSuccessfulWrite(repository)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    runCatching { onAutomaticBackupFailure(error) }
+                }
+            }
+            result
+        }
     }
 
     private suspend fun getOrOpenVerifiedRepository(): RoomBudgetRepository {
@@ -61,10 +91,19 @@ internal class RoomBudgetRepositoryProvider(
     companion object {
         fun forContext(context: Context): RoomBudgetRepositoryProvider {
             val appContext = context.applicationContext
+            val automaticBackupWriter = RoomAutomaticBackupWriter(appContext)
             return RoomBudgetRepositoryProvider(
-                databaseFactory = {
-                    ThunBudgetDatabase.getInstance(appContext)
-                }
+                afterSuccessfulWrite = { repository -> automaticBackupWriter.save(repository) },
+                onAutomaticBackupFailure = { error ->
+                    appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(
+                            RoomAutomaticBackupWriter.LAST_ERROR_KEY,
+                            error.message ?: "Не удалось создать автоматическую копию Room."
+                        )
+                        .commit()
+                },
+                databaseFactory = { ThunBudgetDatabase.getInstance(appContext) }
             )
         }
     }

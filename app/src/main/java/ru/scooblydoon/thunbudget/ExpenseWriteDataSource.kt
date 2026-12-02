@@ -29,7 +29,7 @@ internal class RoomExpenseWriteDataSource(
     private val provider: RoomBudgetRepositoryProvider
 ) : ExpenseWriteDataSource {
     override suspend fun save(items: List<Expense>): BudgetScreenDataSnapshot =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             repository.replaceExpenses(items)
             BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
         }

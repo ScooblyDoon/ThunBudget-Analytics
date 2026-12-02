@@ -53,7 +53,7 @@ internal class RoomRecurringPaymentWriteDataSource(
     private val provider: RoomBudgetRepositoryProvider
 ) : RecurringPaymentWriteDataSource {
     override suspend fun saveTemplates(items: List<RecurringPayment>): List<RecurringPayment> =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             repository.replaceRecurringPayments(items)
             repository.readDomainSnapshot().recurringPayments
         }
@@ -64,7 +64,7 @@ internal class RoomRecurringPaymentWriteDataSource(
         expenseId: Long,
         today: LocalDate
     ): RecurringPaymentWriteConfirmationResult? =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             repository.confirmRecurringPayment(paymentId, month, expenseId, today)?.let { result ->
                 RecurringPaymentWriteConfirmationResult(
                     createdExpense = result.expense,

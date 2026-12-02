@@ -418,3 +418,12 @@ Added BudgetScreenDataSource and BudgetScreenDataSnapshot as the common read con
 - The snapshot store now exposes a validated count that skips corrupted/unrelated files. Added JVM coverage for corrupt-file filtering and SQLite-backed instrumentation coverage for rotation, latest restore and restore undo.
 - A common factory resolves the already-defined storage-backend selector. Existing installations remain on SharedPreferences by default. The factory does not activate the Room flag and is not yet substituted into startup or all Room write callers.
 - Remaining integration work is to route post-write Room changes through this automatic snapshot contract and move startup recovery, Undo and Reset entry points behind their respective contracts before the final cutover.
+
+## 34. Automatic Room backup after successful financial writes (2026-12-02)
+
+- Added the withWriteRepository operation to the verified Room provider. It serializes Room writes, captures the persisted snapshot before and after the operation, and rotates an automatic backup only when the persisted state actually changes.
+- Routed the Room expense, income/carryover, category/settings, recurring-payment, flexible-period, redistribution and restore adapters through this write path. Read-only repository consumers remain on withReadyRepository.
+- The production provider now writes a checksummed schema-v2 archive to the same six-entry app-private rotation used by the Room automatic-backup data source. It reads portable preferences from the device-local allowlist and does not put financial records into SharedPreferences.
+- A backup failure is recorded separately in device-local status preferences and does not turn an already committed financial write into a reported transaction failure.
+- Added SQLite-backed integration coverage: reads do not rotate a backup, a changed write does, an identical replacement does not create a duplicate, and a rejected write does not rotate.
+- The backend selector remains off by default. This completes post-write automatic backup wiring for the Room data-source contracts but does not yet switch MainActivity, widget, startup recovery, Undo or Reset to Room.

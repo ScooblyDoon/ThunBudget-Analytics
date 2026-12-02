@@ -72,7 +72,7 @@ internal class RoomBudgetBackupDataSource(
     fun hasPreviousRestoreBackup(): Boolean = safetyStore().latest() != null
 
     suspend fun restorePreviousBackup(): BudgetBackupRestoreResult =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             val restored = coordinator(repository).restoreLatestSafetyBackup().restored
             applyPortablePreferences(preferences, restored.retainedPreferences)
             BudgetBackupRestoreResult(
@@ -81,7 +81,7 @@ internal class RoomBudgetBackupDataSource(
         }
 
     override suspend fun exportBackup(): String =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             coordinator(repository).exportBackup()
         }
 

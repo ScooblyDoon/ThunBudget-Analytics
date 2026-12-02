@@ -85,7 +85,7 @@ internal class RoomIncomeWriteDataSource(
         start: String,
         end: String,
         isAdditional: Boolean
-    ): IncomeWriteResult = provider.withReadyRepository { repository ->
+    ): IncomeWriteResult = provider.withWriteRepository { repository ->
         repository.addIncomeEntry(
             IncomeEntry(
                 id = java.util.UUID.randomUUID().toString(),
@@ -101,13 +101,13 @@ internal class RoomIncomeWriteDataSource(
     }
 
     override suspend fun update(entry: IncomeEntry): IncomeWriteResult =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             check(repository.updateIncomeEntry(entry)) { "Запись дохода не найдена." }
             result(repository)
         }
 
     override suspend fun delete(id: String): IncomeWriteResult =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             check(repository.deleteIncomeEntry(id)) { "Запись дохода не найдена." }
             result(repository)
         }
@@ -116,13 +116,13 @@ internal class RoomIncomeWriteDataSource(
         start: String,
         end: String,
         amount: Double
-    ): IncomeWriteResult = provider.withReadyRepository { repository ->
+    ): IncomeWriteResult = provider.withWriteRepository { repository ->
         repository.setPeriodIncomeTotal(start, end, amount)
         result(repository)
     }
 
     override suspend fun addCarryover(expense: Expense, entry: IncomeEntry): IncomeWriteResult =
-        provider.withReadyRepository { repository ->
+        provider.withWriteRepository { repository ->
             repository.addCarryover(expense, entry)
             result(repository)
         }

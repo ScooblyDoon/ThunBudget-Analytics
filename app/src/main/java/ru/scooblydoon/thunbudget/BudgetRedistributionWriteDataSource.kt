@@ -51,7 +51,7 @@ internal class RoomBudgetRedistributionWriteDataSource(
     override suspend fun apply(
         proposal: BudgetRedistributionProposal,
         appliedAt: String
-    ): BudgetRedistributionWriteResult = provider.withReadyRepository { repository ->
+    ): BudgetRedistributionWriteResult = provider.withWriteRepository { repository ->
         repository.applyBudgetRedistribution(proposal, appliedAt)
         BudgetRedistributionWriteResult(
             snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
@@ -60,7 +60,7 @@ internal class RoomBudgetRedistributionWriteDataSource(
 
     override suspend fun removeProposal(
         fingerprint: String
-    ): BudgetRedistributionWriteResult = provider.withReadyRepository { repository ->
+    ): BudgetRedistributionWriteResult = provider.withWriteRepository { repository ->
         repository.removeBudgetRedistributionProposal(fingerprint)
         BudgetRedistributionWriteResult(
             snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())

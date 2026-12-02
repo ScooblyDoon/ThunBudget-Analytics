@@ -6,6 +6,46 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 
+/**
+ * Post-commit writer installed by the production Room provider. It writes the
+ * same six-snapshot v2 archive rotation exposed by the automatic-backup
+ * settings contract, but accepts the already-open repository so it does not
+ * recursively enter the provider while the write gate is held.
+ */
+internal class RoomAutomaticBackupWriter(context: Context) {
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+    private val snapshots = RoomBackupV2SafetySnapshotStore(
+        directory = File(appContext.filesDir, "room-automatic-backups"),
+        isValidBackup = { json -> runCatching { RoomBackupV2Codec.decode(json) }.isSuccess },
+        maxSnapshots = 6
+    )
+
+    suspend fun save(repository: RoomBudgetRepository) = withContext(Dispatchers.IO) {
+        val coordinator = RoomBackupV2Coordinator(
+            repository = repository,
+            safetyStore = snapshots,
+            currentPortablePreferences = {
+                RoomBackupV2Codec.capturePortablePreferences(preferences.all)
+            }
+        )
+        val json = coordinator.exportBackup()
+        snapshots.save(json, Instant.now().toEpochMilli())
+        check(
+            preferences.edit()
+                .putString(LAST_SUCCESS_KEY, Instant.now().toString())
+                .remove(LAST_ERROR_KEY)
+                .commit()
+        ) { "Не удалось сохранить статус автоматической копии Room." }
+        Unit
+    }
+
+    companion object {
+        const val LAST_SUCCESS_KEY = "room_automatic_backup_last_success"
+        const val LAST_ERROR_KEY = "room_automatic_backup_last_error"
+    }
+}
+
 internal interface BudgetAutomaticBackupDataSource {
     suspend fun saveAutomaticBackup()
     suspend fun automaticBackupCount(): Int
