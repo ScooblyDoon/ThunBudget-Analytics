@@ -1278,11 +1278,24 @@ internal class BudgetStore(
         return a.toString()
     }
 
-    fun saveExpenses(items: List<Expense>) {
-        val encoded = encodeExpensesForPersistence(items)
-        check(prefs.edit().putString("expenses",encoded).commit()) { "Не удалось сохранить расходы." }
-        saveAutomaticBackup()
-    }
+    fun saveExpenses(items: List<Expense>) =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            requireCanonicalIncomeJournal()
+            // Keep the legacy store's linked carryover semantics identical to
+            // RoomBudgetRepository.replaceExpenses(): an edited transfer expense
+            // updates its income mirror; removing that expense removes its linked
+            // carryover row. Both ledgers and the period summary commit atomically.
+            val expensesById = items.associateBy { it.id }
+            val reconciledIncome = incomeLedger.load().mapNotNull { entry ->
+                val linkedExpenseId = entry.linkedExpenseId ?: return@mapNotNull entry
+                val linkedExpense = expensesById[linkedExpenseId] ?: return@mapNotNull null
+                entry.copy(amount = linkedExpense.amount)
+            }
+            val backupWarning = commitIncomeState(reconciledIncome, items)
+            check(backupWarning == null) {
+                backupWarning ?: "Не удалось сохранить автоматическую резервную копию."
+            }
+        }
 
     fun prepareUndoSnapshot() {
         val stringKeys = listOf(
