@@ -80,6 +80,17 @@ class WidgetQuickEntryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val budgetPreferences = applicationContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        if (BudgetStorageBackendSelection.isMigrationLocked(budgetPreferences)) {
+            Toast.makeText(
+                this,
+                "Перенос данных бюджета выполняется. Быстрый ввод временно недоступен.",
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
+
         window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.attributes = window.attributes.apply { dimAmount = 0.46f }
@@ -296,53 +307,63 @@ private fun WidgetQuickEntryScreen(
                 saving = true
                 screenScope.launch {
                     try {
-                        // Read the latest state immediately before writing so a stale widget
-                        // dialog cannot overwrite expenses added from the main screen.
-                        val latestSnapshot = mainDataSources.screen.load()
-                        if (kind == QuickEntryKind.EXPENSE) {
-                            val selectedCategory = latestSnapshot.categories.firstOrNull {
-                                it.name.equals(category, ignoreCase = true) &&
-                                    !it.name.equals("Перенос средств", ignoreCase = true)
-                            } ?: error("Выбранная категория больше не существует. Обнови список категорий.")
-
-                            val currentExpenses = latestSnapshot.expenses
-                            val nextId = max(
-                                System.currentTimeMillis(),
-                                (currentExpenses.maxOfOrNull { it.id } ?: 0L) + 1L
-                            )
-                            val updatedExpenses = (
-                                currentExpenses + Expense(
-                                    id = nextId,
-                                    title = title.trim(),
-                                    category = selectedCategory.name,
-                                    amount = parsedAmount,
-                                    date = parsedDate.toString()
-                                )
-                            ).sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
-
-                            // The legacy expense adapter does not create its own undo point.
-                            // Room's provider creates one transactionally before a changed write.
-                            if (mainDataSources.backend ==
-                                BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES
-                            ) {
-                                withContext(Dispatchers.IO) { store.prepareUndoSnapshot() }
+                        BudgetStorageBackendSelection.withFinancialStoreWriteGate {
+                            val currentPreferences = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+                            check(!BudgetStorageBackendSelection.isMigrationLocked(currentPreferences)) {
+                                "Перенос данных бюджета уже начался. Повтори ввод после его завершения."
                             }
-                            mainDataSources.expenses.save(updatedExpenses)
-                        } else {
-                            val period = ReportingPeriodCalculator.periodFor(
-                                parsedDate,
-                                latestSnapshot.reportingFirstStartDay,
-                                latestSnapshot.reportingFirstEndDay
+                            val selectedBackend = BudgetStorageBackendSelection.resolve(
+                                currentPreferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)
                             )
-                            // The income adapter owns its undo/atomicity semantics on both backends.
-                            mainDataSources.income.add(
-                                title = title.trim(),
-                                amount = parsedAmount,
-                                date = parsedDate.toString(),
-                                start = period.start.toString(),
-                                end = period.end.toString(),
-                                isAdditional = true
-                            )
+                            check(selectedBackend == mainDataSources.backend) {
+                                "Хранилище бюджета изменилось во время ввода. Закрой и заново открой быстрый ввод."
+                            }
+
+                            // Re-read under the shared gate so this quick-entry write either
+                            // completes before the migration snapshot or is rejected after cutover.
+                            val latestSnapshot = mainDataSources.screen.load()
+                            if (kind == QuickEntryKind.EXPENSE) {
+                                val selectedCategory = latestSnapshot.categories.firstOrNull {
+                                    it.name.equals(category, ignoreCase = true) &&
+                                        !it.name.equals("Перенос средств", ignoreCase = true)
+                                } ?: error("Выбранная категория больше не существует. Обнови список категорий.")
+
+                                val currentExpenses = latestSnapshot.expenses
+                                val nextId = max(
+                                    System.currentTimeMillis(),
+                                    (currentExpenses.maxOfOrNull { it.id } ?: 0L) + 1L
+                                )
+                                val updatedExpenses = (
+                                    currentExpenses + Expense(
+                                        id = nextId,
+                                        title = title.trim(),
+                                        category = selectedCategory.name,
+                                        amount = parsedAmount,
+                                        date = parsedDate.toString()
+                                    )
+                                ).sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
+
+                                if (mainDataSources.backend ==
+                                    BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES
+                                ) {
+                                    withContext(Dispatchers.IO) { store.prepareUndoSnapshot() }
+                                }
+                                mainDataSources.expenses.save(updatedExpenses)
+                            } else {
+                                val period = ReportingPeriodCalculator.periodFor(
+                                    parsedDate,
+                                    latestSnapshot.reportingFirstStartDay,
+                                    latestSnapshot.reportingFirstEndDay
+                                )
+                                mainDataSources.income.add(
+                                    title = title.trim(),
+                                    amount = parsedAmount,
+                                    date = parsedDate.toString(),
+                                    start = period.start.toString(),
+                                    end = period.end.toString(),
+                                    isAdditional = true
+                                )
+                            }
                         }
 
                         BudgetWidgetProvider.refreshAll(context.applicationContext)

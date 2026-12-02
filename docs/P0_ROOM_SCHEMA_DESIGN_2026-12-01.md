@@ -166,6 +166,12 @@
 - The 398 JVM unit tests in run #1130 passed (0 failures, 0 errors, 0 skipped). CI also compiled Android instrumentation-test sources, but did not yet execute them on an emulator.
 - The Android workflow now checks that the committed schema matches KSP output and runs Room SQLite instrumentation tests on an AOSP API 35 emulator. The first run of this added emulator gate is still pending.
 
+## 9.2 First-start cutover gate (2026-12-02)
+
+The application now establishes a durable migration-in-progress flag in `MainActivity.onCreate` before the budget UI is exposed. The first-start import runs under a process-wide financial-store write gate. The gate is shared with the widget quick-entry activity so its legacy write either finishes before the migration snapshot or is rejected after cutover. The Room-selected flag and removal of the in-progress flag are committed in one SharedPreferences editor transaction, only after the migration runner has verified the imported snapshot and marker. An interrupted or failed migration keeps the lock and can be retried; it does not silently revert to a potentially stale legacy writer. The legacy data and the app-private safety snapshot are retained.
+
+The widget quick-entry screen checks the lock when opening and checks the selected backend again under the shared gate immediately before writing. A stale dialog cannot write to SharedPreferences after Room has become authoritative.
+
 ## 10. Repository layer progress (2026-12-01)
 
 Added `RoomBudgetRepository` as the application-facing persistence boundary.
@@ -178,7 +184,7 @@ Added `RoomBudgetRepository` as the application-facing persistence boundary.
 - Blocks normal repository reads/writes until the single verified `shared_preferences_to_room_v1` migration marker exists.
 - Adds JVM mapper tests and SQLite-backed instrumentation tests. CI now compiles Android instrumentation test sources; actual execution on a device remains deferred until the migration is complete, as planned.
 
-**Not yet switched:** `BudgetStore`, widget, assistant, analytics, recurring-payment notifications, Excel import/export and screens still use the legacy SharedPreferences/JSON paths. The repository is intentionally not called by app startup. Running the importer before all write paths are migrated or shadow-synchronized would let the two stores diverge.
+**Current cutover state:** primary financial screens and write adapters are backend-routed; the first-start runner is now wired behind a blocking gate, and the widget quick-entry writer is serialized against migration. Assistant memory and device/UI preferences remain local SharedPreferences by design. Before release, the new emulator test gate must pass and the remaining persistence callers must be reviewed against this boundary.
 
 ### Required order before enabling Room in production
 

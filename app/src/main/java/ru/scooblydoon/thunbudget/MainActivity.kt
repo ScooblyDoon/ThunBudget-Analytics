@@ -1556,6 +1556,12 @@ internal class BudgetStore(context: Context) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val budgetPreferences = getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        if (!BudgetStorageBackendSelection.beginMigrationBeforeUi(budgetPreferences)) {
+            android.util.Log.e("ThunBudget", "Не удалось установить блокировку финансовых операций перед миграцией Room.")
+            finish()
+            return
+        }
         RecurringPaymentNotifications.schedule(applicationContext)
         setContent { ThunBudgetApp() }
     }
@@ -1611,10 +1617,26 @@ private fun ThunBudgetApp() {
     var periodIncomes by remember { mutableStateOf(emptyList<PeriodIncome>()) }
     var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val storagePreferences = remember(context) {
+        context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+    }
+    var activeBackend by remember(store) {
+        mutableStateOf(
+            BudgetStorageBackendSelection.resolve(
+                storagePreferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)
+            )
+        )
+    }
+    var roomMigrationReady by remember(store) {
+        mutableStateOf(activeBackend == BudgetStorageBackendSelection.Backend.ROOM)
+    }
+    var roomMigrationError by remember { mutableStateOf<String?>(null) }
+    var roomMigrationRetryNonce by remember { mutableStateOf(0) }
     // One backend decision feeds every primary financial read/write adapter.
-    // The Room selector remains false until the full migration/cutover checklist is complete.
-    val mainDataSources = remember(context, store) {
-        BudgetMainDataSourceSetFactory.create(context, store)
+    // The first launch remains covered by the blocking migration surface until
+    // the verified importer commits the Room selector.
+    val mainDataSources = remember(context, store, activeBackend) {
+        BudgetMainDataSourceSetFactory.create(context, store, backendOverride = activeBackend)
     }
     val screenDataSource = mainDataSources.screen
     val budgetBackupDataSource = mainDataSources.backup
@@ -1646,6 +1668,38 @@ private fun ThunBudgetApp() {
     var screenDataReady by remember { mutableStateOf(false) }
     var screenDataError by remember { mutableStateOf<String?>(null) }
     var startupBackupDone by remember { mutableStateOf(false) }
+    LaunchedEffect(store, activeBackend, roomMigrationRetryNonce) {
+        if (activeBackend == BudgetStorageBackendSelection.Backend.ROOM) {
+            roomMigrationReady = true
+            roomMigrationError = null
+            return@LaunchedEffect
+        }
+
+        roomMigrationReady = false
+        screenDataRefreshing = true
+        roomMigrationError = null
+        try {
+            BudgetStorageBackendSelection.withFinancialStoreWriteGate {
+                check(BudgetStorageBackendSelection.isMigrationLocked(storagePreferences)) {
+                    "Не установлена блокировка финансовых операций. Перезапусти приложение и повтори перенос."
+                }
+                // The runner creates and verifies a local rollback snapshot before opening Room.
+                // The selector is committed only after the importer has reconciled every table
+                // and the migration marker against the exact source fingerprint.
+                createLegacyRoomMigrationRunner(context.applicationContext, store).migrate()
+                check(BudgetStorageBackendSelection.markRoomSelected(storagePreferences)) {
+                    "Данные перенесены, но не удалось зафиксировать переключение на Room. Повтори проверку."
+                }
+            }
+            activeBackend = BudgetStorageBackendSelection.Backend.ROOM
+            roomMigrationReady = true
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            roomMigrationError = error.message ?: "Не удалось безопасно перенести данные в Room."
+            screenDataRefreshing = false
+            android.util.Log.e("ThunBudget", "Room migration stopped; legacy data was kept intact and cutover was not released.", error)
+        }
+    }
     LaunchedEffect(screenDataReady, automaticBackupDataSource) {
         if (screenDataReady && !startupBackupDone) {
             try {
@@ -1968,14 +2022,14 @@ private fun ThunBudgetApp() {
             }
         }
     }
-    LaunchedEffect(screenDataSource) {
-        // Do not depend only on ON_RESUME: the first composition can be attached
-        // after Activity has already delivered that lifecycle event.
-        refreshScreenData()
+    LaunchedEffect(screenDataSource, roomMigrationReady) {
+        // Do not expose financial state until the migration/selection gate has completed.
+        // This also covers a process restart after an interrupted first-start import.
+        if (roomMigrationReady) refreshScreenData()
     }
-    DisposableEffect(lifecycleOwner, screenDataSource) {
+    DisposableEffect(lifecycleOwner, screenDataSource, roomMigrationReady) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshScreenData()
+            if (roomMigrationReady && event == Lifecycle.Event.ON_RESUME) refreshScreenData()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -5059,6 +5113,27 @@ private fun ThunBudgetApp() {
             text = { Text(message) },
             confirmButton = {
                 Button(onClick = refreshScreenData) { Text("Повторить") }
+            }
+        )
+    }
+    roomMigrationError?.let { message ->
+        AppAlertDialog(
+            onDismissRequest = {},
+            title = { Text("Не удалось завершить перенос данных") },
+            text = {
+                Text(
+                    "$message\n\nИсходные данные и защитная копия сохранены. Переключение на Room не выполнено. " +
+                        "Пока не закрыта проверка, операции через виджет будут заблокированы."
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    roomMigrationError = null
+                    screenDataRefreshing = true
+                    roomMigrationRetryNonce += 1
+                }) {
+                    Text("Повторить перенос")
+                }
             }
         )
     }

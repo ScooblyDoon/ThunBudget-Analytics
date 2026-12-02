@@ -1,6 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.work.BackoffPolicy
@@ -11,6 +12,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -109,6 +112,9 @@ internal object ExternalBackupStorage {
  */
 internal object BudgetStorageBackendSelection {
     const val ROOM_SELECTED_KEY = "budget_storage_room_selected_v1"
+    const val ROOM_MIGRATION_IN_PROGRESS_KEY = "budget_storage_room_migration_in_progress_v1"
+
+    private val financialStoreWriteGate = Mutex()
 
     enum class Backend {
         SHARED_PREFERENCES,
@@ -117,6 +123,42 @@ internal object BudgetStorageBackendSelection {
 
     fun resolve(roomSelected: Boolean): Backend =
         if (roomSelected) Backend.ROOM else Backend.SHARED_PREFERENCES
+
+    /**
+     * Establishes a durable write gate before MainActivity exposes the budget UI.
+     * If the process was killed mid-migration, the existing lock is retained so
+     * the next launch can safely retry the idempotent importer before any legacy
+     * quick-entry surface is allowed to write.
+     */
+    fun beginMigrationBeforeUi(preferences: SharedPreferences): Boolean {
+        if (preferences.getBoolean(ROOM_SELECTED_KEY, false)) {
+            return if (preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) {
+                preferences.edit().remove(ROOM_MIGRATION_IN_PROGRESS_KEY).commit()
+            } else {
+                true
+            }
+        }
+        if (preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)) return true
+        return preferences.edit().putBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, true).commit()
+    }
+
+    /** Commits the backend switch and releases the cross-entry-point write gate atomically. */
+    fun markRoomSelected(preferences: SharedPreferences): Boolean =
+        preferences.edit()
+            .putBoolean(ROOM_SELECTED_KEY, true)
+            .remove(ROOM_MIGRATION_IN_PROGRESS_KEY)
+            .commit()
+
+    fun isMigrationLocked(preferences: SharedPreferences): Boolean =
+        !preferences.getBoolean(ROOM_SELECTED_KEY, false) &&
+            preferences.getBoolean(ROOM_MIGRATION_IN_PROGRESS_KEY, false)
+
+    /**
+     * Serializes widget quick-entry mutations against the one-time SharedPreferences-to-Room
+     * import. The caller must re-check the selected backend after acquiring this gate.
+     */
+    suspend fun <T> withFinancialStoreWriteGate(block: suspend () -> T): T =
+        financialStoreWriteGate.withLock { block() }
 }
 
 /** Supplies a validated archive from the currently authoritative store. */
