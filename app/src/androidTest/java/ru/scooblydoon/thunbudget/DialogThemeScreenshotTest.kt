@@ -13,7 +13,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
@@ -68,7 +72,12 @@ class DialogThemeScreenshotTest {
                     text = {
                         androidx.compose.foundation.layout.Column {
                             Text("Проверка фактического цвета поверхности")
-                            OutlinedTextField(value = "Тестовое поле", onValueChange = {}, colors = themedDialogOutlinedTextFieldColors())
+                            OutlinedTextField(
+                                modifier = Modifier.testTag("dialog-field"),
+                                value = "Тестовое поле",
+                                onValueChange = {},
+                                colors = themedDialogOutlinedTextFieldColors()
+                            )
                         }
                     },
                     confirmButton = { Button(onClick = {}) { Text("OK") } }
@@ -82,7 +91,14 @@ class DialogThemeScreenshotTest {
         try {
             val expectedPixels = countNear(bitmap, expected)
             val forbiddenPixels = countNear(bitmap, forbidden)
-            val fieldPixels = countNear(bitmap, expectedField)
+            val fieldBitmap = composeRule.onNodeWithTag("dialog-field")
+                .captureToImage()
+                .asAndroidBitmap()
+            val fieldPixels = try {
+                countNear(fieldBitmap, expectedField)
+            } finally {
+                fieldBitmap.recycle()
+            }
             assertTrue(
                 "Ожидаемый цвет " + Integer.toHexString(expected) + " найден только в " + expectedPixels +
                     " пикселях; контрольный цвет " + Integer.toHexString(forbidden) + " найден в " + forbiddenPixels,
