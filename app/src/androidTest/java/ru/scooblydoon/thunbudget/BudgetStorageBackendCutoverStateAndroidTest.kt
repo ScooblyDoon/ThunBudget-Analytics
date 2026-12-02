@@ -83,6 +83,36 @@ class BudgetStorageBackendCutoverStateAndroidTest {
     }
 
     @Test
+    fun legacyRecoveryReplacementCannotClearAnActiveMigrationLock() {
+        assertTrue(BudgetStorageBackendSelection.beginMigrationBeforeUi(preferences))
+        val editor = BudgetStorageBackendSelection.preserveBackendSelection(
+            preferences,
+            preferences.edit().clear()
+        ).putString("restored_expenses", "[]")
+
+        assertTrue(editor.commit())
+        assertTrue(BudgetStorageBackendSelection.isMigrationLocked(preferences))
+        assertFalse(preferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false))
+    }
+
+    @Test
+    fun legacyReplacementPreservesAnAlreadySelectedRoomBackend() {
+        check(
+            preferences.edit()
+                .putBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, true)
+                .commit()
+        )
+        val editor = BudgetStorageBackendSelection.preserveBackendSelection(
+            preferences,
+            preferences.edit().clear()
+        ).putString("restored_expenses", "[]")
+
+        assertTrue(editor.commit())
+        assertTrue(preferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false))
+        assertFalse(BudgetStorageBackendSelection.isMigrationLocked(preferences))
+    }
+
+    @Test
     fun selectedRoomInstallationClearsAStaleMigrationLock() {
         check(
             preferences.edit()
