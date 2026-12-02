@@ -11,13 +11,13 @@ internal data class BudgetBackupRestoreResult(
     val snapshot: BudgetScreenDataSnapshot
 )
 
-/** Manual backup contract shared by the active legacy and future Room stores. */
+/** Manual backup contract shared by the legacy migration path and the selected financial backend. */
 internal interface BudgetBackupDataSource {
     suspend fun exportBackup(): String
     suspend fun restoreBackup(json: String): BudgetBackupRestoreResult
 }
 
-/** Current production adapter. V1 remains authoritative until the Room cutover is approved. */
+/** Legacy v1 adapter used before the verified first-start Room cutover and while its retry gate is active. */
 internal class SharedPreferencesBudgetBackupDataSource(
     private val store: BudgetStore
 ) : BudgetBackupDataSource {

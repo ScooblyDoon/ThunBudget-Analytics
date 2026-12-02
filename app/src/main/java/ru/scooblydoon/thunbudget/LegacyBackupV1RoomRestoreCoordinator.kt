@@ -9,9 +9,10 @@ import java.time.Instant
  * RoomBackupV2Coordinator then saves and verifies an app-private rollback image
  * before its repository replaces the current Room rows in one transaction.
  *
- * This class is intentionally not wired to the current Settings UI: until the
- * application-wide Room cutover is complete, the active v1 restore path stays
- * authoritative and this service must not be invoked from app startup.
+ * RoomBudgetBackupDataSource invokes this bridge for legacy v1 archives after
+ * the verified first-start cutover. It never writes to the legacy store: the
+ * converted v2 payload is applied through the same Room rollback coordinator
+ * used by native v2 restores.
  */
 internal class LegacyBackupV1RoomRestoreCoordinator(
     private val roomBackupV2Coordinator: RoomBackupV2Coordinator,

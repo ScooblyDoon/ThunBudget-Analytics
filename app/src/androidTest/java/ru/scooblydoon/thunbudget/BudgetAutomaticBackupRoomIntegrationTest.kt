@@ -78,4 +78,81 @@ class BudgetAutomaticBackupRoomIntegrationTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun changedRoomWritesScheduleExternalBackupOnlyWhenFolderIsConfigured() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, ThunBudgetDatabase::class.java).build()
+        val root = Files.createTempDirectory(context.cacheDir.toPath(), "room-external-backup-test-").toFile()
+        val autoDirectory = root.resolve("automatic")
+        val preferencesName = "room-external-backup-test-preferences"
+        val preferences = context.getSharedPreferences(preferencesName, 0)
+        var scheduledCount = 0
+        try {
+            database.legacyMigrationMarkerDao().upsert(
+                LegacyMigrationMarkerEntity(
+                    migrationKey = LegacyRoomMigrationMapper.MIGRATION_KEY,
+                    sourceFingerprint = "b".repeat(64),
+                    completedAtEpochMillis = 2L
+                )
+            )
+            database.categoryDao().upsertAll(listOf(CategoryEntity("Продукты", 100.0, null)))
+            database.budgetSettingsDao().upsert(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 3_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = false
+                )
+            )
+            val writer = RoomAutomaticBackupWriter(
+                context = context,
+                directory = autoDirectory,
+                preferencesFileName = preferencesName,
+                scheduleExternalBackup = { scheduledCount += 1 }
+            )
+            val provider = RoomBudgetRepositoryProvider(
+                afterSuccessfulWrite = { repository -> writer.save(repository) },
+                databaseFactory = { database }
+            )
+
+            provider.withWriteRepository { repository ->
+                repository.replaceExpenses(
+                    listOf(Expense(901L, "Без внешней папки", "Продукты", 25.50, "2026-12-01"))
+                )
+            }
+            assertEquals(0, scheduledCount)
+
+            assertTrue(
+                preferences.edit()
+                    .putString(
+                        ExternalBackupSettings.URI_KEY,
+                        "content://com.example.documents/tree/external-backups"
+                    )
+                    .commit()
+            )
+            val configuredFolderExpenses =
+                listOf(Expense(902L, "После настройки папки", "Продукты", 30.00, "2026-12-02"))
+            provider.withWriteRepository { repository ->
+                repository.replaceExpenses(configuredFolderExpenses)
+            }
+            assertEquals(1, scheduledCount)
+
+            provider.withWriteRepository { repository ->
+                repository.replaceExpenses(configuredFolderExpenses)
+            }
+            assertEquals(1, scheduledCount)
+            assertTrue(autoDirectory.listFiles()?.any { it.isFile } == true)
+        } finally {
+            database.close()
+            preferences.edit().clear().commit()
+            root.deleteRecursively()
+        }
+    }
 }

@@ -15,7 +15,8 @@ import java.time.Instant
 internal class RoomAutomaticBackupWriter(
     context: Context,
     directory: File = File(context.applicationContext.filesDir, "room-automatic-backups"),
-    preferencesFileName: String = "thunbudget"
+    preferencesFileName: String = "thunbudget",
+    private val scheduleExternalBackup: (Context) -> Unit = { ExternalBackupSettings.schedule(it) }
 ) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(preferencesFileName, Context.MODE_PRIVATE)
@@ -46,6 +47,7 @@ internal class RoomAutomaticBackupWriter(
                 .remove(LAST_ERROR_KEY)
                 .commit()
         ) { "Не удалось сохранить статус автоматической копии Room." }
+        scheduleExternalBackupIfConfigured(appContext, preferences, scheduleExternalBackup)
         Unit
     }
 
@@ -90,8 +92,10 @@ internal class RoomBudgetAutomaticBackupDataSource(
     restoreSafetyDirectory: File = File(context.applicationContext.filesDir, "room-backup-v2-safety"),
     preferencesFileName: String = "thunbudget"
 ) : BudgetAutomaticBackupDataSource {
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(preferencesFileName, Context.MODE_PRIVATE)
     private val backupDataSource = RoomBudgetBackupDataSource(
-        context = context.applicationContext,
+        context = appContext,
         provider = provider,
         restoreSafetyDirectory = restoreSafetyDirectory,
         preferencesFileName = preferencesFileName
@@ -102,9 +106,12 @@ internal class RoomBudgetAutomaticBackupDataSource(
         maxSnapshots = LEGACY_SLOT_COUNT
     )
 
-    override suspend fun saveAutomaticBackup(@Suppress("UNUSED_PARAMETER") scheduleExternal: Boolean) = withContext(Dispatchers.IO) {
+    override suspend fun saveAutomaticBackup(scheduleExternal: Boolean) = withContext(Dispatchers.IO) {
         val json = backupDataSource.exportBackup()
         snapshots.save(json, Instant.now().toEpochMilli())
+        if (scheduleExternal) {
+            scheduleExternalBackupIfConfigured(appContext, preferences)
+        }
         Unit
     }
     override suspend fun automaticBackupCount(): Int = withContext(Dispatchers.IO) { snapshots.validCount() }

@@ -324,3 +324,30 @@ internal object ExternalBackupSettings {
         )
     }
 }
+
+/**
+ * Schedules the existing debounced external backup only when the user has
+ * configured a document folder. Scheduling is best-effort: a failure is
+ * surfaced in the Settings status but never rolls back a committed Room write.
+ */
+internal fun scheduleExternalBackupIfConfigured(
+    context: Context,
+    preferences: SharedPreferences,
+    schedule: (Context) -> Unit = { ExternalBackupSettings.schedule(it) }
+): Boolean {
+    if (preferences.getString(ExternalBackupSettings.URI_KEY, null).isNullOrBlank()) {
+        return false
+    }
+    return try {
+        schedule(context.applicationContext)
+        true
+    } catch (error: Exception) {
+        preferences.edit()
+            .putString(
+                ExternalBackupSettings.LAST_ERROR_KEY,
+                error.message ?: "Не удалось запланировать внешнюю резервную копию."
+            )
+            .commit()
+        false
+    }
+}

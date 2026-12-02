@@ -7,7 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 
-/** One-shot action undo source shared by the eventual Room-backed UI. */
+/** One-shot action undo source shared by the selected legacy or Room-backed UI. */
 internal interface BudgetActionUndoDataSource {
     suspend fun hasUndo(): Boolean
     suspend fun undo(): BudgetScreenDataSnapshot?
