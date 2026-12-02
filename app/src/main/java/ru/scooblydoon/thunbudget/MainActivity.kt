@@ -1153,8 +1153,18 @@ internal class BudgetStore(
             // that may contain malformed optional flags or completion arrays.
             val incomeEntriesRaw = sourcePreferences[IncomeLedgerRepository.ENTRIES_KEY] as? String
                 ?: throw IllegalArgumentException("Канонический журнал доходов отсутствует.")
-            LegacyRoomMigrationRawValidator.validateIncomeEntryRows(
-                migrationJsonObjectRows(incomeEntriesRaw, IncomeLedgerRepository.ENTRIES_KEY)
+            val canonicalIncomeRows = migrationJsonObjectRows(
+                incomeEntriesRaw,
+                IncomeLedgerRepository.ENTRIES_KEY
+            )
+            LegacyRoomMigrationRawValidator.validateIncomeEntryRows(canonicalIncomeRows)
+            val expenseRows = migrationJsonObjectRows(
+                sourcePreferences["expenses"] as? String ?: "[]",
+                "expenses"
+            )
+            LegacyRoomMigrationRawValidator.validateCarryoverLinks(
+                expenseRows = expenseRows,
+                incomeRows = canonicalIncomeRows
             )
             val legacyPeriodIncomesRaw =
                 sourcePreferences["period_incomes"] as? String ?: "[]"
@@ -1525,15 +1535,6 @@ internal class BudgetStore(
             val end = LocalDate.parse(row.getString("periodEnd"))
             require(!end.isBefore(start) && !date.isBefore(start) && !date.isAfter(end))
         }
-        val backupIncomeRows = migrationJsonObjectRows(
-            data.optString("income_entries", "[]"),
-            "income_entries"
-        )
-        LegacyRoomMigrationRawValidator.validateIncomeEntryRows(backupIncomeRows)
-        LegacyRoomMigrationRawValidator.validateCarryoverLinks(
-            expenseRows = migrationJsonObjectRows(data.getString("expenses"), "expenses"),
-            incomeRows = backupIncomeRows
-        )
         val categoryPlans = JSONArray(data.optString("reporting_period_category_plans_v1", "[]"))
         for (i in 0 until categoryPlans.length()) {
             val row = categoryPlans.getJSONObject(i)
