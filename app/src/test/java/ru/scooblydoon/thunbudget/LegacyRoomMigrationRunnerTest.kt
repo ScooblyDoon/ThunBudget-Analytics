@@ -2,6 +2,7 @@ package ru.scooblydoon.thunbudget
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -132,6 +133,10 @@ class LegacyRoomMigrationRunnerTest {
         assertEquals(5678L, result.completedAtEpochMillis)
         assertEquals(prepared.safetySnapshot, result.safetySnapshot)
         assertEquals(prepared.batch.summary, result.summary)
+        // These hashes intentionally cover different inputs: the raw legacy
+        // preferences vs. the normalized Room rows. The marker stores the latter.
+        assertEquals(prepared.batch.sourceFingerprint, result.targetDataFingerprint)
+        assertNotEquals(result.sourcePreferencesFingerprint, result.targetDataFingerprint)
         assertTrue(store.snapshot.matches(prepared.batch))
     }
 
