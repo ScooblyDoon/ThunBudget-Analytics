@@ -11,9 +11,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
+import androidx.work.CoroutineWorker
 import androidx.work.WorkManager
-import androidx.work.Worker
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -51,14 +57,19 @@ object RecurringPaymentNotifications {
     }
 
     /** Runs immediately when the app opens, then restores the next daily alarm. */
-    fun checkAndReschedule(context: Context) {
+    suspend fun checkAndReschedule(context: Context) {
         val appContext = context.applicationContext
         try {
             val today = LocalDate.now()
-            val payments = RecurringPaymentStore(appContext).load()
+            val snapshot = withContext(Dispatchers.IO) {
+                BudgetScreenDataSourceFactory.create(appContext).load()
+            }
+            val payments = snapshot.recurringPayments
             val reminders = recurringPaymentRemindersFor(payments, today)
             Log.i(TAG, "Checking reminders: date=$today, activePayments=${payments.count { it.active }}, dueReminders=${reminders.size}")
             reminders.forEach { show(appContext, it) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Log.e(TAG, "Reminder check failed", error)
         } finally {
@@ -137,7 +148,14 @@ object RecurringPaymentNotifications {
 
 class RecurringPaymentAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        RecurringPaymentNotifications.checkAndReschedule(context)
+        val pendingResult = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                RecurringPaymentNotifications.checkAndReschedule(context)
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 }
 
@@ -154,8 +172,8 @@ class RecurringPaymentBootReceiver : BroadcastReceiver() {
 
 
 /** Compatibility worker for periodic jobs scheduled by older app versions. */
-class RecurringPaymentReminderWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
-    override fun doWork(): Result {
+class RecurringPaymentReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
         RecurringPaymentNotifications.checkAndReschedule(applicationContext)
         return Result.success()
     }

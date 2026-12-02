@@ -108,8 +108,20 @@ internal class RoomBudgetRepositoryProvider(
     }
 
     companion object {
+        @Volatile
+        private var applicationProvider: RoomBudgetRepositoryProvider? = null
+
         fun forContext(context: Context): RoomBudgetRepositoryProvider {
+            applicationProvider?.let { return it }
             val appContext = context.applicationContext
+            return synchronized(this) {
+                applicationProvider ?: createForContext(appContext).also {
+                    applicationProvider = it
+                }
+            }
+        }
+
+        private fun createForContext(appContext: Context): RoomBudgetRepositoryProvider {
             val automaticBackupWriter = RoomAutomaticBackupWriter(appContext)
             val actionUndoWriter = RoomActionUndoWriter(appContext)
             val localPreferences = appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
@@ -125,8 +137,7 @@ internal class RoomBudgetRepositoryProvider(
                 },
                 afterSuccessfulWrite = { repository -> automaticBackupWriter.save(repository) },
                 onAutomaticBackupFailure = { error ->
-                    appContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
-                        .edit()
+                    localPreferences.edit()
                         .putString(
                             RoomAutomaticBackupWriter.LAST_ERROR_KEY,
                             error.message ?: "Не удалось создать автоматическую копию Room."

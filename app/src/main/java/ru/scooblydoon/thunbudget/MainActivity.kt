@@ -21,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
@@ -84,9 +85,14 @@ internal class BudgetStore(context: Context) {
     private val flexiblePeriodRepository = FlexiblePeriodRepository(prefs)
 
     init {
-        incomeLedger.migrateLegacyIfNeeded()
-        // Never replace the last good backup with data that fails integrity checks.
-        if (!isCurrentDataValid() && hasAutomaticBackup()) restoreAutomaticBackup()
+        // Once Room is selected, this object is retained only for device-local
+        // preferences. Never migrate, repair or restore the legacy financial store.
+        val roomSelected = prefs.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)
+        if (!roomSelected) {
+            incomeLedger.migrateLegacyIfNeeded()
+            // Never replace the last good backup with data that fails integrity checks.
+            if (!isCurrentDataValid() && hasAutomaticBackup()) restoreAutomaticBackup()
+        }
     }
 
     fun externalBackupFolder(): String? = prefs.getString(ExternalBackupSettings.URI_KEY, null)
@@ -1547,7 +1553,6 @@ internal class BudgetStore(context: Context) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        BudgetStore(applicationContext).saveAutomaticBackup(scheduleExternal = false)
         RecurringPaymentNotifications.schedule(applicationContext)
         setContent { ThunBudgetApp() }
     }
@@ -1560,7 +1565,11 @@ private fun ThunBudgetApp() {
     val paymentNotificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
             .edit().putBoolean("payment_notification_permission_requested", true).apply()
-        if (granted) RecurringPaymentNotifications.checkAndReschedule(context)
+        if (granted) {
+            (context as? ComponentActivity)?.lifecycleScope?.launch {
+                RecurringPaymentNotifications.checkAndReschedule(context)
+            }
+        }
     }
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -1633,6 +1642,18 @@ private fun ThunBudgetApp() {
     var screenDataRefreshing by remember { mutableStateOf(true) }
     var screenDataReady by remember { mutableStateOf(false) }
     var screenDataError by remember { mutableStateOf<String?>(null) }
+    var startupBackupDone by remember { mutableStateOf(false) }
+    LaunchedEffect(screenDataReady, automaticBackupDataSource) {
+        if (screenDataReady && !startupBackupDone) {
+            try {
+                automaticBackupDataSource.saveAutomaticBackup(scheduleExternal = false)
+                startupBackupDone = true
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                android.util.Log.w("ThunBudget", "Не удалось обновить автоматическую копию после загрузки данных.", error)
+            }
+        }
+    }
     var flexiblePeriods by remember { mutableStateOf(emptyList<FlexiblePeriodDefinition>()) }
     var selectedIncomeEntry by remember { mutableStateOf<IncomeEntry?>(null) }
     val widgetActivity = context as? Activity

@@ -14,12 +14,22 @@ import android.os.Bundle
 import android.util.SizeF
 import android.widget.RemoteViews
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 open class BaseBudgetWidgetProvider : AppWidgetProvider() {
     protected open val widgetAxis: BudgetWidgetAxis = BudgetWidgetAxis.HORIZONTAL
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { BudgetWidgetRenderer.update(context, manager, it, widgetAxis) }
+        val pendingResult = goAsync()
+        BudgetWidgetRenderer.update(context, manager, ids, widgetAxis) {
+            pendingResult.finish()
+        }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -29,7 +39,12 @@ open class BaseBudgetWidgetProvider : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        BudgetWidgetRenderer.update(context, appWidgetManager, appWidgetId, widgetAxis, newOptions)
+        val pendingResult = goAsync()
+        BudgetWidgetRenderer.update(
+            context, appWidgetManager, intArrayOf(appWidgetId), widgetAxis, newOptions
+        ) {
+            pendingResult.finish()
+        }
     }
 }
 
@@ -47,33 +62,77 @@ class BudgetWidgetVerticalProvider : BaseBudgetWidgetProvider() {
 
 internal object BudgetWidgetRenderer {
     private const val ACTION_TOGGLE_PRIVACY = "ru.scooblydoon.thunbudget.WIDGET_TOGGLE_PRIVACY"
+    private val updateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val updateMutex = Mutex()
 
     fun refreshAll(context: Context) {
-        val manager = AppWidgetManager.getInstance(context)
-        refreshProvider(context, manager, BudgetWidgetProvider::class.java, BudgetWidgetAxis.HORIZONTAL)
-        refreshProvider(context, manager, BudgetWidgetVerticalProvider::class.java, BudgetWidgetAxis.VERTICAL)
+        updateScope.launch {
+            updateMutex.withLock {
+                val manager = AppWidgetManager.getInstance(context)
+                val summary = loadSummary(context)
+                refreshProvider(context, manager, BudgetWidgetProvider::class.java, BudgetWidgetAxis.HORIZONTAL, summary)
+                refreshProvider(context, manager, BudgetWidgetVerticalProvider::class.java, BudgetWidgetAxis.VERTICAL, summary)
+            }
+        }
     }
 
     private fun refreshProvider(
         context: Context,
         manager: AppWidgetManager,
         provider: Class<out AppWidgetProvider>,
-        axis: BudgetWidgetAxis
+        axis: BudgetWidgetAxis,
+        summary: BudgetWidgetSummary?
     ) {
         val component = ComponentName(context, provider)
-        manager.getAppWidgetIds(component).forEach { update(context, manager, it, axis) }
+        manager.getAppWidgetIds(component).forEach { widgetId ->
+            publishUpdate(context, manager, widgetId, axis, manager.getAppWidgetOptions(widgetId), summary)
+        }
     }
 
     fun update(
         context: Context,
         manager: AppWidgetManager,
+        widgetIds: IntArray,
+        axis: BudgetWidgetAxis,
+        suppliedOptions: Bundle? = null,
+        onComplete: () -> Unit = {}
+    ) {
+        updateScope.launch {
+            try {
+                updateMutex.withLock {
+                    val summary = loadSummary(context)
+                    widgetIds.forEach { widgetId ->
+                        val options = if (widgetIds.size == 1 && suppliedOptions != null) {
+                            suppliedOptions
+                        } else {
+                            manager.getAppWidgetOptions(widgetId)
+                        }
+                        publishUpdate(context, manager, widgetId, axis, options, summary)
+                    }
+                }
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    private suspend fun loadSummary(context: Context): BudgetWidgetSummary? =
+        try {
+            BudgetWidgetSummaryFactory.create(context)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+
+    private fun publishUpdate(
+        context: Context,
+        manager: AppWidgetManager,
         widgetId: Int,
         axis: BudgetWidgetAxis,
-        suppliedOptions: Bundle? = null
+        options: Bundle,
+        summary: BudgetWidgetSummary?
     ) {
-        val summary = runCatching { BudgetWidgetSummaryFactory.create(context) }.getOrNull()
-        val options = suppliedOptions ?: manager.getAppWidgetOptions(widgetId)
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val sizes = options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
             if (!sizes.isNullOrEmpty()) {

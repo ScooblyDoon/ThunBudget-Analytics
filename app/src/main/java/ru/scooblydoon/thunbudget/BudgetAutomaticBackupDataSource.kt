@@ -56,7 +56,7 @@ internal class RoomAutomaticBackupWriter(
 }
 
 internal interface BudgetAutomaticBackupDataSource {
-    suspend fun saveAutomaticBackup()
+    suspend fun saveAutomaticBackup(scheduleExternal: Boolean = true)
     suspend fun automaticBackupCount(): Int
     suspend fun hasAutomaticBackup(): Boolean
     suspend fun restoreAutomaticBackup(): BudgetBackupRestoreResult?
@@ -67,7 +67,9 @@ internal interface BudgetAutomaticBackupDataSource {
 internal class SharedPreferencesBudgetAutomaticBackupDataSource(
     private val store: BudgetStore
 ) : BudgetAutomaticBackupDataSource {
-    override suspend fun saveAutomaticBackup() = withContext(Dispatchers.IO) { store.saveAutomaticBackup() }
+    override suspend fun saveAutomaticBackup(scheduleExternal: Boolean) = withContext(Dispatchers.IO) {
+        store.saveAutomaticBackup(scheduleExternal = scheduleExternal)
+    }
     override suspend fun automaticBackupCount(): Int = withContext(Dispatchers.IO) { store.automaticBackupCount() }
     override suspend fun hasAutomaticBackup(): Boolean = withContext(Dispatchers.IO) { store.hasAutomaticBackup() }
     override suspend fun restoreAutomaticBackup(): BudgetBackupRestoreResult? = withContext(Dispatchers.IO) {
@@ -100,7 +102,7 @@ internal class RoomBudgetAutomaticBackupDataSource(
         maxSnapshots = LEGACY_SLOT_COUNT
     )
 
-    override suspend fun saveAutomaticBackup() = withContext(Dispatchers.IO) {
+    override suspend fun saveAutomaticBackup(@Suppress("UNUSED_PARAMETER") scheduleExternal: Boolean) = withContext(Dispatchers.IO) {
         val json = backupDataSource.exportBackup()
         snapshots.save(json, Instant.now().toEpochMilli())
         Unit
@@ -125,14 +127,18 @@ internal class RoomBudgetAutomaticBackupDataSource(
 }
 
 internal object BudgetAutomaticBackupDataSourceFactory {
-    fun create(context: Context, legacyStore: BudgetStore): BudgetAutomaticBackupDataSource {
+    fun create(
+        context: Context,
+        legacyStore: BudgetStore? = null
+    ): BudgetAutomaticBackupDataSource {
         val preferences = context.applicationContext.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
         return when (
             BudgetStorageBackendSelection.resolve(
                 preferences.getBoolean(BudgetStorageBackendSelection.ROOM_SELECTED_KEY, false)
             )
         ) {
-            BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES -> SharedPreferencesBudgetAutomaticBackupDataSource(legacyStore)
+            BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES ->
+                SharedPreferencesBudgetAutomaticBackupDataSource(legacyStore ?: BudgetStore(context.applicationContext))
             BudgetStorageBackendSelection.Backend.ROOM -> RoomBudgetAutomaticBackupDataSource(
                 context = context.applicationContext,
                 provider = RoomBudgetRepositoryProvider.forContext(context.applicationContext)

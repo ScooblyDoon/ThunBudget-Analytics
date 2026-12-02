@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1839,6 +1840,19 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         assertTrue(room.periodSettings is RoomBudgetPeriodSettingsDataSource)
         assertTrue(room.actionUndo is RoomActionUndoDataSource)
         assertNotNull(room.roomProvider)
+        assertSame(room.roomProvider, RoomBudgetRepositoryProvider.forContext(context.applicationContext))
+
+        val legacyScreen = BudgetScreenDataSourceFactory.create(
+            context = context,
+            backendOverride = BudgetStorageBackendSelection.Backend.SHARED_PREFERENCES,
+            legacyStore = store
+        )
+        val roomScreen = BudgetScreenDataSourceFactory.create(
+            context = context,
+            backendOverride = BudgetStorageBackendSelection.Backend.ROOM
+        )
+        assertTrue(legacyScreen is SharedPreferencesBudgetScreenDataSource)
+        assertTrue(roomScreen is RoomBudgetScreenDataSource)
     }
 
     private fun migrationMarker() = LegacyMigrationMarkerEntity(

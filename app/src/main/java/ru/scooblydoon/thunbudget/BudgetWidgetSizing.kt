@@ -4,6 +4,8 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class BudgetWidgetAxis { HORIZONTAL, VERTICAL }
 
@@ -146,41 +148,40 @@ internal data class BudgetWidgetSummary(
 internal object BudgetWidgetSummaryFactory {
     private const val CATEGORY_RISK_THRESHOLD_PERCENT = 25.0
 
-    fun create(
+    suspend fun create(
         context: android.content.Context,
         today: LocalDate = LocalDate.now()
+    ): BudgetWidgetSummary = withContext(Dispatchers.IO) {
+        val snapshot = BudgetScreenDataSourceFactory.create(context).load()
+        createFromSnapshot(context, snapshot, today)
+    }
+
+    /** Pure summary calculation over the same source snapshot used by MainActivity. */
+    internal fun createFromSnapshot(
+        context: android.content.Context,
+        snapshot: BudgetScreenDataSnapshot,
+        today: LocalDate
     ): BudgetWidgetSummary {
-        val store = BudgetStore(context.applicationContext)
-        val firstStartDay = store.loadFirstPeriodStartDay()
-        val firstEndDay = store.loadFirstPeriodEndDay()
+        val firstStartDay = snapshot.reportingFirstStartDay
+        val firstEndDay = snapshot.reportingFirstEndDay
         val range = ReportingPeriodCalculator.periodFor(today, firstStartDay, firstEndDay)
         val start = range.start
         val end = range.end
-
-        val periodIncomes = store.loadPeriodIncomes()
-        val incomeEntries = store.loadIncomeEntries()
-        val expenses = store.loadExpenses()
+        val periodIncomes = snapshot.periodIncomes
+        val expenses = snapshot.expenses
         val periodIncomeRow = periodIncomes.firstOrNull {
             it.start == start.toString() && it.end == end.toString()
         }
         val periodIncome = periodIncomeRow?.amount ?: 0.0
         val carryover = AnalyticsBudgetCalculator.carryoverBefore(
-            start.toString(),
-            periodIncomes,
-            expenses,
-            firstStartDay,
-            firstEndDay
+            start.toString(), periodIncomes, expenses, firstStartDay, firstEndDay
         )
         val effectiveIncome = periodIncome + carryover
         val reportingCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
-            periodIncomes,
-            YearMonth.from(today),
-            firstStartDay,
-            firstEndDay
+            periodIncomes, YearMonth.from(today), firstStartDay, firstEndDay
         ).totalIncome
-        val monthlyFallback = reportingCycleIncome.takeIf { it > 0.0 } ?: store.loadIncome()
+        val monthlyFallback = reportingCycleIncome.takeIf { it > 0.0 } ?: snapshot.monthlyIncome
         val periodIncomeIsDefined = periodIncomeRow != null || carryover != 0.0
-
         val planned = AnalyticsBudgetCalculator.periodCategoryBudget(
             periodIncome = effectiveIncome,
             monthlyIncomeFallback = monthlyFallback,
@@ -189,7 +190,6 @@ internal object BudgetWidgetSummaryFactory {
             end = end,
             periodIncomeIsDefined = periodIncomeIsDefined
         )
-
         val periodExpenses = expenses.filter { expense ->
             runCatching {
                 val date = LocalDate.parse(expense.date)
@@ -199,11 +199,7 @@ internal object BudgetWidgetSummaryFactory {
         val spent = periodExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
         val remaining = planned - spent
         val recurring = RecurringPaymentCalculator.unpaidInPeriod(
-            store.loadRecurringPayments(),
-            periodExpenses,
-            start,
-            end,
-            today
+            snapshot.recurringPayments, periodExpenses, start, end, today
         ).map { pending ->
             BudgetWidgetUpcomingPayment(
                 title = pending.payment.title,
@@ -223,35 +219,25 @@ internal object BudgetWidgetSummaryFactory {
         )
         val daysRemaining = availability.daysRemaining
         val dailyAvailableAmount = availability.amountPerDay
-
-        val categories = store.loadCategories()
-        val manualSnapshot = store.loadManualAllocationSnapshot() ?: categories
-        val useManualSnapshot = store.loadAutoAllocationEnabled()
+        val categories = snapshot.categories
+        val manualSnapshot = snapshot.manualCategoryAllocations ?: categories
+        val useManualSnapshot = snapshot.analyticsAutoAllocationEnabled
         val currentShares = categories.map { category ->
             val manualShare = manualSnapshot.firstOrNull {
                 it.name.equals(category.name, ignoreCase = true)
             }?.percent
-            category.name to if (useManualSnapshot && manualShare != null) {
-                manualShare
-            } else {
-                category.percent
-            }
+            category.name to if (useManualSnapshot && manualShare != null) manualShare else category.percent
         }
-        val savedPlans = if (store.loadAutoAllocationEnabled()) {
-            store.loadReportingPeriodCategoryPlans()
+        val savedPlans = if (snapshot.analyticsAutoAllocationEnabled) {
+            snapshot.reportingPeriodCategoryPlans
         } else {
             emptyMap()
         }
         val sharesForPeriod = ReportingPeriodCategoryPlanCalculator.periodPlan(
-            currentShares,
-            savedPlans,
-            start,
-            end
+            currentShares, savedPlans, start, end
         )
         val adjustments = BudgetRedistributionCalculator.netAdjustments(
-            start,
-            end,
-            store.loadBudgetRedistributionLedger()
+            start, end, snapshot.budgetRedistributionTransfers
         )
         val categoryRisks = categories.asSequence()
             .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
@@ -271,8 +257,7 @@ internal object BudgetWidgetSummaryFactory {
                     .filter { it.category.equals(category.name, ignoreCase = true) }
                     .sumOf { it.amount.coerceAtLeast(0.0) }
                 val remainingPercent = AnalyticsBudgetCalculator.metrics(
-                    categoryPlan.coerceAtLeast(0.0),
-                    categorySpent
+                    categoryPlan.coerceAtLeast(0.0), categorySpent
                 ).remainingPercent ?: return@mapNotNull null
                 if (remainingPercent <= CATEGORY_RISK_THRESHOLD_PERCENT) {
                     BudgetWidgetCategoryRisk(
@@ -281,14 +266,11 @@ internal object BudgetWidgetSummaryFactory {
                         planned = categoryPlan.coerceAtLeast(0.0),
                         remainingPercent = remainingPercent
                     )
-                } else {
-                    null
-                }
+                } else null
             }
             .sortedBy { it.remainingPercent }
             .take(3)
             .toList()
-
         val datedExpenses = periodExpenses.mapNotNull { expense ->
             runCatching {
                 BudgetWidgetForecastExpense(
@@ -308,11 +290,8 @@ internal object BudgetWidgetSummaryFactory {
         )
         val progress = if (planned > 0.0) {
             (forecast.actualSpent / planned * 100.0).toInt().coerceIn(0, 100)
-        } else {
-            0
-        }
+        } else 0
         val preferences = context.getSharedPreferences("thunbudget", android.content.Context.MODE_PRIVATE)
-
         return BudgetWidgetSummary(
             periodStart = start,
             periodEnd = end,
@@ -329,7 +308,7 @@ internal object BudgetWidgetSummaryFactory {
             progressPercent = progress,
             categoryRisks = categoryRisks,
             upcomingPayments = recurring.sortedBy { it.dueDate }.take(2),
-            isDarkTheme = store.loadDarkTheme(),
+            isDarkTheme = preferences.getBoolean("dark_theme", false),
             hideAmounts = preferences.getBoolean("widget_hide_amounts", false),
             updatedAt = today
         )
