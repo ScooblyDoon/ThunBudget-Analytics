@@ -4769,29 +4769,35 @@ private fun ThunBudgetApp() {
             onSuccess = { showSettings=false }
         )
     },onRestoreAutomatic={
-        val restored=store.restoreAutomaticBackup()
-        if(restored) {
-            income=store.loadIncome(); savingsGoal=store.loadSavingsGoal(); categories=store.loadCategories()
-            autoRedistributionEnabled=store.loadAutoRedistributionEnabled(); redistributionLedger=store.loadBudgetRedistributionLedger()
-            expenses=store.loadExpenses(); recurringPayments=screenDataSource.load().recurringPayments; periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=screenDataSource.load().flexiblePeriods
-            periodStart=store.loadPeriodStart() ?: periodStart; periodEnd=store.loadPeriodEnd() ?: periodEnd
-            selectedPeriod=-1; store.saveSelectedPeriod(-1); backupMessage="Автоматическая резервная копия восстановлена."
-        } else backupMessage="Не удалось восстановить автоматическую копию."
-        showSettings=false
+        screenDataScope.launch {
+            val restored = withContext(Dispatchers.IO) { store.restoreAutomaticBackup() }
+            if (restored) {
+                val snapshot = screenDataSource.load()
+                applyScreenDataSnapshot(snapshot, restorePeriodSelection = true)
+                selectedPeriod = -1
+                withContext(Dispatchers.IO) { store.saveSelectedPeriod(-1) }
+                backupMessage = "Автоматическая резервная копия восстановлена."
+            } else {
+                backupMessage = "Не удалось восстановить автоматическую копию."
+            }
+            showSettings = false
+        }
     },onBackup={
         backupExportLauncher.launch("ThunBudget-backup-${LocalDate.now()}.json")
     },onRestore={showSettings=false;showRestoreConfirmation=true},onRestorePrevious={
-        val restored = store.restorePreviousBackup()
-        if(restored) {
-            income=store.loadIncome(); savingsGoal=store.loadSavingsGoal(); categories=store.loadCategories()
-            autoRedistributionEnabled=store.loadAutoRedistributionEnabled(); redistributionLedger=store.loadBudgetRedistributionLedger()
-            expenses=store.loadExpenses(); periodIncomes=store.loadPeriodIncomes(); incomeEntries=store.loadIncomeEntries(); flexiblePeriods=screenDataSource.load().flexiblePeriods
-            periodStart=store.loadPeriodStart() ?: periodStart; periodEnd=store.loadPeriodEnd() ?: periodEnd
-            selectedPeriod=-1
-            store.saveSelectedPeriod(-1)
-            backupMessage="Предыдущее состояние данных восстановлено."
-        } else backupMessage="Не удалось восстановить предыдущую копию."
-        showSettings=false
+        screenDataScope.launch {
+            val restored = withContext(Dispatchers.IO) { store.restorePreviousBackup() }
+            if (restored) {
+                val snapshot = screenDataSource.load()
+                applyScreenDataSnapshot(snapshot, restorePeriodSelection = true)
+                selectedPeriod = -1
+                withContext(Dispatchers.IO) { store.saveSelectedPeriod(-1) }
+                backupMessage = "Предыдущее состояние данных восстановлено."
+            } else {
+                backupMessage = "Не удалось восстановить предыдущую копию."
+            }
+            showSettings = false
+        }
     },onSave={newIncome,newSavings,newCats,start,end,renameMap->
         launchCategoryWrite(
             updated = newCats,
@@ -4814,39 +4820,71 @@ private fun ThunBudgetApp() {
         text={Text("Все операции, доходы, категории, настройки бюджета и локальные резервные копии будут удалены без возможности отмены. Внешние экспортированные файлы не затрагиваются.")},
         confirmButton={
             Button(onClick={
-                showResetConfirmation=false
-                val reset = store.resetAllData()
-                if (reset) {
-                    income=store.loadIncome()
-                    savingsGoal=store.loadSavingsGoal()
-                    categories=store.loadCategories()
-                    autoRedistributionEnabled=store.loadAutoRedistributionEnabled()
-                    redistributionLedger=store.loadBudgetRedistributionLedger()
-                    expenses=store.loadExpenses()
-                    periodIncomes=store.loadPeriodIncomes()
-                    incomeEntries=store.loadIncomeEntries()
-                    flexiblePeriods=screenDataSource.load().flexiblePeriods
-                    selectedPeriod=if(isSecondPeriodToday) 1 else 0
-                    store.saveSelectedPeriod(selectedPeriod)
-                    periodStart=if(selectedPeriod==1) secondPeriodStart.toString() else firstPeriodStart.toString()
-                    periodEnd=if(selectedPeriod==1) secondPeriodEnd.toString() else firstPeriodEnd.toString()
-                    store.savePeriod(periodStart,periodEnd)
-                    selectedExpense=null
-                    selectedCategory=null
-                    historyQuery=""
-                    historyCategoryFilter="Все категории"
-                    historyYearFilter="Все годы";historyMonthNumberFilter="Все месяцы";historyDayFilter="Все числа"
-                    historyFromDate=""
-                    historyToDate=""
-                    amountLimit=100000f
-                    darkTheme=store.loadDarkTheme()
-                    externalBackupFolder=null
-                    tab=0
-                    backupMessage="Все данные приложения сброшены. Можно начать новый бюджет."
-                } else {
-                    backupMessage="Не удалось выполнить полный сброс. Данные не были очищены полностью."
+                showResetConfirmation = false
+                screenDataScope.launch {
+                    val reset = withContext(Dispatchers.IO) { store.resetAllData() }
+                    if (reset) {
+                        val snapshot = screenDataSource.load()
+                        applyScreenDataSnapshot(snapshot)
+
+                        val resetToday = LocalDate.now()
+                        val resetFirstStartDay = snapshot.reportingFirstStartDay
+                        val resetFirstEndDay = snapshot.reportingFirstEndDay
+                        val resetBaseMonth = YearMonth.from(
+                            if (resetToday.dayOfMonth < resetFirstStartDay) resetToday.minusMonths(1) else resetToday
+                        )
+                        val resetFirstStart = resetBaseMonth.atDay(
+                            resetFirstStartDay.coerceAtMost(resetBaseMonth.lengthOfMonth())
+                        )
+                        val resetFirstEnd = resetBaseMonth.atDay(
+                            resetFirstEndDay.coerceAtMost(resetBaseMonth.lengthOfMonth())
+                        )
+                        val resetSecondStart = resetFirstEnd.plusDays(1)
+                        val resetNextMonth = resetBaseMonth.plusMonths(1)
+                        val resetSecondEnd = resetNextMonth.atDay(
+                            resetFirstStartDay.coerceAtMost(resetNextMonth.lengthOfMonth())
+                        ).minusDays(1)
+                        val resetSelectedPeriod = if (
+                            resetToday.dayOfMonth < resetFirstStartDay ||
+                            resetToday.dayOfMonth > resetFirstEndDay
+                        ) 1 else 0
+                        val resetPeriodStart = if (resetSelectedPeriod == 1) {
+                            resetSecondStart.toString()
+                        } else {
+                            resetFirstStart.toString()
+                        }
+                        val resetPeriodEnd = if (resetSelectedPeriod == 1) {
+                            resetSecondEnd.toString()
+                        } else {
+                            resetFirstEnd.toString()
+                        }
+
+                        selectedPeriod = resetSelectedPeriod
+                        periodStart = resetPeriodStart
+                        periodEnd = resetPeriodEnd
+                        withContext(Dispatchers.IO) {
+                            store.saveSelectedPeriod(resetSelectedPeriod)
+                            store.savePeriod(resetPeriodStart, resetPeriodEnd)
+                        }
+                        selectedExpense = null
+                        selectedCategory = null
+                        historyQuery = ""
+                        historyCategoryFilter = "Все категории"
+                        historyYearFilter = "Все годы"
+                        historyMonthNumberFilter = "Все месяцы"
+                        historyDayFilter = "Все числа"
+                        historyFromDate = ""
+                        historyToDate = ""
+                        amountLimit = 100000f
+                        darkTheme = withContext(Dispatchers.IO) { store.loadDarkTheme() }
+                        externalBackupFolder = null
+                        tab = 0
+                        backupMessage = "Все данные приложения сброшены. Можно начать новый бюджет."
+                    } else {
+                        backupMessage = "Не удалось выполнить полный сброс. Данные не были очищены полностью."
+                    }
+                    showSettings = false
                 }
-                showSettings=false
             }) { Text("Да, удалить всё",color=MaterialTheme.colorScheme.error) }
         },
         dismissButton={TextButton(onClick={showResetConfirmation=false}) { Text("Отмена") }}
