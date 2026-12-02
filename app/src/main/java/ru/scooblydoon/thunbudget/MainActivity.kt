@@ -232,7 +232,8 @@ internal class BudgetStore(
      */
     private fun commitIncomeState(
         entries: List<IncomeEntry>,
-        expenses: List<Expense>? = null
+        expenses: List<Expense>? = null,
+        recurringPaymentsJson: String? = null
     ): String? {
         // Every legacy financial commit must preserve the same relationship
         // invariant as Room: a linked carryover income row points to exactly one
@@ -285,6 +286,7 @@ internal class BudgetStore(
             .putBoolean(IncomeLedgerRepository.MIGRATION_KEY, true)
             .putString("period_incomes", periodJson)
         expenses?.let { editor.putString("expenses", encodeExpensesForPersistence(it)) }
+        recurringPaymentsJson?.let { editor.putString(RecurringPaymentStore.KEY, it) }
         check(editor.commit()) { "Не удалось атомарно сохранить журнал доходов и связанные данные." }
         return runCatching { saveAutomaticBackup() }.exceptionOrNull()?.message
     }
@@ -980,6 +982,7 @@ internal class BudgetStore(
         today: LocalDate
     ): RecurringPaymentWriteConfirmationResult? =
         synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            requireCanonicalIncomeJournal()
             val currentPayments = loadRecurringPayments()
             val payment = currentPayments.firstOrNull { it.id == paymentId }
                 ?: return@synchronized null
@@ -1050,21 +1053,25 @@ internal class BudgetStore(
                 }
             }
 
-            // Keep the existing undo semantics, then commit both domain keys at once.
-            prepareUndoSnapshot()
-            check(
-                prefs.edit()
-                    .putString("expenses", expensesJson.toString())
-                    .putString(RecurringPaymentStore.KEY, paymentsJson.toString())
-                    .commit()
-            ) {
-                "Не удалось атомарно подтвердить регулярный платёж."
+            // Reconcile any carryover rows against the expense collection after
+            // recurring confirmation. Usually this is a no-op, but a manually
+            // recorded transfer can match a recurring template by title/category/date.
+            val updatedIncomeEntries = incomeLedger.load().mapNotNull { entry ->
+                val linkedExpenseId = entry.linkedExpenseId ?: return@mapNotNull entry
+                val linkedExpense = updatedExpenses.firstOrNull { it.id == linkedExpenseId }
+                    ?: return@mapNotNull null
+                entry.copy(amount = linkedExpense.amount)
             }
 
-            // The financial transaction is already committed. A backup-rotation
-            // failure must not make the UI report that the payment itself failed.
-            val backupWarning = runCatching { saveAutomaticBackup() }
-                .exceptionOrNull()?.message
+            // Keep the existing undo semantics, then commit expenses, the canonical
+            // income journal, its period mirror and recurring-payment completion in
+            // one SharedPreferences transaction.
+            prepareUndoSnapshot()
+            val backupWarning = commitIncomeState(
+                entries = updatedIncomeEntries,
+                expenses = updatedExpenses,
+                recurringPaymentsJson = paymentsJson.toString()
+            )
             RecurringPaymentWriteConfirmationResult(
                 createdExpense = createdExpense,
                 recordedExpense = recordedExpense,
