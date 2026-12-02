@@ -99,6 +99,18 @@ jobs:
           assert generated == committed, "Generated Room schema differs from the committed versioned baseline."
           print("Generated Room schema exactly matches the committed versioned baseline.")
           PY
+      - name: Prepare Android emulator acceleration
+        shell: bash
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo "KVM is available; the emulator can use hardware acceleration."
+          else
+            echo "KVM is unavailable; enabling the Android Emulator TCG software fallback."
+            echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
+          fi
       - name: Run Room SQLite instrumentation tests on AOSP emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -106,6 +118,7 @@ jobs:
           target: default
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 1800
           disable-animations: true
           script: gradle :app:connectedDebugAndroidTest
       - name: Upload unit test reports
