@@ -234,17 +234,18 @@ internal fun BankNotificationHistorySection(
     }
 
     editing?.let { item ->
+        val suggestedCategory = BankNotificationCategoryResolver.resolve(
+            categoryCandidate = item.effectiveCategory,
+            merchant = item.effectiveMerchant,
+            sourcePayload = item.sourcePayload,
+            availableCategories = categories,
+            userRules = userRules,
+            categoryWasEdited = item.editedCategory != null
+        )
         NotificationQueueEditDialog(
             item = item,
             categories = categories,
-            initialCategory = BankNotificationCategoryResolver.resolve(
-                categoryCandidate = item.effectiveCategory,
-                merchant = item.effectiveMerchant,
-                sourcePayload = item.sourcePayload,
-                availableCategories = categories,
-                userRules = userRules,
-                categoryWasEdited = item.editedCategory != null
-            ),
+            initialCategory = suggestedCategory,
             onDismiss = { editing = null },
             onSave = { amountKopecks, flow, merchant, category, dateIso, clearAmount ->
                 val saved = repository.editPending(
@@ -255,7 +256,7 @@ internal fun BankNotificationHistorySection(
                         item.editedMerchant != null || !it.equals(item.effectiveMerchant.orEmpty(), ignoreCase = true)
                     },
                     category = category.takeIf {
-                        item.editedCategory != null || !it.orEmpty().equals(initialCategory.orEmpty(), ignoreCase = true)
+                        item.editedCategory != null || !it.orEmpty().equals(suggestedCategory.orEmpty(), ignoreCase = true)
                     },
                     clearAmount = clearAmount,
                     dateIso = dateIso
