@@ -129,25 +129,12 @@ internal fun BankNotificationHistorySection(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    item.effectiveMerchant?.takeIf(String::isNotBlank)
-                                        ?: item.operationType.toNotificationLabel(),
-                                    modifier = Modifier.weight(1f),
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                                )
-                                Text(
-                                    when {
-                                        item.reviewReasons.isEmpty() && item.confidence >= 0.85 -> "Распознано"
-                                        item.reviewReasons.isNotEmpty() -> "Есть сомнения"
-                                        else -> "Автопроверка"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (item.reviewReasons.isEmpty() && item.confidence >= 0.85)
-                                        MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                item.effectiveMerchant?.takeIf(String::isNotBlank)
+                                    ?: item.operationType.toNotificationLabel(),
+                                modifier = Modifier.fillMaxWidth(),
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                            )
                             Text(
                                 item.effectiveAmountKopecks?.takeIf { it > 0L }?.let { formatKopecks(it) + " ₽" }
                                     ?: "Сумма не распознана",
@@ -172,14 +159,6 @@ internal fun BankNotificationHistorySection(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (item.reviewReasons.isNotEmpty()) {
-                                Text(
-                                    "Автопроверка: ${item.reviewReasons.joinToString()}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -206,20 +185,11 @@ internal fun BankNotificationHistorySection(
                                     )
                                 }
                             }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(
-                                    onClick = {
-                                        repository.reject(item.id, System.currentTimeMillis())
-                                        onChanged()
-                                    },
-                                    enabled = !importing
-                                ) { Text("Отклонить") }
-                            }
                             if (!amountValid || (!isImportableFlow && !isInternalFlow) || !categoryValid) {
                                 Text(
                                     when {
                                         !amountValid -> if (isInternalFlow) "Укажи сумму перемещения." else "Укажи корректную сумму, чтобы добавить операцию."
-                                        !isImportableFlow && !isInternalFlow -> "Направление автоматически не определено. Исправь его или отклони уведомление."
+                                        !isImportableFlow && !isInternalFlow -> "Направление не определено. Выбери расход, доход или перемещение между своими счетами."
                                         else -> "Выбери категорию из списка приложения."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -298,7 +268,7 @@ private fun NotificationQueueEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Проверка операции") },
+        title = { Text("Изменить операцию") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 OutlinedTextField(
