@@ -47,7 +47,23 @@ internal object OfflineMerchantCatalog {
         Entry("Лукойл", "Транспорт", listOf("лукойл", "lukoil")),
         Entry("Kula Bar", "Кафе и развлечения", listOf("kula bar", "кула бар"), "RU-KYA"),
         Entry("Перцы", "Кафе и развлечения", listOf("перцы", "перцы ресторан"), "RU-KYA"),
-        Entry("Генацвале", "Кафе и развлечения", listOf("генатцвале", "генацвале", "genatcvale"), "RU-KYA")
+        Entry("Генацвале", "Кафе и развлечения", listOf("генатцвале", "генацвале", "genatcvale"), "RU-KYA"),
+        Entry("МЕТРО", "Продукты", listOf("metro cash carry", "metro cash&carry", "metro c&c", "метро кэш энд кэрри", "метро кэш энд керри"), "RU"),
+        Entry("Фасоль", "Продукты", listOf("фасоль", "fasol", "fasol market"), "RU-KYA"),
+        Entry("Провинция Солгон", "Продукты", listOf("провинция солгон", "провинция24", "provinciya24", "solgon", "солгон"), "RU-KYA"),
+        Entry("Красноярский хлеб", "Продукты", listOf("красноярский хлеб", "красноярскхлеб", "krasnoyarsk bread"), "RU-KYA"),
+        Entry("Чистые Луга", "Продукты", listOf("чистые луга", "chistye luga"), "RU-KYA"),
+        Entry("БигСи", "Продукты", listOf("бигси", "bigsi", "big c", "bigc"), "RU-KYA"),
+        Entry("Эльсити", "Покупки", listOf("эльсити", "elcity", "elsiti"), "RU-KYA"),
+        Entry("ФАРМЭКОНОМ", "Здоровье", listOf("фармеконом", "фармэконом", "pharmeconom", "farmekonom"), "RU"),
+        Entry("Красноярскнефтепродукт", "Транспорт", listOf("красноярскнефтепродукт", "krasnoyarsknefteprodukt", "кнп", "knp", "кнп азс"), "RU-KYA"),
+        Entry("Green House", "Кафе и развлечения", listOf("green house", "greenhouse", "грин хаус", "гринхаус"), "RU-KYA"),
+        Entry("Академия кофе", "Кафе и развлечения", listOf("академия кофе", "akademiya kofe", "academy coffee"), "RU"),
+        Entry("Travelers Coffee", "Кафе и развлечения", listOf("travelers coffee", "travellers coffee", "трэвелерс кофе", "тревелерс кофе"), "RU"),
+        Entry("Бодрый день", "Кафе и развлечения", listOf("бодрый день", "bodry den", "bodryi den", "bodryy den"), "RU"),
+        Entry("КинзаЗа", "Кафе и развлечения", listOf("кинзаза", "кинза за", "kinzaza"), "RU-KYA"),
+        Entry("Перчини", "Кафе и развлечения", listOf("перчини", "perchini"), "RU"),
+        Entry("Хочу Пури", "Кафе и развлечения", listOf("хочу пури", "hochu puri", "khachu puri"), "RU")
     )
 
     @Volatile private var cachedEntries: List<Entry>? = null

@@ -1,16 +1,208 @@
 {
-  "catalogVersion": 1,
+  "catalogVersion": 2,
   "updatedAt": "2026-12-03",
-  "description": "Curated offline merchant aliases for Russia and the Krasnoyarsk region; starter coverage, not an exhaustive POI directory.",
-  "attribution": "Curated starter entries maintained by the ThunBudget project; not derived from OpenStreetMap.",
+  "description": "Curated offline merchant aliases for Russia and the Krasnoyarsk region; expanded regional and city-service coverage, not an exhaustive POI directory.",
+  "attribution": "Curated from public company pages, current local business references and regional retail reporting; not derived from OpenStreetMap.",
   "entries": [
     {
-      "canonicalName": "Пятёрочка",
+      "canonicalName": "Академия кофе",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "академия кофе",
+        "akademiya kofe",
+        "academy coffee"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Аллея",
       "categoryName": "Продукты",
       "aliases": [
-        "пятерочка",
-        "пятёрочка",
-        "pyaterochka"
+        "аллея",
+        "alleya"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Аптека от склада",
+      "categoryName": "Здоровье",
+      "aliases": [
+        "аптека от склада",
+        "от склада аптека"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Ашан",
+      "categoryName": "Продукты",
+      "aliases": [
+        "ашан",
+        "auchan"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Батон",
+      "categoryName": "Продукты",
+      "aliases": [
+        "батон",
+        "baton"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "БигСи",
+      "categoryName": "Продукты",
+      "aliases": [
+        "бигси",
+        "bigsi",
+        "big c",
+        "bigc"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Бодрый день",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "бодрый день",
+        "bodry den",
+        "bodryi den",
+        "bodryy den"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Газпромнефть",
+      "categoryName": "Транспорт",
+      "aliases": [
+        "газпромнефть",
+        "gazpromneft"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Генацвале",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "генатцвале",
+        "генацвале",
+        "genatcvale"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Губернские аптеки",
+      "categoryName": "Здоровье",
+      "aliases": [
+        "губернские аптеки",
+        "gubernskie apteki"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Детский мир",
+      "categoryName": "Покупки",
+      "aliases": [
+        "детский мир",
+        "detskiy mir"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Дикси",
+      "categoryName": "Продукты",
+      "aliases": [
+        "дикси",
+        "dixy"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Живика",
+      "categoryName": "Здоровье",
+      "aliases": [
+        "живика",
+        "zhivika"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "КинзаЗа",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "кинзаза",
+        "кинза за",
+        "kinzaza"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Командор",
+      "categoryName": "Продукты",
+      "aliases": [
+        "командор",
+        "commandor",
+        "komandor"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Красноярский хлеб",
+      "categoryName": "Продукты",
+      "aliases": [
+        "красноярский хлеб",
+        "красноярскхлеб",
+        "krasnoyarsk bread"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Красноярскнефтепродукт",
+      "categoryName": "Транспорт",
+      "aliases": [
+        "красноярскнефтепродукт",
+        "krasnoyarsknefteprodukt",
+        "кнп",
+        "knp",
+        "кнп азс"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Красный Яр",
+      "categoryName": "Продукты",
+      "aliases": [
+        "красный яр",
+        "красныйяр",
+        "krasyar"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Лента",
+      "categoryName": "Продукты",
+      "aliases": [
+        "лента",
+        "lenta"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Лукойл",
+      "categoryName": "Транспорт",
+      "aliases": [
+        "лукойл",
+        "lukoil"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "М.Видео",
+      "categoryName": "Покупки",
+      "aliases": [
+        "м видео",
+        "mvideo"
       ],
       "regionCode": "RU"
     },
@@ -24,20 +216,14 @@
       "regionCode": "RU"
     },
     {
-      "canonicalName": "Лента",
+      "canonicalName": "МЕТРО",
       "categoryName": "Продукты",
       "aliases": [
-        "лента",
-        "lenta"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Ашан",
-      "categoryName": "Продукты",
-      "aliases": [
-        "ашан",
-        "auchan"
+        "metro cash carry",
+        "metro cash&carry",
+        "metro c&c",
+        "метро кэш энд кэрри",
+        "метро кэш энд керри"
       ],
       "regionCode": "RU"
     },
@@ -62,115 +248,22 @@
       "regionCode": "RU"
     },
     {
-      "canonicalName": "Дикси",
-      "categoryName": "Продукты",
+      "canonicalName": "Перцы",
+      "categoryName": "Кафе и развлечения",
       "aliases": [
-        "дикси",
-        "dixy"
+        "перцы",
+        "перцы ресторан"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Перчини",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "перчини",
+        "perchini"
       ],
       "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Чижик",
-      "categoryName": "Продукты",
-      "aliases": [
-        "чижик",
-        "chizhik"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Светофор",
-      "categoryName": "Продукты",
-      "aliases": [
-        "светофор",
-        "svetofor"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Командор",
-      "categoryName": "Продукты",
-      "aliases": [
-        "командор",
-        "commandor",
-        "komandor"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Аллея",
-      "categoryName": "Продукты",
-      "aliases": [
-        "аллея",
-        "alleya"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Хороший",
-      "categoryName": "Продукты",
-      "aliases": [
-        "хороший",
-        "магазин хороший"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Красный Яр",
-      "categoryName": "Продукты",
-      "aliases": [
-        "красный яр",
-        "красныйяр",
-        "krasyar"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Батон",
-      "categoryName": "Продукты",
-      "aliases": [
-        "батон",
-        "baton"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Русский Разгуляйка",
-      "categoryName": "Продукты",
-      "aliases": [
-        "разгуляйка",
-        "русский разгуляйка",
-        "razgulyayka"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Ярче",
-      "categoryName": "Продукты",
-      "aliases": [
-        "ярче",
-        "yarche"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Губернские аптеки",
-      "categoryName": "Здоровье",
-      "aliases": [
-        "губернские аптеки",
-        "gubernskie apteki"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
-      "canonicalName": "Аптека от склада",
-      "categoryName": "Здоровье",
-      "aliases": [
-        "аптека от склада",
-        "от склада аптека"
-      ],
-      "regionCode": "RU-KYA"
     },
     {
       "canonicalName": "Пион-фарма",
@@ -183,86 +276,24 @@
       "regionCode": "RU-KYA"
     },
     {
-      "canonicalName": "Живика",
-      "categoryName": "Здоровье",
+      "canonicalName": "Провинция Солгон",
+      "categoryName": "Продукты",
       "aliases": [
-        "живика",
-        "zhivika"
+        "провинция солгон",
+        "провинция24",
+        "provinciya24",
+        "solgon",
+        "солгон"
       ],
       "regionCode": "RU-KYA"
     },
     {
-      "canonicalName": "Wildberries",
-      "categoryName": "Покупки",
+      "canonicalName": "Пятёрочка",
+      "categoryName": "Продукты",
       "aliases": [
-        "wildberries",
-        "wildberries ru",
-        "вайлдберриз"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Ozon",
-      "categoryName": "Покупки",
-      "aliases": [
-        "ozon",
-        "озон"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "DNS",
-      "categoryName": "Покупки",
-      "aliases": [
-        "dns",
-        "днс"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "М.Видео",
-      "categoryName": "Покупки",
-      "aliases": [
-        "м видео",
-        "mvideo"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Детский мир",
-      "categoryName": "Покупки",
-      "aliases": [
-        "детский мир",
-        "detskiy mir"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Fix Price",
-      "categoryName": "Покупки",
-      "aliases": [
-        "fix price",
-        "фикс прайс"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Яндекс Go",
-      "categoryName": "Транспорт",
-      "aliases": [
-        "яндекс go",
-        "yandex go",
-        "яндекс такси",
-        "yandex taxi"
-      ],
-      "regionCode": "RU"
-    },
-    {
-      "canonicalName": "Газпромнефть",
-      "categoryName": "Транспорт",
-      "aliases": [
-        "газпромнефть",
-        "gazpromneft"
+        "пятерочка",
+        "пятёрочка",
+        "pyaterochka"
       ],
       "regionCode": "RU"
     },
@@ -276,13 +307,140 @@
       "regionCode": "RU"
     },
     {
-      "canonicalName": "Лукойл",
-      "categoryName": "Транспорт",
+      "canonicalName": "Русский Разгуляйка",
+      "categoryName": "Продукты",
       "aliases": [
-        "лукойл",
-        "lukoil"
+        "разгуляйка",
+        "русский разгуляйка",
+        "razgulyayka"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Светофор",
+      "categoryName": "Продукты",
+      "aliases": [
+        "светофор",
+        "svetofor"
       ],
       "regionCode": "RU"
+    },
+    {
+      "canonicalName": "ФАРМЭКОНОМ",
+      "categoryName": "Здоровье",
+      "aliases": [
+        "фармеконом",
+        "фармэконом",
+        "pharmeconom",
+        "farmekonom"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Фасоль",
+      "categoryName": "Продукты",
+      "aliases": [
+        "фасоль",
+        "fasol",
+        "fasol market"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Хороший",
+      "categoryName": "Продукты",
+      "aliases": [
+        "хороший",
+        "магазин хороший"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Хочу Пури",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "хочу пури",
+        "hochu puri",
+        "khachu puri"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Чижик",
+      "categoryName": "Продукты",
+      "aliases": [
+        "чижик",
+        "chizhik"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Чистые Луга",
+      "categoryName": "Продукты",
+      "aliases": [
+        "чистые луга",
+        "chistye luga"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Эльсити",
+      "categoryName": "Покупки",
+      "aliases": [
+        "эльсити",
+        "elcity",
+        "elsiti"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "Яндекс Go",
+      "categoryName": "Транспорт",
+      "aliases": [
+        "яндекс go",
+        "yandex go",
+        "яндекс такси",
+        "yandex taxi"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Ярче",
+      "categoryName": "Продукты",
+      "aliases": [
+        "ярче",
+        "yarche"
+      ],
+      "regionCode": "RU-KYA"
+    },
+    {
+      "canonicalName": "DNS",
+      "categoryName": "Покупки",
+      "aliases": [
+        "dns",
+        "днс"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Fix Price",
+      "categoryName": "Покупки",
+      "aliases": [
+        "fix price",
+        "фикс прайс"
+      ],
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Green House",
+      "categoryName": "Кафе и развлечения",
+      "aliases": [
+        "green house",
+        "greenhouse",
+        "грин хаус",
+        "гринхаус"
+      ],
+      "regionCode": "RU-KYA"
     },
     {
       "canonicalName": "Kula Bar",
@@ -294,23 +452,34 @@
       "regionCode": "RU-KYA"
     },
     {
-      "canonicalName": "Перцы",
-      "categoryName": "Кафе и развлечения",
+      "canonicalName": "Ozon",
+      "categoryName": "Покупки",
       "aliases": [
-        "перцы",
-        "перцы ресторан"
+        "ozon",
+        "озон"
       ],
-      "regionCode": "RU-KYA"
+      "regionCode": "RU"
     },
     {
-      "canonicalName": "Генацвале",
+      "canonicalName": "Travelers Coffee",
       "categoryName": "Кафе и развлечения",
       "aliases": [
-        "генатцвале",
-        "генацвале",
-        "genatcvale"
+        "travelers coffee",
+        "travellers coffee",
+        "трэвелерс кофе",
+        "тревелерс кофе"
       ],
-      "regionCode": "RU-KYA"
+      "regionCode": "RU"
+    },
+    {
+      "canonicalName": "Wildberries",
+      "categoryName": "Покупки",
+      "aliases": [
+        "wildberries",
+        "wildberries ru",
+        "вайлдберриз"
+      ],
+      "regionCode": "RU"
     }
   ]
 }

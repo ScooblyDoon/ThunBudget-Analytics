@@ -21,6 +21,24 @@ class OfflineMerchantCatalogTest {
         assertEquals("Транспорт", OfflineMerchantCatalog.findMatch("Оплата YANDEX GO")?.categoryName)
     }
 
+
+    @Test
+    fun expandedRegionalAndCityMerchantAliasesUseExistingBudgetCategories() {
+        val fasol = OfflineMerchantCatalog.findMatch("Покупка ФАСОЛЬ Красноярск 740 ₽")
+        val pharmacy = OfflineMerchantCatalog.findMatch("Оплата ФАРМЭКОНОМ")
+        val fuel = OfflineMerchantCatalog.findMatch("Оплата КНП АЗС")
+        val coffee = OfflineMerchantCatalog.findMatch("Оплата GREEN HOUSE")
+        val cafe = OfflineMerchantCatalog.findMatch("Покупка ХОЧУ ПУРИ")
+
+        assertEquals("Фасоль", fasol?.canonicalName)
+        assertEquals("RU-KYA", fasol?.regionCode)
+        assertEquals("Продукты", fasol?.categoryName)
+        assertEquals("Здоровье", pharmacy?.categoryName)
+        assertEquals("Транспорт", fuel?.categoryName)
+        assertEquals("Кафе и развлечения", coffee?.categoryName)
+        assertEquals("Кафе и развлечения", cafe?.categoryName)
+    }
+
     @Test
     fun unknownTextDoesNotCreateAMerchantMatch() {
         assertEquals(null, OfflineMerchantCatalog.findMatch("Покупка неизвестный магазин 500 ₽"))
