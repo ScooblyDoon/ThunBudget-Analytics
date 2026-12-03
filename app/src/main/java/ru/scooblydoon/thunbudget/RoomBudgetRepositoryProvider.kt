@@ -62,6 +62,7 @@ internal class RoomBudgetRepositoryProvider(
      * reclassifies an already-committed financial write as failed.
      */
     suspend fun <T> withWriteRepository(
+        recordUndoSnapshot: Boolean = true,
         operation: suspend (RoomBudgetRepository) -> T
     ): T = withContext(ioDispatcher) {
         var repository = getOrOpenVerifiedRepository()
@@ -106,10 +107,15 @@ internal class RoomBudgetRepositoryProvider(
 
             if (after != before) {
                 withContext(NonCancellable) {
-                    try {
-                        beforeSuccessfulWrite(before)
-                    } catch (error: Exception) {
-                        runCatching { onUndoSnapshotFailure(error) }
+                    // Automatic follow-up calculations (for example, budget redistribution
+                    // triggered by a just-imported transaction) are part of the preceding
+                    // user action. They must not replace its pre-action undo point.
+                    if (recordUndoSnapshot) {
+                        try {
+                            beforeSuccessfulWrite(before)
+                        } catch (error: Exception) {
+                            runCatching { onUndoSnapshotFailure(error) }
+                        }
                     }
                     try {
                         afterSuccessfulWrite(repository)
