@@ -199,7 +199,11 @@ internal object BudgetWidgetSummaryFactory {
             firstStartDay = firstStartDay,
             firstEndDay = firstEndDay
         )
-        val periodIncome = budgetSummary.effectiveIncome
+        val effectiveIncome = budgetSummary.effectiveIncome
+        val periodIncomeRowExists = periodIncomes.any {
+            it.start == start.toString() && it.end == end.toString()
+        }
+        val periodIncomeIsDefined = periodIncomeRowExists || budgetSummary.carryoverIncome != 0.0
         val planned = budgetSummary.plannedBudget
         val periodExpenses = expenses.filter { expense ->
             runCatching {
