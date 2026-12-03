@@ -20,6 +20,9 @@ import kotlinx.coroutines.launch
  */
 class TBankNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queueRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        NotificationReviewQueueRepositoryProvider.get(applicationContext)
+    }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -44,9 +47,25 @@ class TBankNotificationListenerService : NotificationListenerService() {
         // strings and scalar metadata to the IO coroutine.
         val notification = sbn.notification
         val extras = notification?.extras
+        val hasExtras = extras != null
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-        val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val bigTitle = extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
         val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val textParts = buildList {
+            listOf(
+                Notification.EXTRA_TEXT,
+                Notification.EXTRA_SUB_TEXT,
+                Notification.EXTRA_INFO_TEXT,
+                Notification.EXTRA_SUMMARY_TEXT
+            ).forEach { key ->
+                extras?.getCharSequence(key)?.toString()?.takeIf { it.isNotBlank() }?.let(::add)
+            }
+            extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                ?.let(::addAll)
+            notification?.tickerText?.toString()?.takeIf { it.isNotBlank() }?.let(::add)
+        }.distinct()
+        val text = textParts.joinToString("\n").takeIf { it.isNotBlank() }
         val packageName = sbn.packageName
         val postedAt = sbn.postTime
         val deliveryKey = TBankNotificationParser.notificationDeliveryKey(sbn.key, postedAt)
@@ -54,7 +73,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
         serviceScope.launch {
             try {
                 NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext)
-                if (extras == null) {
+                if (!hasExtras) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch
                 }
@@ -62,7 +81,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 val parsed = TBankNotificationParser.parse(
                     TBankNotificationParser.Input(
                         packageName = packageName,
-                        title = title,
+                        title = title ?: bigTitle,
                         text = text,
                         bigText = bigText,
                         postTimeMillis = postedAt,
@@ -75,14 +94,9 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 }
 
                 val payload = NotificationPayloadRedactor.redact(
-                    listOfNotNull(title, text, bigText).distinct().joinToString("\n")
+                    listOfNotNull(title, bigTitle, text, bigText).distinct().joinToString("\n")
                 )
-                val repository = NotificationReviewQueueRepository(
-                    SharedPreferencesNotificationQueueStore(
-                        getSharedPreferences("thunbudget_bank_import", MODE_PRIVATE)
-                    )
-                )
-                when (repository.enqueue(parsed, packageName, payload)) {
+                when (queueRepository.enqueue(parsed, packageName, payload)) {
                     NotificationQueueEnqueueResult.INSERTED ->
                         NotificationListenerDiagnosticsStore.onQueued(applicationContext)
                     NotificationQueueEnqueueResult.ALREADY_QUEUED,

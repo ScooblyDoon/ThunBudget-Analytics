@@ -1745,13 +1745,8 @@ private fun ThunBudgetApp() {
         context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
     }
 
-    val bankImportPreferences = remember(context) {
-        context.getSharedPreferences("thunbudget_bank_import", Context.MODE_PRIVATE)
-    }
-    val notificationQueueRepository = remember(context, bankImportPreferences) {
-        NotificationReviewQueueRepository(
-            SharedPreferencesNotificationQueueStore(bankImportPreferences)
-        )
+    val notificationQueueRepository = remember(context) {
+        NotificationReviewQueueRepositoryProvider.get(context)
     }
     var bankQueueItems by remember { mutableStateOf(notificationQueueRepository.loadAll()) }
     var bankListenerDiagnostics by remember {

@@ -50,12 +50,12 @@ internal object NotificationListenerDiagnosticsStore {
             .putBoolean(CONNECTED, true)
             .putLong(LAST_CONNECTED, System.currentTimeMillis())
             .remove(LAST_ERROR)
-            .commit()
+            .apply()
     }
 
     @Synchronized
     fun onDisconnected(context: Context) {
-        preferences(context).edit().putBoolean(CONNECTED, false).commit()
+        preferences(context).edit().putBoolean(CONNECTED, false).apply()
     }
 
     @Synchronized
@@ -64,32 +64,34 @@ internal object NotificationListenerDiagnosticsStore {
         prefs.edit()
             .putLong(LAST_NOTIFICATION, System.currentTimeMillis())
             .putInt(RECEIVED, prefs.getInt(RECEIVED, 0) + 1)
-            .commit()
+            .apply()
     }
 
     @Synchronized
     fun onQueued(context: Context) {
         val prefs = preferences(context)
-        prefs.edit().putInt(QUEUED, prefs.getInt(QUEUED, 0) + 1).commit()
+        prefs.edit().putInt(QUEUED, prefs.getInt(QUEUED, 0) + 1).apply()
     }
 
     @Synchronized
     fun onIgnored(context: Context) {
         val prefs = preferences(context)
-        prefs.edit().putInt(IGNORED, prefs.getInt(IGNORED, 0) + 1).commit()
+        prefs.edit().putInt(IGNORED, prefs.getInt(IGNORED, 0) + 1).apply()
     }
 
     @Synchronized
     fun onDuplicate(context: Context) {
         val prefs = preferences(context)
-        prefs.edit().putInt(DUPLICATES, prefs.getInt(DUPLICATES, 0) + 1).commit()
+        prefs.edit().putInt(DUPLICATES, prefs.getInt(DUPLICATES, 0) + 1).apply()
     }
 
     @Synchronized
     fun onError(context: Context, error: Throwable) {
+        val rawMessage = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+        val safeMessage = NotificationPayloadRedactor.redact(rawMessage).take(160)
         preferences(context).edit()
-            .putString(LAST_ERROR, error.message?.take(160) ?: error.javaClass.simpleName)
-            .commit()
+            .putString(LAST_ERROR, safeMessage)
+            .apply()
     }
 
     fun isAccessEnabled(context: Context): Boolean {

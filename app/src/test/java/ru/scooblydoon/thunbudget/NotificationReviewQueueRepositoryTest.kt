@@ -59,6 +59,28 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(2, queue.loadPending().size)
     }
 
+    @Test fun parallelNotificationEnqueuesDoNotOverwriteEachOther() {
+        val store = MemoryStore()
+        val nextId = java.util.concurrent.atomic.AtomicInteger()
+        val queue = NotificationReviewQueueRepository(store) { "parallel-${nextId.getAndIncrement()}" }
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            val tasks = (0 until 48).map { index ->
+                executor.submit {
+                    queue.enqueue(
+                        event("Покупка Магнит ${index + 1} ₽", key = "notification-$index"),
+                        packageName,
+                        "payload-$index"
+                    )
+                }
+            }
+            tasks.forEach { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+        } finally {
+            executor.shutdownNow()
+        }
+        assertEquals(48, queue.loadPending().size)
+    }
+
     @Test fun stableIdentityPreventsDuplicateDelivery() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         val candidate = event("Покупка Магнит 100 ₽", key = "same-key")
