@@ -6766,11 +6766,16 @@ private fun SettingsDialog(
                                 MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Событий Listener: ${bankListenerDiagnostics.notificationsReceived} · Уникальных уведомлений: ${bankListenerDiagnostics.uniqueNotifications} · В очереди: ${bankListenerDiagnostics.eventsQueued}",
+                            "Событий Listener: ${bankListenerDiagnostics.notificationsReceived} · Добавлено в очередь всего: ${bankListenerDiagnostics.eventsQueued}",
                             style=MaterialTheme.typography.bodySmall
                         )
                         Text(
                             "Не распознано: ${bankListenerDiagnostics.ignoredNotifications} · Повторы: ${bankListenerDiagnostics.duplicateNotifications}",
+                            style=MaterialTheme.typography.bodySmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Ожидают добавления: $pendingBankNotificationCount",
                             style=MaterialTheme.typography.bodySmall,
                             color=MaterialTheme.colorScheme.onSurfaceVariant
                         )
