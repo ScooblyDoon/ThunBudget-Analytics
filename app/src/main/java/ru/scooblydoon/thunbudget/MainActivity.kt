@@ -2502,27 +2502,24 @@ private fun ThunBudgetApp() {
     fun reparseLegacyBankNotifications() {
         if (bankReparsing) return
         val candidates = notificationQueueRepository.loadActionable().filter { item ->
-            item.editedAmountKopecks == null &&
-                item.editedFlow == null &&
-                item.editedMerchant == null &&
-                item.editedCategory == null &&
-                (
-                    item.effectiveAmountKopecks == null ||
-                    item.effectiveFlow == TBankNotificationParser.Flow.REVIEW.name ||
-                    (
-                        item.operationType in setOf("TRANSFER_IN", "TRANSFER_OUT", "OWN_ACCOUNT_TRANSFER") &&
-                            item.editedMerchant == null &&
-                            item.effectiveMerchant?.let {
-                                it.contains("₽") || it.contains("счет", ignoreCase = true) ||
-                                    it.contains("счёт", ignoreCase = true) || it.contains("RUB", ignoreCase = true)
-                            } == true
-                    ) ||
-                    (
-                        item.effectiveFlow == TBankNotificationParser.Flow.EXPENSE.name &&
-                            (item.effectiveCategory.isNullOrBlank() ||
-                                item.effectiveCategory.equals("Другое", ignoreCase = true))
-                    )
-                )
+            val amountNeedsRecognition =
+                item.effectiveAmountKopecks == null && !item.amountWasCleared &&
+                    item.editedAmountKopecks == null
+            val flowNeedsRecognition =
+                item.flow == TBankNotificationParser.Flow.REVIEW.name && item.editedFlow == null
+            val merchantNeedsCleanup =
+                item.operationType in setOf("TRANSFER_IN", "TRANSFER_OUT", "OWN_ACCOUNT_TRANSFER") &&
+                    item.editedMerchant == null &&
+                    item.effectiveMerchant?.let {
+                        it.contains("₽") || it.contains("счет", ignoreCase = true) ||
+                            it.contains("счёт", ignoreCase = true) || it.contains("RUB", ignoreCase = true)
+                    } == true
+            val categoryNeedsRecognition =
+                item.effectiveFlow == TBankNotificationParser.Flow.EXPENSE.name &&
+                    item.editedCategory == null &&
+                    (item.effectiveCategory.isNullOrBlank() ||
+                        item.effectiveCategory.equals("Другое", ignoreCase = true))
+            amountNeedsRecognition || flowNeedsRecognition || merchantNeedsCleanup || categoryNeedsRecognition
         }
         if (candidates.isEmpty()) {
             refreshBankImportStatus()

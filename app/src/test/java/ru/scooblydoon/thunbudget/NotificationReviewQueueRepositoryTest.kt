@@ -261,6 +261,36 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals("Прочее", updated.effectiveCategory)
     }
 
+    @Test fun reparseFillsMissingAmountAndFlowWithoutOverwritingOnlyManualCategoryEdit() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "partially-edited" }
+        val original = event("Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽", key = "partial")
+        queue.enqueue(
+            original.copy(
+                flow = TBankNotificationParser.Flow.REVIEW,
+                amountKopecks = null,
+                merchant = "10 ₽, счет RUB. Марк П",
+                category = "Другое",
+                reviewReasons = listOf(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT)
+            ),
+            packageName,
+            "Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽"
+        )
+        val item = queue.loadPending().single()
+        assertTrue(queue.editPending(item.id, category = "Личные расходы"))
+        assertTrue(queue.confirm(item.id, 100L))
+
+        val reparsed = event("Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽", key = "partial")
+        assertTrue(queue.reconcileParsedCandidate(item.id, reparsed))
+        val updated = queue.loadActionable().single()
+
+        assertEquals(1_000L, updated.effectiveAmountKopecks)
+        assertEquals("EXPENSE", updated.effectiveFlow)
+        assertEquals("Личные расходы", updated.effectiveCategory)
+        assertNull(updated.effectiveMerchant)
+        assertEquals(NotificationQueueStatus.CONFIRMED, updated.status)
+    }
+
     @Test fun nonTrustedPackageIsRejected() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         try {
