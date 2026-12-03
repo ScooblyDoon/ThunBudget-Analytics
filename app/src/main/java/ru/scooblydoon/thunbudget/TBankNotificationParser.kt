@@ -226,7 +226,7 @@ object TBankNotificationParser {
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
         // Preserve a named transfer counterparty as the operation title.
-        val counterpartyPattern = Regex("""(?i)(?:поступление\s+от|зачисление\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|получатель|кому)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4}|баланс|остаток)|$)""")
+        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|получатель|кому)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4}|баланс|остаток)|$)""")
         val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
             ?.trim(' ', '.', ',', ':', '—', '-')
             ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }

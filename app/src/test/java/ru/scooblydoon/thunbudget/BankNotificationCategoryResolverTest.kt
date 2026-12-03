@@ -133,6 +133,18 @@ class BankNotificationCategoryResolverTest {
     }
 
     @Test
+    fun catalogueCanReplaceOnlyTheCatchAllCandidate() {
+        val result = BankNotificationCategoryResolver.resolve(
+            categoryCandidate = "Другое",
+            merchant = "Магнит",
+            sourcePayload = "Покупка Магнит 350 ₽",
+            availableCategories = categories,
+            userRules = emptyList()
+        )
+        assertEquals("Продукты", result)
+    }
+
+    @Test
     fun unknownMerchantDoesNotFallIntoFirstUnrelatedCategoryWhenNoCatchAllExists() {
         val result = BankNotificationCategoryResolver.resolve(
             categoryCandidate = null,

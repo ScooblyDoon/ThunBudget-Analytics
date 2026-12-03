@@ -30,6 +30,15 @@ internal object BankNotificationCategoryResolver {
         )?.takeIf { it.source == CategorySuggestionSource.USER_RULE }
         if (userSuggestion != null) return userSuggestion.categoryName
 
+        // A concrete, already valid candidate must not be overwritten by a broad
+        // catalogue match. Only a catch-all candidate is treated as unresolved.
+        val candidateIsCatchAll = categoryCandidate?.let {
+            it.equals("Другое", ignoreCase = true) ||
+                it.equals("Прочее", ignoreCase = true) ||
+                it.equals("Без категории", ignoreCase = true)
+        } == true
+        if (validCandidate != null && !candidateIsCatchAll) return validCandidate
+
         val catalogCategory = OfflineMerchantCatalog.findMatch(description, merchant)?.categoryName?.let { candidate ->
             available.firstOrNull { it.equals(candidate, ignoreCase = true) }
         }
