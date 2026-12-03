@@ -151,6 +151,27 @@ class TBankNotificationParserTest {
         assertEquals("Другое", event.category)
     }
 
+    @Test fun cashbackAmountIsRecognizedButBalanceIsExcluded() {
+        val event = TBankNotificationParser.parse(
+            input("Кэшбэк 120 ₽, остаток 9 426,47 ₽")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.CASHBACK, event.operationType)
+        assertEquals(12_000L, event.amountKopecks)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+    }
+
+    @Test fun refundAmountIsRecognizedButStillRequiresManualLink() {
+        val event = TBankNotificationParser.parse(
+            input("Возврат покупки Магнит 500 ₽, баланс 9 426,47 ₽")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.REFUND, event.operationType)
+        assertEquals(50_000L, event.amountKopecks)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertTrue(event.reviewReasons.contains(TBankNotificationParser.ReviewReason.REFUND_WITHOUT_ORIGINAL))
+    }
+
     @Test fun cashbackIsIncomeCandidate() {
         val event = TBankNotificationParser.parse(input("Кэшбэк 120 ₽"))!!
         assertEquals(TBankNotificationParser.OperationType.CASHBACK, event.operationType)

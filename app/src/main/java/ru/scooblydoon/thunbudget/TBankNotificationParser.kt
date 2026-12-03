@@ -216,17 +216,28 @@ object TBankNotificationParser {
 
         if (type == OperationType.BALANCE_NOTICE) return null
 
-        val transactionLabels = listOf(
-            "покупка", "оплата", "оплачено", "списание", "списано",
-            "purchase", "payment", "перевод", "поступление", "зачисление",
-            "пополнение", "снятие наличных", "выдача наличных",
-            "внесение наличных", "перечисление", "подписка"
-        )
-        val informationalLabels = listOf(
-            "кэшбэк", "кешбэк", "cashback", "баланс", "остаток",
-            "доступно на счете", "доступно на карте", "комиссия",
-            "комисс", "лимит", "задолженность"
-        )
+        val transactionLabels = buildList {
+            addAll(
+                listOf(
+                    "покупка", "оплата", "оплачено", "списание", "списано",
+                    "purchase", "payment", "перевод", "поступление", "зачисление",
+                    "пополнение", "снятие наличных", "выдача наличных",
+                    "внесение наличных", "перечисление", "подписка",
+                    "возврат", "возвращено", "вернули", "refund"
+                )
+            )
+            if (type == OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback"))
+        }
+        val informationalLabels = buildList {
+            addAll(
+                listOf(
+                    "баланс", "остаток", "доступно на счете",
+                    "доступно на карте", "комиссия", "комисс",
+                    "лимит", "задолженность"
+                )
+            )
+            if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback"))
+        }
 
         // Each candidate is evaluated against the text since the previous amount.
         // This distinguishes a transaction amount from later balance/fee/cashback
