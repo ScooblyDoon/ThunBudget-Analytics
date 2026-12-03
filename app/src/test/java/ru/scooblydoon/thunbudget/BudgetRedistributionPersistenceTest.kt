@@ -52,6 +52,17 @@ class BudgetRedistributionPersistenceTest {
     }
 
     @Test
+    fun ordinaryDoubleArithmeticNoiseIsRoundedToKopecks() {
+        val encoded = BudgetRedistributionLedgerCodec.encode(
+            listOf(row(amount = 10.1 + 0.2))
+        )
+
+        val restored = BudgetRedistributionLedgerCodec.decode(encoded).single()
+
+        assertEquals(10.3, restored.amount, 0.0000001)
+    }
+
+    @Test
     fun invalidMoneyPrecisionIsRejected() {
         assertThrows(IllegalArgumentException::class.java) {
             BudgetRedistributionLedgerCodec.encode(listOf(row(amount = 1.234)))
