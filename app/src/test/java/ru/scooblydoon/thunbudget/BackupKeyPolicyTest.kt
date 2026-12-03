@@ -28,6 +28,7 @@ class BackupKeyPolicyTest {
             "reporting_first_end_day" to "23",
             "assistant_memory_v1" to "{\"schemaVersion\":1}",
             "assistant_recognition_aliases_v1" to "{\"schemaVersion\":1,\"aliases\":{}}",
+            "merchant_category_rules_v1" to "[{\"merchant\":\"Магнит\",\"category\":\"Продукты\"}]",
             "dark_theme" to false,
             "income_ledger_migration_v1" to true,
             "budget_auto_redistribution_enabled" to false,

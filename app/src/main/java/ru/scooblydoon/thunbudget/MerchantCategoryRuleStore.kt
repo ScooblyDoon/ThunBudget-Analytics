@@ -11,7 +11,7 @@ import java.util.Locale
  */
 internal class MerchantCategoryRuleStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
-        "thunbudget_bank_import",
+        "thunbudget",
         Context.MODE_PRIVATE
     )
 

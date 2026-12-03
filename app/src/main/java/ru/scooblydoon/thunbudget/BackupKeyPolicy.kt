@@ -27,7 +27,8 @@ internal object BackupKeyPolicy {
         "reporting_first_start_day",
         "reporting_first_end_day",
         "assistant_memory_v1",
-        "assistant_recognition_aliases_v1"
+        "assistant_recognition_aliases_v1",
+        "merchant_category_rules_v1"
     )
 
     private val booleanKeys = setOf(

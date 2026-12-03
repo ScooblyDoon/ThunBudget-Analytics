@@ -40,7 +40,8 @@ internal object RoomBackupV2Codec {
         "dashboard_order",
         "navigation_order",
         "assistant_memory_v1",
-        "assistant_recognition_aliases_v1"
+        "assistant_recognition_aliases_v1",
+        "merchant_category_rules_v1"
     )
     private val booleanPreferenceKeys = setOf("dark_theme", "widget_hide_amounts")
 

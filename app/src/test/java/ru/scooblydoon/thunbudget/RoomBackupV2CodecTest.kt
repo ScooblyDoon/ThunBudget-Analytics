@@ -17,7 +17,8 @@ class RoomBackupV2CodecTest {
             "dark_theme" to true,
             "widget_hide_amounts" to false,
             "dashboard_order" to "[\"period\",\"budget\",\"income\"]",
-            "assistant_memory_v1" to "{\"schemaVersion\":1}"
+            "assistant_memory_v1" to "{\"schemaVersion\":1}",
+            "merchant_category_rules_v1" to "[{\"merchant\":\"Магнит\",\"category\":\"Продукты\"}]"
         )
         val createdAt = Instant.parse("2026-12-01T10:15:30Z")
 
@@ -79,6 +80,7 @@ class RoomBackupV2CodecTest {
                 "widget_hide_amounts" to false,
                 "dashboard_order" to "[\"period\"]",
                 "assistant_memory_v1" to "{\"schemaVersion\":1}",
+                "merchant_category_rules_v1" to "[{\"merchant\":\"Магнит\",\"category\":\"Продукты\"}]",
                 "payment_notification_permission_requested" to true,
                 "external_backup_tree_uri" to "content://private-folder",
                 "income" to "120000"
@@ -90,13 +92,14 @@ class RoomBackupV2CodecTest {
                 "dark_theme" to true,
                 "widget_hide_amounts" to false,
                 "dashboard_order" to "[\"period\"]",
-                "assistant_memory_v1" to "{\"schemaVersion\":1}"
+                "assistant_memory_v1" to "{\"schemaVersion\":1}",
+                "merchant_category_rules_v1" to "[{\"merchant\":\"Магнит\",\"category\":\"Продукты\"}]"
             ),
             captured
         )
         assertEquals(
             setOf("dark_theme", "widget_hide_amounts", "dashboard_order", "navigation_order",
-                "assistant_memory_v1", "assistant_recognition_aliases_v1"),
+                "assistant_memory_v1", "assistant_recognition_aliases_v1", "merchant_category_rules_v1"),
             RoomBackupV2Codec.portablePreferenceKeys()
         )
     }
