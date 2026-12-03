@@ -1751,6 +1751,7 @@ private fun ThunBudgetApp() {
     }
     var bankQueueItems by remember { mutableStateOf(notificationQueueRepository.loadAll()) }
     var bankImportingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var bankReparsing by remember { mutableStateOf(false) }
     var bankListenerDiagnostics by remember {
         mutableStateOf(NotificationListenerDiagnosticsStore.read(context))
     }
@@ -2495,6 +2496,72 @@ private fun ThunBudgetApp() {
                     ).show()
                     onFailure(error)
                 }
+            }
+        }
+    }
+
+    fun reparseLegacyBankNotifications() {
+        if (bankReparsing) return
+        val candidates = notificationQueueRepository.loadActionable().filter { item ->
+            item.editedAmountKopecks == null &&
+                item.editedFlow == null &&
+                item.editedMerchant == null &&
+                item.editedCategory == null &&
+                (
+                    item.effectiveAmountKopecks == null ||
+                    item.effectiveFlow == TBankNotificationParser.Flow.REVIEW.name ||
+                    item.effectiveCategory.isNullOrBlank() ||
+                    item.effectiveCategory.equals("Другое", ignoreCase = true)
+                )
+        }
+        if (candidates.isEmpty()) {
+            refreshBankImportStatus()
+            Toast.makeText(context, "Нет старых уведомлений, требующих повторного распознавания.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        bankReparsing = true
+        screenDataScope.launch {
+            try {
+                val reparsedCount = withContext(Dispatchers.IO) {
+                    val defaultCategories = listOf(
+                        "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
+                        "Покупки", "Здоровье", "Накопления", "Прочее"
+                    )
+                    val availableCategoryNames = categories.map { it.name }.ifEmpty { defaultCategories }
+                    val merchantRules = MerchantCategoryRuleStore(context)
+                    val rules = merchantRules.load()
+                    candidates.count { item ->
+                        val event = TBankNotificationParser.parse(
+                            TBankNotificationParser.Input(
+                                packageName = item.sourcePackage,
+                                title = item.effectiveMerchant,
+                                text = item.sourcePayload,
+                                postTimeMillis = item.observedAtMillis,
+                                notificationKey = item.notificationKey,
+                                bankReferenceId = item.bankReferenceId,
+                                availableCategories = availableCategoryNames,
+                                userCategoryRules = rules
+                            )
+                        )
+                        event != null && notificationQueueRepository.reconcileParsedCandidate(item.id, event)
+                    }
+                }
+                refreshBankImportStatus()
+                Toast.makeText(
+                    context,
+                    "Повторно распознано уведомлений: $reparsedCount из ${candidates.size}. Проверь суммы и направления перед добавлением.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (error: Throwable) {
+                Toast.makeText(
+                    context,
+                    error.message ?: "Не удалось повторно распознать старые уведомления.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                bankReparsing = false
+                refreshBankImportStatus()
             }
         }
     }
@@ -4734,7 +4801,8 @@ private fun ThunBudgetApp() {
                                 showHistoryBankImports = it
                                 persistUiExpanded(context, "history_bank_imports", it)
                             },
-                            onRefresh = { refreshBankImportStatus() },
+                            isRefreshing = bankReparsing,
+                            onRefresh = { reparseLegacyBankNotifications() },
                             onImport = { item -> importBankNotification(item) },
                             onChanged = { refreshBankImportStatus() }
                         )

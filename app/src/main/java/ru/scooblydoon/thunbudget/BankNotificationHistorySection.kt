@@ -43,6 +43,7 @@ internal fun BankNotificationHistorySection(
     categories: List<String>,
     expanded: Boolean,
     importingIds: Set<String>,
+    isRefreshing: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onImport: (NotificationQueueItem) -> Unit,
@@ -82,7 +83,9 @@ internal fun BankNotificationHistorySection(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                TextButton(onClick = onRefresh) { Text("Обновить") }
+                TextButton(onClick = onRefresh, enabled = !isRefreshing) {
+                    Text(if (isRefreshing) "Распознаём…" else "Обновить и распознать")
+                }
             }
 
             if (actionable.isEmpty()) {
