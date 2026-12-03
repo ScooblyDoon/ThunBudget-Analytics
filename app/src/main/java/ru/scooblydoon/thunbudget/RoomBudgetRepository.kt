@@ -1334,9 +1334,10 @@ internal object RoomBudgetDomainMapper {
     fun toBudgetRedistributionTransferEntities(
         items: List<AppliedBudgetRedistributionTransfer>
     ): List<BudgetRedistributionTransferEntity> {
-        require(items.map { it.proposalFingerprint to it.appliedAt }.distinct().size == items.size) {
-            "В журнале перераспределения повторяется операция."
-        }
+        // One proposal may legitimately produce several transfers, all sharing
+        // the same fingerprint and appliedAt. Validate the complete transfer
+        // identity instead of treating those rows as duplicates.
+        BudgetRedistributionLedgerCodec.validate(items)
         return items.map { item ->
             val start = item.periodStart.toString()
             val end = item.periodEnd.toString()
