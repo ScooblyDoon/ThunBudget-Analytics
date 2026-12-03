@@ -2283,6 +2283,10 @@ private fun ThunBudgetApp() {
                             else -> savedPeriodEnd ?: (if (isSecondPeriod) secondEnd else firstEnd).toString()
                         }
                         screenDataReady = true
+                        // The Android widget's periodic update is only a fallback.
+                        // Refresh it immediately after the authoritative Room/legacy
+                        // snapshot is loaded (including app resume and undo refreshes).
+                        BudgetWidgetProvider.refreshAll(context.applicationContext)
                     } catch (error: Exception) {
                         if (error is kotlinx.coroutines.CancellationException) throw error
                         screenDataError = error.message ?: "Не удалось загрузить данные бюджета."
@@ -2318,6 +2322,7 @@ private fun ThunBudgetApp() {
                     if (writeVersion == recurringPaymentWriteVersion) {
                         recurringPayments = persisted
                     }
+                    BudgetWidgetProvider.refreshAll(context.applicationContext)
                 }.onFailure { error ->
                     if (writeVersion == recurringPaymentWriteVersion) {
                         recurringPayments = withContext(Dispatchers.IO) {
@@ -2496,6 +2501,10 @@ private fun ThunBudgetApp() {
             incomeWriteMutex.withLock {
                 runCatching { operation(incomeWriteDataSource) }
                     .onSuccess { result ->
+                        // Room writes do not pass through BudgetStore's legacy
+                        // backup hook, so refresh the home widget at this common
+                        // successful-income-write boundary.
+                        BudgetWidgetProvider.refreshAll(context.applicationContext)
                         if (writeVersion == incomeWriteVersion) {
                             expenses = result.snapshot.expenses
                             incomeEntries = result.snapshot.incomeEntries
@@ -2543,6 +2552,9 @@ private fun ThunBudgetApp() {
                 runCatching {
                     expenseWriteDataSource.save(updated)
                 }.onSuccess { snapshot ->
+                    // This common path covers manual edits, bank imports, recurring
+                    // payment confirmations, and undoable expense-ledger writes.
+                    BudgetWidgetProvider.refreshAll(context.applicationContext)
                     if (writeVersion == expenseWriteVersion) {
                         expenses = snapshot.expenses
                         incomeEntries = snapshot.incomeEntries
