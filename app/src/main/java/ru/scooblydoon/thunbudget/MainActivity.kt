@@ -2540,16 +2540,20 @@ private fun ThunBudgetApp() {
             refreshBankImportStatus()
         }
         fun markAlreadySaved(ledgerId: String) {
-            val marked = notificationQueueRepository.markImported(
-                latest.id, ledgerId, System.currentTimeMillis()
-            )
-            finishImportAttempt()
-            Toast.makeText(
-                context,
-                if (marked) "Операция уже была сохранена. Дубликат не создан."
-                else "Операция уже сохранена, но статус очереди не обновлён.",
-                Toast.LENGTH_LONG
-            ).show()
+            screenDataScope.launch {
+                val marked = withContext(Dispatchers.IO) {
+                    notificationQueueRepository.markImported(
+                        latest.id, ledgerId, System.currentTimeMillis()
+                    )
+                }
+                finishImportAttempt()
+                Toast.makeText(
+                    context,
+                    if (marked) "Операция уже была сохранена. Дубликат не создан."
+                    else "Операция уже сохранена, но статус очереди не обновлён.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
 
         val amount = Money(amountKopecks).toLegacyRubles()
@@ -2621,19 +2625,25 @@ private fun ThunBudgetApp() {
                 saveExpenseCollection(
                     updated,
                     onSuccess = {
-                        val marked = notificationQueueRepository.markImported(
-                            latest.id, stableExpenseId.toString(), System.currentTimeMillis()
-                        )
-                        if (!merchant.isNullOrBlank()) {
-                            runCatching { categoryRules.save(merchant, category) }
+                        screenDataScope.launch {
+                            val marked = withContext(Dispatchers.IO) {
+                                notificationQueueRepository.markImported(
+                                    latest.id, stableExpenseId.toString(), System.currentTimeMillis()
+                                )
+                            }
+                            if (!merchant.isNullOrBlank()) {
+                                withContext(Dispatchers.IO) {
+                                    runCatching { categoryRules.save(merchant, category) }
+                                }
+                            }
+                            finishImportAttempt()
+                            Toast.makeText(
+                                context,
+                                if (marked) "Расход «$title» добавлен в историю."
+                                else "Расход сохранён, но очередь не обновлена. Повторное добавление защищено.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
-                        finishImportAttempt()
-                        Toast.makeText(
-                            context,
-                            if (marked) "Расход «$title» добавлен в историю."
-                            else "Расход сохранён, но очередь не обновлена. Повторное добавление защищено.",
-                            Toast.LENGTH_LONG
-                        ).show()
                     },
                     onFailure = {
                         finishImportAttempt()
@@ -2677,16 +2687,20 @@ private fun ThunBudgetApp() {
                         )
                     },
                     onSuccess = {
-                        val marked = notificationQueueRepository.markImported(
-                            latest.id, stableIncomeId, System.currentTimeMillis()
-                        )
-                        finishImportAttempt()
-                        Toast.makeText(
-                            context,
-                            if (marked) "Доход «$title» добавлен в историю."
-                            else "Доход сохранён, но очередь не обновлена. Повторное добавление защищено.",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        screenDataScope.launch {
+                            val marked = withContext(Dispatchers.IO) {
+                                notificationQueueRepository.markImported(
+                                    latest.id, stableIncomeId, System.currentTimeMillis()
+                                )
+                            }
+                            finishImportAttempt()
+                            Toast.makeText(
+                                context,
+                                if (marked) "Доход «$title» добавлен в историю."
+                                else "Доход сохранён, но очередь не обновлена. Повторное добавление защищено.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     },
                     onFailure = { finishImportAttempt() }
                 )
