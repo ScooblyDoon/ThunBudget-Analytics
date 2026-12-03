@@ -13,6 +13,12 @@ class TBankNotificationParserTest {
             notificationKey = key
         )
 
+    @Test fun groupSummaryNotificationsAreIdentifiedForFiltering() {
+        assertTrue(isTBankGroupSummaryNotification(android.app.Notification.FLAG_GROUP_SUMMARY))
+        assertFalse(isTBankGroupSummaryNotification(0))
+        assertFalse(isTBankGroupSummaryNotification(android.app.Notification.FLAG_AUTO_CANCEL))
+    }
+
     @Test fun ignoresOtherPackages() {
         assertNull(TBankNotificationParser.parse(input("Покупка 100 ₽").copy(packageName = "com.other.app")))
     }

@@ -6833,7 +6833,7 @@ private fun SettingsDialog(
                                 MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Событий Listener: ${bankListenerDiagnostics.notificationsReceived} · Добавлено в очередь всего: ${bankListenerDiagnostics.eventsQueued}",
+                            "Listener: ${bankListenerDiagnostics.notificationsReceived} вызовов · ${bankListenerDiagnostics.uniqueNotifications} уникальных уведомлений · ${bankListenerDiagnostics.eventsQueued} операций в очереди всего",
                             style=MaterialTheme.typography.bodySmall
                         )
                         Text(

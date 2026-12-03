@@ -10,6 +10,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
+    (flags and Notification.FLAG_GROUP_SUMMARY) != 0
+
 /**
  * Diagnostic-only listener. It only creates local review candidates and never
  * writes to the income or expense ledger.
@@ -69,6 +72,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val packageName = sbn.packageName
         val postedAt = sbn.postTime
         val notificationWhen = notification?.`when` ?: 0L
+        val isGroupSummary = notification?.let { isTBankGroupSummaryNotification(it.flags) } ?: false
         val eventTimestampMillis = TBankNotificationParser.eventTimestampMillis(notificationWhen, postedAt)
         val deliveryKey = TBankNotificationParser.notificationDeliveryKey(
             sbn.key, notificationWhen, postedAt
@@ -78,6 +82,12 @@ class TBankNotificationListenerService : NotificationListenerService() {
         serviceScope.launch {
             try {
                 NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
+                // A notification group summary aggregates child notifications and is not
+                // itself a bank transaction. Queue only the individual transaction cards.
+                if (isGroupSummary) {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    return@launch
+                }
                 if (!hasExtras) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch

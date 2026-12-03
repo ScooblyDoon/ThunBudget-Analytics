@@ -162,7 +162,11 @@ fun NotificationReviewQueueScreen(
                             Text(flow.toDisplayName())
                         }
                         DropdownMenu(expanded = flowMenuExpanded, onDismissRequest = { flowMenuExpanded = false }) {
-                            TBankNotificationParser.Flow.values().forEach { option ->
+                            listOf(
+                                TBankNotificationParser.Flow.EXPENSE,
+                                TBankNotificationParser.Flow.INCOME,
+                                TBankNotificationParser.Flow.INTERNAL
+                            ).forEach { option ->
                                 DropdownMenuItem(
                                     text = { Text(option.toDisplayName()) },
                                     onClick = { flow = option; flowMenuExpanded = false }
@@ -214,8 +218,8 @@ private fun String.toDisplayName(): String = when (this) {
     "EXPENSE" -> "Расход"
     "INCOME" -> "Доход"
     "INTERNAL" -> "Между своими счетами"
-    "NONE" -> "Не учитывать"
-    "REVIEW" -> "Нужна проверка"
+    "NONE" -> "Информационное уведомление"
+    "REVIEW" -> "Направление не определено"
     else -> this
 }
 
