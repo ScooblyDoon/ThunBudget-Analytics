@@ -66,6 +66,18 @@ object TBankNotificationParser {
      * is not collapsed into an earlier one. This identity is only for duplicate
      * callback delivery; merchant+amount is never a deduplication key.
      */
+    /**
+     * Keep both compact and expanded titles: bank applications often use the app
+     * name as the compact title and place merchant/operation details in titleBig.
+     */
+    fun combineNotificationTitles(title: String?, bigTitle: String?): String? =
+        listOfNotNull(title, bigTitle)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString("\n")
+            .takeIf { it.isNotBlank() }
+
     fun notificationDeliveryKey(notificationKey: String?, postTimeMillis: Long): String? =
         notificationKey?.takeIf { it.isNotBlank() }?.let { "$it@$postTimeMillis" }
 

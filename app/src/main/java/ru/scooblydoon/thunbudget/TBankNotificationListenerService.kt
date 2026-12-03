@@ -69,6 +69,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val packageName = sbn.packageName
         val postedAt = sbn.postTime
         val deliveryKey = TBankNotificationParser.notificationDeliveryKey(sbn.key, postedAt)
+        val parserTitle = TBankNotificationParser.combineNotificationTitles(title, bigTitle)
 
         serviceScope.launch {
             try {
@@ -81,7 +82,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 val parsed = TBankNotificationParser.parse(
                     TBankNotificationParser.Input(
                         packageName = packageName,
-                        title = title ?: bigTitle,
+                        title = parserTitle,
                         text = text,
                         bigText = bigText,
                         postTimeMillis = postedAt,

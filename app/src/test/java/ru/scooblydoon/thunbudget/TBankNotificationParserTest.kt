@@ -118,6 +118,17 @@ class TBankNotificationParserTest {
         assertNull(second.safeDeduplicationKey)
     }
 
+    @Test fun expandedTitleIsKeptWhenCompactTitleIsTheBankName() {
+        val title = TBankNotificationParser.combineNotificationTitles("Т-Банк", "Покупка Магнит")
+        val event = TBankNotificationParser.parse(
+            input("220 ₽", title = title ?: "Т-Банк")
+        )!!
+
+        assertEquals("Продукты", event.category)
+        assertTrue(title!!.contains("Т-Банк"))
+        assertTrue(title.contains("Покупка Магнит"))
+    }
+
     @Test fun reusedNotificationSlotGetsDistinctDeliveryIdentityForDifferentPosts() {
         val first = TBankNotificationParser.notificationDeliveryKey("bank|notification-slot", 1000L)
         val sameDelivery = TBankNotificationParser.notificationDeliveryKey("bank|notification-slot", 1000L)
