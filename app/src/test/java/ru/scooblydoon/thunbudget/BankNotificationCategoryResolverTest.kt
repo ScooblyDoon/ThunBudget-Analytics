@@ -107,6 +107,32 @@ class BankNotificationCategoryResolverTest {
     }
 
     @Test
+    fun unknownMerchantDoesNotFallIntoFirstUnrelatedCategoryWhenNoCatchAllExists() {
+        val result = BankNotificationCategoryResolver.resolve(
+            categoryCandidate = null,
+            merchant = "Незнакомый магазин",
+            sourcePayload = "Покупка Незнакомый магазин 350 ₽",
+            availableCategories = listOf("Продукты", "Транспорт", "Здоровье"),
+            userRules = emptyList()
+        )
+
+        assertNull(result)
+    }
+
+    @Test
+    fun transferWithNoCatchAllRequiresManualCategoryInsteadOfProducts() {
+        val result = BankNotificationCategoryResolver.resolve(
+            categoryCandidate = "Прочее",
+            merchant = null,
+            sourcePayload = "Перевод на 10 ₽, Марк П.",
+            availableCategories = listOf("Продукты", "Транспорт", "Здоровье"),
+            userRules = emptyList()
+        )
+
+        assertNull(result)
+    }
+
+    @Test
     fun returnsNullRatherThanInventingCategoryWhenUserHasNoCategories() {
         val result = BankNotificationCategoryResolver.resolve(
             categoryCandidate = null,

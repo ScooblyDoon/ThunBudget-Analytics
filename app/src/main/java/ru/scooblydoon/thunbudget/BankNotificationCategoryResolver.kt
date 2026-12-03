@@ -40,7 +40,6 @@ internal object BankNotificationCategoryResolver {
 
         return available.firstOrNull { it.equals("Прочее", ignoreCase = true) }
             ?: available.firstOrNull { it.equals("Другое", ignoreCase = true) }
-            ?: available.firstOrNull()
     }
 }
 
