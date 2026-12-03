@@ -175,9 +175,11 @@ class TBankNotificationParserTest {
     }
 
     @Test fun expandedPurchaseTitleWithOnlyPrepositionAndAmountIsNotMerchant() {
-        val title = TBankNotificationParser.combineNotificationTitles(
-            "Т-Банк",
-            "Покупка на 48 ₽"
+        val title = requireNotNull(
+            TBankNotificationParser.combineNotificationTitles(
+                "Т-Банк",
+                "Покупка на 48 ₽"
+            )
         )
         val event = TBankNotificationParser.parse(
             input("Покупка на 48 ₽, счет карты *4747", title = title)
