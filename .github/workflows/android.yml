@@ -22,6 +22,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,11 +38,13 @@ jobs:
       - name: Run unit tests
         id: unit_tests
         continue-on-error: true
-        run: gradle :app:testDebugUnitTest
+        timeout-minutes: 16
+        run: timeout --signal=TERM --kill-after=30s 15m gradle --no-daemon --console=plain :app:testDebugUnitTest --stacktrace
       - name: Compile Room SQLite instrumentation tests
         id: room_compile
         continue-on-error: true
-        run: gradle :app:compileDebugAndroidTestKotlin
+        timeout-minutes: 11
+        run: timeout --signal=TERM --kill-after=30s 10m gradle --no-daemon --console=plain :app:compileDebugAndroidTestKotlin --stacktrace
       - name: Validate generated Room schema structure
         id: room_schema
         continue-on-error: true
