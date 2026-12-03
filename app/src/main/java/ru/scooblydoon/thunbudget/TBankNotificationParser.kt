@@ -160,7 +160,12 @@ object TBankNotificationParser {
         containsAny(s, "внесение наличных", "пополнение наличными", "cash deposit") -> OperationType.CASH_DEPOSIT
         containsAny(s, "подписка", "subscription", "ежемесячное списание") -> OperationType.SUBSCRIPTION
         containsAny(s, "баланс", "остаток", "доступно на счете", "доступно на карте") &&
-            !containsAny(s, "покупка", "оплата", "списание", "перевод") -> OperationType.BALANCE_NOTICE
+            !containsAny(
+                s,
+                "покупка", "оплата", "списание", "перевод",
+                "поступление", "зачисление", "пополнение", "внесение наличных",
+                "вам перевели", "входящий перевод", "получен перевод"
+            ) -> OperationType.BALANCE_NOTICE
         containsAny(s, "поступление", "зачисление", "пополнение на", "пополнение счета", "пополнение счёта", "вам перевели", "перевод от", "входящий перевод", "получен перевод") -> OperationType.TRANSFER_IN
         containsAny(s, "перевод", "перевели", "перечисление") &&
             containsAny(s, "кому:", "получатель", "перевод на", "отправлен", "списано") -> OperationType.TRANSFER_OUT
