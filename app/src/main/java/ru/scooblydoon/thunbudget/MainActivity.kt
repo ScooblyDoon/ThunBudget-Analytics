@@ -6893,33 +6893,50 @@ private fun Modifier.overviewCategoryDragTarget(
 ): Modifier = pointerInput(categoryName, savedOrder, currentCategoryNames, enabled) {
     if (!enabled) return@pointerInput
 
-    var pointerStartY = 0f
-    var draggedDistanceY = 0f
+    var pointerStartTop = Float.NaN
+    var latestPointerY = Float.NaN
+    var validDragStart = false
     detectDragGesturesAfterLongPress(
         onDragStart = { localStart ->
-            pointerStartY = (itemBounds[categoryName]?.top ?: 0f) + localStart.y
-            draggedDistanceY = 0f
+            val startBounds = itemBounds[categoryName]
+            validDragStart = startBounds != null
+            pointerStartTop = startBounds?.top ?: Float.NaN
+            latestPointerY = if (validDragStart) pointerStartTop + localStart.y else Float.NaN
         },
         onDragEnd = {
-            val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
-            val centersByName = currentCategoryNames.mapNotNull { name ->
-                itemBounds[name]?.let { name to it.center.y }
-            }.toMap()
-            val destinationIndex = CategoryDisplayOrder.destinationIndexFromPointer(
-                order = order,
-                draggedCategory = categoryName,
-                centerYByName = centersByName,
-                pointerY = pointerStartY + draggedDistanceY
-            )
-            val fromIndex = order.indexOf(categoryName)
-            if (fromIndex >= 0 && destinationIndex != null) {
-                val updated = CategoryDisplayOrder.move(order, fromIndex, destinationIndex)
-                if (updated != order) onOrderChanged(updated)
+            if (validDragStart && latestPointerY.isFinite()) {
+                val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
+                val topByName = currentCategoryNames.mapNotNull { name ->
+                    itemBounds[name]?.let { name to it.top }
+                }.toMap()
+                val bottomByName = currentCategoryNames.mapNotNull { name ->
+                    itemBounds[name]?.let { name to it.bottom }
+                }.toMap()
+                val destinationIndex = CategoryDisplayOrder.destinationIndexFromPointer(
+                    order = order,
+                    draggedCategory = categoryName,
+                    topByName = topByName,
+                    bottomByName = bottomByName,
+                    pointerY = latestPointerY
+                )
+                val fromIndex = order.indexOf(categoryName)
+                if (fromIndex >= 0 && destinationIndex != null) {
+                    val updated = CategoryDisplayOrder.move(order, fromIndex, destinationIndex)
+                    if (updated != order) onOrderChanged(updated)
+                }
             }
+            validDragStart = false
         },
-        onDragCancel = { draggedDistanceY = 0f },
-        onDrag = { change, dragAmount ->
-            draggedDistanceY += dragAmount.y
+        onDragCancel = {
+            validDragStart = false
+            latestPointerY = Float.NaN
+        },
+        onDrag = { change, _ ->
+            if (validDragStart) {
+                // Use the current pointer coordinate in the original card's
+                // local space. This avoids cumulative delta drift across events.
+                latestPointerY = pointerStartTop + change.position.y
+            }
             change.consume()
         }
     )
