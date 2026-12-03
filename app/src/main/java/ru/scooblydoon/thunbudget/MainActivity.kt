@@ -1750,6 +1750,7 @@ private fun ThunBudgetApp() {
         NotificationReviewQueueRepositoryProvider.get(context)
     }
     var bankQueueItems by remember { mutableStateOf(notificationQueueRepository.loadAll()) }
+    var bankImportingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var bankListenerDiagnostics by remember {
         mutableStateOf(NotificationListenerDiagnosticsStore.read(context))
     }
@@ -2062,6 +2063,7 @@ private fun ThunBudgetApp() {
     var showAnnualBreakdownPicker by rememberUiExpanded(context, "chart_annual_breakdown_picker", true)
 
     var showHistoryFilters by rememberUiExpanded(context, "history_filters")
+    var showHistoryBankImports by rememberUiExpanded(context, "history_bank_imports", true)
     var quickActionsExpanded by rememberUiExpanded(context, "quick_actions_panel", true)
     val today = LocalDate.now()
     val baseMonth = YearMonth.from(if (today.dayOfMonth < firstPeriodStartDay) today.minusMonths(1) else today)
@@ -2415,7 +2417,8 @@ private fun ThunBudgetApp() {
      */
     fun launchIncomeWrite(
         operation: suspend (IncomeWriteDataSource) -> IncomeWriteResult,
-        onSuccess: (IncomeWriteResult) -> Unit = {}
+        onSuccess: (IncomeWriteResult) -> Unit = {},
+        onFailure: (Throwable) -> Unit = {}
     ) {
         val writeVersion = ++incomeWriteVersion
         screenDataScope.launch {
@@ -2426,7 +2429,6 @@ private fun ThunBudgetApp() {
                             expenses = result.snapshot.expenses
                             incomeEntries = result.snapshot.incomeEntries
                             periodIncomes = result.snapshot.periodIncomes
-                            onSuccess(result)
                             result.backupWarning?.let { warning ->
                                 Toast.makeText(
                                     context,
@@ -2436,6 +2438,7 @@ private fun ThunBudgetApp() {
                             }
                             canUndo = actionUndoDataSource.hasUndo()
                         }
+                        onSuccess(result)
                     }
                     .onFailure { error ->
                         if (writeVersion == incomeWriteVersion) {
@@ -2449,12 +2452,17 @@ private fun ThunBudgetApp() {
                             error.message ?: "Не удалось сохранить доход.",
                             Toast.LENGTH_LONG
                         ).show()
+                        onFailure(error)
                     }
             }
         }
     }
 
-    fun saveExpenseCollection(updated: List<Expense>, onSuccess: () -> Unit = {}) {
+    fun saveExpenseCollection(
+        updated: List<Expense>,
+        onSuccess: () -> Unit = {},
+        onFailure: (Throwable) -> Unit = {}
+    ) {
         expenses = updated
         val writeVersion = ++expenseWriteVersion
         screenDataScope.launch {
@@ -2483,8 +2491,207 @@ private fun ThunBudgetApp() {
                         error.message ?: "Не удалось сохранить расход.",
                         Toast.LENGTH_LONG
                     ).show()
+                    onFailure(error)
                 }
             }
+        }
+    }
+
+    fun importBankNotification(item: NotificationQueueItem) {
+        if (!screenDataReady) {
+            Toast.makeText(context, "Финансовые данные ещё загружаются.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (item.id in bankImportingIds) return
+        val latest = notificationQueueRepository.loadAll().firstOrNull { it.id == item.id }
+        if (latest == null || !latest.isActionable) {
+            refreshBankImportStatus()
+            return
+        }
+
+        val amountKopecks = latest.effectiveAmountKopecks?.takeIf { it > 0L }
+        if (amountKopecks == null) {
+            Toast.makeText(context, "Сначала укажи корректную сумму операции.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val transactionDate = runCatching { LocalDate.parse(latest.effectiveDateIso) }.getOrNull()
+        if (transactionDate == null) {
+            Toast.makeText(context, "Проверь дату операции.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val flow = runCatching {
+            TBankNotificationParser.Flow.valueOf(latest.effectiveFlow)
+        }.getOrDefault(TBankNotificationParser.Flow.REVIEW)
+        if (flow != TBankNotificationParser.Flow.EXPENSE && flow != TBankNotificationParser.Flow.INCOME) {
+            Toast.makeText(
+                context,
+                "Эту операцию нельзя добавить автоматически. Проверь её направление или тип.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        bankImportingIds = bankImportingIds + latest.id
+        fun finishImportAttempt() {
+            bankImportingIds = bankImportingIds - latest.id
+            refreshBankImportStatus()
+        }
+        fun markAlreadySaved(ledgerId: String) {
+            val marked = notificationQueueRepository.markImported(
+                latest.id, ledgerId, System.currentTimeMillis()
+            )
+            finishImportAttempt()
+            Toast.makeText(
+                context,
+                if (marked) "Операция уже была сохранена. Дубликат не создан."
+                else "Операция уже сохранена, но статус очереди не обновлён.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
+        val amount = Money(amountKopecks).toLegacyRubles()
+        val dateIso = transactionDate.toString()
+        val merchant = latest.effectiveMerchant?.trim()?.takeIf(String::isNotBlank)
+        val operationType = runCatching {
+            TBankNotificationParser.OperationType.valueOf(latest.operationType)
+        }.getOrDefault(TBankNotificationParser.OperationType.UNKNOWN)
+        val title = merchant ?: when (operationType) {
+            TBankNotificationParser.OperationType.TRANSFER_IN -> "Входящий перевод"
+            TBankNotificationParser.OperationType.TRANSFER_OUT -> "Исходящий перевод"
+            TBankNotificationParser.OperationType.CASH_WITHDRAWAL -> "Снятие наличных"
+            TBankNotificationParser.OperationType.CASH_DEPOSIT -> "Внесение наличных"
+            TBankNotificationParser.OperationType.CASHBACK -> "Кэшбэк"
+            TBankNotificationParser.OperationType.SUBSCRIPTION -> "Подписка"
+            TBankNotificationParser.OperationType.REFUND -> "Возврат"
+            else -> "Банковская операция"
+        }
+        val stableUuid = java.util.UUID.nameUUIDFromBytes(
+            "thunbudget:tbank:${latest.id}".toByteArray(Charsets.UTF_8)
+        )
+
+        when (flow) {
+            TBankNotificationParser.Flow.EXPENSE -> {
+                val stableLong = (stableUuid.mostSignificantBits xor stableUuid.leastSignificantBits) and Long.MAX_VALUE
+                val stableExpenseId = stableLong.takeIf { it > 0L } ?: 1L
+                val existing = expenses.firstOrNull { it.id == stableExpenseId }
+                if (existing != null) {
+                    if (
+                        Money.fromLegacyRubles(existing.amount).minorUnits == amountKopecks &&
+                        existing.date == dateIso
+                    ) {
+                        markAlreadySaved(stableExpenseId.toString())
+                    } else {
+                        finishImportAttempt()
+                        Toast.makeText(
+                            context,
+                            "Обнаружено совпадение идентификатора с другой операцией. Нужна ручная проверка.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return
+                }
+
+                val categoryNames = categories.map { it.name }
+                val categoryRules = MerchantCategoryRuleStore(context)
+                val suggestedCategory = ExpenseAutoCategorizer.suggest(
+                    description = listOfNotNull(merchant, latest.sourcePayload).joinToString(" "),
+                    availableCategories = categoryNames,
+                    userRules = categoryRules.load()
+                )?.categoryName
+                val category = latest.effectiveCategory
+                    ?.takeIf { candidate -> categoryNames.any { it.equals(candidate, ignoreCase = true) } }
+                    ?: suggestedCategory
+                    ?: categoryNames.firstOrNull { it.equals("Прочее", ignoreCase = true) }
+                    ?: categoryNames.firstOrNull()
+                if (category.isNullOrBlank()) {
+                    finishImportAttempt()
+                    Toast.makeText(
+                        context,
+                        "В приложении пока нет категорий. Сначала создай категорию для расхода.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return
+                }
+
+                prepareLegacyUndoSnapshotIfNeeded()
+                val updated = (
+                    listOf(Expense(stableExpenseId, title, category, amount, dateIso)) + expenses
+                ).sortedByDescending { it.date }
+                saveExpenseCollection(
+                    updated,
+                    onSuccess = {
+                        val marked = notificationQueueRepository.markImported(
+                            latest.id, stableExpenseId.toString(), System.currentTimeMillis()
+                        )
+                        if (!merchant.isNullOrBlank()) {
+                            runCatching { categoryRules.save(merchant, category) }
+                        }
+                        finishImportAttempt()
+                        Toast.makeText(
+                            context,
+                            if (marked) "Расход «$title» добавлен в историю."
+                            else "Расход сохранён, но очередь не обновлена. Повторное добавление защищено.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    onFailure = {
+                        finishImportAttempt()
+                    }
+                )
+            }
+
+            TBankNotificationParser.Flow.INCOME -> {
+                val stableIncomeId = "tbank-notification-${stableUuid}"
+                val period = ReportingPeriodCalculator.periodFor(
+                    transactionDate, firstPeriodStartDay, firstPeriodEndDay
+                )
+                val existing = incomeEntries.firstOrNull { it.id == stableIncomeId }
+                if (existing != null) {
+                    if (
+                        Money.fromLegacyRubles(existing.amount).minorUnits == amountKopecks &&
+                        existing.date == dateIso
+                    ) {
+                        markAlreadySaved(stableIncomeId)
+                    } else {
+                        finishImportAttempt()
+                        Toast.makeText(
+                            context,
+                            "Обнаружено совпадение идентификатора дохода с другой записью. Нужна ручная проверка.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return
+                }
+
+                launchIncomeWrite(
+                    operation = {
+                        it.add(
+                            title = title,
+                            amount = amount,
+                            date = dateIso,
+                            start = period.start.toString(),
+                            end = period.end.toString(),
+                            isAdditional = true,
+                            stableId = stableIncomeId
+                        )
+                    },
+                    onSuccess = {
+                        val marked = notificationQueueRepository.markImported(
+                            latest.id, stableIncomeId, System.currentTimeMillis()
+                        )
+                        finishImportAttempt()
+                        Toast.makeText(
+                            context,
+                            if (marked) "Доход «$title» добавлен в историю."
+                            else "Доход сохранён, но очередь не обновлена. Повторное добавление защищено.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    },
+                    onFailure = { finishImportAttempt() }
+                )
+            }
+
+            else -> finishImportAttempt()
         }
     }
 
@@ -4501,6 +4708,22 @@ private fun ThunBudgetApp() {
                 }
                 else -> LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     item { Text("История операций",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold) }
+                    item {
+                        BankNotificationHistorySection(
+                            repository = notificationQueueRepository,
+                            items = bankQueueItems,
+                            categories = categories.map { it.name },
+                            expanded = showHistoryBankImports,
+                            importingIds = bankImportingIds,
+                            onExpandedChange = {
+                                showHistoryBankImports = it
+                                persistUiExpanded(context, "history_bank_imports", it)
+                            },
+                            onRefresh = { refreshBankImportStatus() },
+                            onImport = { item -> importBankNotification(item) },
+                            onChanged = { refreshBankImportStatus() }
+                        )
+                    }
                     item { Row(verticalAlignment=Alignment.CenterVertically) {
                         Text("Фильтры операций",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                         TextButton(onClick={showHistoryFilters=!showHistoryFilters; persistUiExpanded(context,"history_filters",showHistoryFilters)}) { Text(if(showHistoryFilters) "Скрыть ▲" else "Показать ▼") }
