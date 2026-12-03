@@ -39,3 +39,21 @@ internal object BankNotificationCategoryResolver {
             ?: available.firstOrNull()
     }
 }
+
+
+/** Infers only unambiguous directions from operation type when the parser held back because the amount was missing. */
+internal object BankNotificationFlowResolver {
+    fun resolve(item: NotificationQueueItem): TBankNotificationParser.Flow {
+        val explicit = item.editedFlow ?: item.flow
+        val parsed = runCatching { TBankNotificationParser.Flow.valueOf(explicit) }
+            .getOrDefault(TBankNotificationParser.Flow.REVIEW)
+        if (item.editedFlow != null || parsed != TBankNotificationParser.Flow.REVIEW) return parsed
+        return when (item.operationType) {
+            "PURCHASE", "TRANSFER_OUT", "CASH_WITHDRAWAL", "SUBSCRIPTION" ->
+                TBankNotificationParser.Flow.EXPENSE
+            "TRANSFER_IN", "CASH_DEPOSIT", "CASHBACK" ->
+                TBankNotificationParser.Flow.INCOME
+            else -> TBankNotificationParser.Flow.REVIEW
+        }
+    }
+}

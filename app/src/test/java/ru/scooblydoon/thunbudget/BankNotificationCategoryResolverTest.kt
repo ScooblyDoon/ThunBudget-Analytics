@@ -63,6 +63,37 @@ class BankNotificationCategoryResolverTest {
     }
 
     @Test
+    fun infersUnambiguousTransferDirectionForLegacyAmbiguousAmount() {
+        val outgoing = NotificationQueueItem(
+            id = "out", sourcePackage = TBankNotificationParser.T_BANK_PACKAGE,
+            notificationKey = null, bankReferenceId = null, operationType = "TRANSFER_OUT",
+            flow = "REVIEW", amountKopecks = null, currency = "RUB", merchant = null,
+            category = "Другое", observedAtMillis = 1L, confidence = 0.45,
+            reviewReasons = listOf("AMBIGUOUS_AMOUNT"), sourcePayload = "Перевод на 10 ₽"
+        )
+        val incoming = outgoing.copy(id = "in", operationType = "TRANSFER_IN")
+
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, BankNotificationFlowResolver.resolve(outgoing))
+        assertEquals(TBankNotificationParser.Flow.INCOME, BankNotificationFlowResolver.resolve(incoming))
+    }
+
+    @Test
+    fun keepsRefundAndOwnAccountTransferInReviewAndRespectsExplicitReview() {
+        val base = NotificationQueueItem(
+            id = "review", sourcePackage = TBankNotificationParser.T_BANK_PACKAGE,
+            notificationKey = null, bankReferenceId = null, operationType = "REFUND",
+            flow = "REVIEW", amountKopecks = null, currency = "RUB", merchant = null,
+            category = null, observedAtMillis = 1L, confidence = 0.45,
+            reviewReasons = listOf("REFUND_WITHOUT_ORIGINAL"), sourcePayload = "Возврат 100 ₽"
+        )
+        assertEquals(TBankNotificationParser.Flow.REVIEW, BankNotificationFlowResolver.resolve(base))
+        assertEquals(
+            TBankNotificationParser.Flow.REVIEW,
+            BankNotificationFlowResolver.resolve(base.copy(operationType = "TRANSFER_OUT", editedFlow = "REVIEW"))
+        )
+    }
+
+    @Test
     fun returnsNullRatherThanInventingCategoryWhenUserHasNoCategories() {
         val result = BankNotificationCategoryResolver.resolve(
             categoryCandidate = null,
