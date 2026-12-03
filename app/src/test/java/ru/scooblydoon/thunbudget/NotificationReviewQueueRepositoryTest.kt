@@ -26,7 +26,7 @@ class NotificationReviewQueueRepositoryTest {
 
     @Test fun accumulatesSeveralNotificationsWithoutOverwriting() {
         val store = MemoryStore()
-        val queue = NotificationReviewQueueRepository(store) { "id-${store.value?.length ?: 0}-${store.value.hashCode()}" }
+        val queue = NotificationReviewQueueRepository(store) { "id-\${store.value?.length ?: 0}-\${store.value.hashCode()}" }
         assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "one"))
         assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event("Покупка Аптека 200 ₽"), packageName, "two"))
         assertEquals(2, queue.loadPending().size)
@@ -36,9 +36,7 @@ class NotificationReviewQueueRepositoryTest {
     @Test fun oversizedSourcePayloadIsCappedWithoutChangingParsedOperation() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         val longPayload = "Покупка Магнит 100 ₽ " + "x".repeat(5_000)
-
         queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, longPayload)
-
         val saved = queue.loadPending().single()
         assertEquals(2_000, saved.sourcePayload.length)
         assertTrue(saved.sourcePayload.startsWith("Покупка Магнит 100 ₽"))
@@ -62,13 +60,13 @@ class NotificationReviewQueueRepositoryTest {
     @Test fun parallelNotificationEnqueuesDoNotOverwriteEachOther() {
         val store = MemoryStore()
         val nextId = java.util.concurrent.atomic.AtomicInteger()
-        val queue = NotificationReviewQueueRepository(store) { "parallel-${nextId.getAndIncrement()}" }
+        val queue = NotificationReviewQueueRepository(store) { "parallel-\${nextId.getAndIncrement()}" }
         val executor = java.util.concurrent.Executors.newFixedThreadPool(8)
         try {
             val tasks = (0 until 48).map { index ->
                 executor.submit {
                     queue.enqueue(
-                        event("Покупка Магнит ${index + 1} ₽", key = "notification-$index"),
+                        event("Покупка Магнит \${index + 1} ₽", key = "notification-$index"),
                         packageName,
                         "payload-$index"
                     )
@@ -115,24 +113,50 @@ class NotificationReviewQueueRepositoryTest {
         queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "one")
         queue.enqueue(event("Покупка Аптека 200 ₽"), packageName, "two")
         val (first, second) = queue.loadPending()
-        assertTrue(queue.editPending(first.id, amountKopecks = 15000L, category = "Продукты"))
+        assertTrue(queue.editPending(first.id, amountKopecks = 15000L, category = "Продукты", dateIso = "2026-12-01"))
         assertTrue(queue.confirm(first.id, 500L))
         assertTrue(queue.reject(second.id, 600L))
         val all = queue.loadAll().associateBy { it.id }
         assertEquals(NotificationQueueStatus.CONFIRMED, all[first.id]!!.status)
         assertEquals(15000L, all[first.id]!!.effectiveAmountKopecks)
+        assertEquals("2026-12-01", all[first.id]!!.effectiveDateIso)
         assertEquals("Продукты", all[first.id]!!.effectiveCategory)
         assertEquals(NotificationQueueStatus.REJECTED, all[second.id]!!.status)
         assertTrue(queue.loadPending().isEmpty())
     }
 
-    @Test fun confirmedOrRejectedItemsCannotBeEditedOrTransitionedAgain() {
+    @Test fun oldConfirmedDiagnosticItemsRemainImportable() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "payload")
+        val id = queue.loadPending().single().id
+        assertTrue(queue.confirm(id, 1_000L))
+
+        assertEquals(listOf(NotificationQueueStatus.CONFIRMED), queue.loadActionable().map { it.status })
+        assertTrue(queue.markImported(id, "expense-42", 2_000L))
+        val imported = queue.loadAll().single()
+        assertEquals(NotificationQueueStatus.IMPORTED, imported.status)
+        assertEquals("expense-42", imported.importedLedgerId)
+        assertTrue(queue.loadActionable().isEmpty())
+    }
+
+    @Test fun confirmedOrRejectedItemsCannotBeTransitionedTwiceExceptImportOfLegacyConfirmed() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "one")
         val id = queue.loadPending().single().id
         assertTrue(queue.reject(id, 1L))
         assertFalse(queue.confirm(id, 2L))
         assertFalse(queue.editPending(id, merchant = "Изменение"))
+        assertFalse(queue.markImported(id, "expense-1", 3L))
+    }
+
+    @Test fun invalidTransactionDateIsRejectedOnEdit() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "one")
+        val id = queue.loadPending().single().id
+        try {
+            queue.editPending(id, dateIso = "31.99.2026")
+            fail("Expected invalid date to be rejected")
+        } catch (_: IllegalArgumentException) { }
     }
 
     @Test fun nonTrustedPackageIsRejected() {
@@ -168,10 +192,8 @@ class NotificationReviewQueueRepositoryTest {
         val first = NotificationReviewQueueRepository(store) { "clear-amount" }
         first.enqueue(event("Покупка Магнит 100 ₽"), packageName, "payload")
         val id = first.loadPending().single().id
-
         assertTrue(first.editPending(id, clearAmount = true))
         assertNull(first.loadPending().single().effectiveAmountKopecks)
-
         val reopened = NotificationReviewQueueRepository(store)
         assertNull(reopened.loadPending().single().effectiveAmountKopecks)
     }
@@ -180,12 +202,10 @@ class NotificationReviewQueueRepositoryTest {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "payload")
         val id = queue.loadPending().single().id
-
         try {
             queue.editPending(id, flow = "SIDEWAYS")
             fail("Expected unsupported flow to be rejected")
         } catch (_: IllegalArgumentException) { }
-
         assertEquals("EXPENSE", queue.loadPending().single().effectiveFlow)
     }
 
@@ -205,11 +225,11 @@ class NotificationReviewQueueRepositoryTest {
         )
         store.value = "THUNBUDGET_NOTIFICATION_QUEUE_V1\n" +
             legacyFields.joinToString("\t", transform = ::encode) + "\n"
-
         val item = NotificationReviewQueueRepository(store).loadPending().single()
         assertEquals("legacy-id", item.id)
         assertEquals(12500L, item.effectiveAmountKopecks)
         assertEquals("Магнит", item.effectiveMerchant)
         assertFalse(item.amountWasCleared)
+        assertNotNull(item.effectiveDateIso)
     }
 }

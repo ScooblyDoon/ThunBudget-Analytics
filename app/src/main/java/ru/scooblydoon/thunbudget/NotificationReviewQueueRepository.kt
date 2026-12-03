@@ -1,5 +1,8 @@
 package ru.scooblydoon.thunbudget
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Base64
 import java.util.UUID
 
@@ -8,7 +11,8 @@ interface NotificationQueueStore {
     fun write(value: String): Boolean
 }
 
-enum class NotificationQueueStatus { PENDING, CONFIRMED, REJECTED }
+/** CONFIRMED is the legacy diagnostic state; IMPORTED means the finance ledger write succeeded. */
+enum class NotificationQueueStatus { PENDING, CONFIRMED, REJECTED, IMPORTED }
 enum class NotificationQueueEnqueueResult { INSERTED, ALREADY_QUEUED, ALREADY_REVIEWED }
 
 data class NotificationQueueItem(
@@ -32,13 +36,20 @@ data class NotificationQueueItem(
     val editedFlow: String? = null,
     val editedMerchant: String? = null,
     val editedCategory: String? = null,
-    val decisionAtMillis: Long? = null
+    val decisionAtMillis: Long? = null,
+    val editedDateIso: String? = null,
+    val importedLedgerId: String? = null
 ) {
     val effectiveAmountKopecks: Long? get() =
         if (amountWasCleared) null else editedAmountKopecks ?: amountKopecks
     val effectiveFlow: String get() = editedFlow ?: flow
     val effectiveMerchant: String? get() = editedMerchant ?: merchant
     val effectiveCategory: String? get() = editedCategory ?: category
+    val effectiveDateIso: String get() = editedDateIso ?: runCatching {
+        Instant.ofEpochMilli(observedAtMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+    }.getOrDefault(LocalDate.now().toString())
+    val isActionable: Boolean
+        get() = status == NotificationQueueStatus.PENDING || status == NotificationQueueStatus.CONFIRMED
     val stableDeduplicationKey: String?
         get() = bankReferenceId?.takeIf(String::isNotBlank)?.let { "tbank:$sourcePackage:$it" }
             ?: notificationKey?.takeIf(String::isNotBlank)?.let { "tbank:$sourcePackage:$it" }
@@ -51,20 +62,27 @@ class NotificationReviewQueueRepository(
 ) {
     companion object {
         private const val HEADER_V1 = "THUNBUDGET_NOTIFICATION_QUEUE_V1"
-        private const val HEADER = "THUNBUDGET_NOTIFICATION_QUEUE_V2"
+        private const val HEADER_V2 = "THUNBUDGET_NOTIFICATION_QUEUE_V2"
+        private const val HEADER = "THUNBUDGET_NOTIFICATION_QUEUE_V3"
         private const val FIELD_COUNT_V1 = 21
-        private const val FIELD_COUNT = 22
+        private const val FIELD_COUNT_V2 = 22
+        private const val FIELD_COUNT = 24
         private const val MAX_SOURCE_PAYLOAD_CHARS = 2_000
         private const val T_BANK_PACKAGE = TBankNotificationParser.T_BANK_PACKAGE
     }
 
     @Synchronized
     fun loadAll(): List<NotificationQueueItem> =
-        decode(store.read().orEmpty()).sortedWith(compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id })
+        decode(store.read().orEmpty())
+            .sortedWith(compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id })
 
     @Synchronized
     fun loadPending(): List<NotificationQueueItem> =
         loadAll().filter { it.status == NotificationQueueStatus.PENDING }
+
+    /** Includes old CONFIRMED diagnostic entries that have not yet been added to a ledger. */
+    @Synchronized
+    fun loadActionable(): List<NotificationQueueItem> = loadAll().filter { it.isActionable }
 
     @Synchronized
     fun enqueue(
@@ -81,12 +99,18 @@ class NotificationReviewQueueRepository(
                 NotificationQueueEnqueueResult.ALREADY_QUEUED else NotificationQueueEnqueueResult.ALREADY_REVIEWED
         }
         current += NotificationQueueItem(
-            id = idFactory(), sourcePackage = sourcePackage,
-            notificationKey = event.notificationKey, bankReferenceId = event.bankReferenceId,
-            operationType = event.operationType.name, flow = event.flow.name,
-            amountKopecks = event.amountKopecks, currency = event.currency,
-            merchant = event.merchant, category = event.category,
-            observedAtMillis = event.observedAtMillis, confidence = event.confidence,
+            id = idFactory(),
+            sourcePackage = sourcePackage,
+            notificationKey = event.notificationKey,
+            bankReferenceId = event.bankReferenceId,
+            operationType = event.operationType.name,
+            flow = event.flow.name,
+            amountKopecks = event.amountKopecks,
+            currency = event.currency,
+            merchant = event.merchant,
+            category = event.category,
+            observedAtMillis = event.observedAtMillis,
+            confidence = event.confidence,
             reviewReasons = event.reviewReasons.map { it.name },
             sourcePayload = sourcePayload.take(MAX_SOURCE_PAYLOAD_CHARS)
         )
@@ -101,27 +125,48 @@ class NotificationReviewQueueRepository(
         flow: String? = null,
         merchant: String? = null,
         category: String? = null,
-        clearAmount: Boolean = false
+        clearAmount: Boolean = false,
+        dateIso: String? = null
     ): Boolean {
         require(amountKopecks == null || amountKopecks > 0L) { "Сумма должна быть больше нуля." }
         require(flow == null || runCatching { TBankNotificationParser.Flow.valueOf(flow) }.isSuccess) {
             "Недопустимое направление операции."
         }
+        if (dateIso != null) require(runCatching { LocalDate.parse(dateIso) }.isSuccess) {
+            "Дата операции указана неверно."
+        }
         val current = loadAll()
-        val item = current.firstOrNull { it.id == id && it.status == NotificationQueueStatus.PENDING } ?: return false
+        val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
         val updated = item.copy(
             editedAmountKopecks = amountKopecks,
             amountWasCleared = clearAmount,
             editedFlow = flow?.takeIf(String::isNotBlank),
             editedMerchant = merchant?.trim()?.takeIf(String::isNotEmpty),
-            editedCategory = category?.trim()?.takeIf(String::isNotEmpty)
+            editedCategory = category?.trim()?.takeIf(String::isNotEmpty),
+            editedDateIso = dateIso
         )
         return persist(current.map { if (it.id == id) updated else it })
     }
 
+    /** Legacy diagnostic transition. This only records that a user reviewed the candidate. */
     @Synchronized
     fun confirm(id: String, decidedAtMillis: Long): Boolean =
         transition(id, NotificationQueueStatus.CONFIRMED, decidedAtMillis)
+
+    /** Call only after the expense/income write has completed successfully. */
+    @Synchronized
+    fun markImported(id: String, ledgerId: String, importedAtMillis: Long): Boolean {
+        require(ledgerId.isNotBlank()) { "Не указан идентификатор финансовой записи." }
+        val current = loadAll()
+        val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
+        return persist(current.map {
+            if (it.id == id) item.copy(
+                status = NotificationQueueStatus.IMPORTED,
+                decisionAtMillis = importedAtMillis,
+                importedLedgerId = ledgerId
+            ) else it
+        })
+    }
 
     @Synchronized
     fun reject(id: String, decidedAtMillis: Long): Boolean =
@@ -129,7 +174,7 @@ class NotificationReviewQueueRepository(
 
     private fun transition(id: String, status: NotificationQueueStatus, at: Long): Boolean {
         val current = loadAll()
-        val item = current.firstOrNull { it.id == id && it.status == NotificationQueueStatus.PENDING } ?: return false
+        val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
         return persist(current.map { if (it.id == id) item.copy(status = status, decisionAtMillis = at) else it })
     }
 
@@ -146,7 +191,8 @@ class NotificationReviewQueueRepository(
                 item.confidence.toString(), item.reviewReasons.joinToString(","), item.sourcePayload,
                 item.status.name, item.editedAmountKopecks?.toString(), item.editedFlow,
                 item.editedMerchant, item.editedCategory, item.decisionAtMillis?.toString(),
-                item.stableDeduplicationKey, item.amountWasCleared.toString()
+                item.stableDeduplicationKey, item.amountWasCleared.toString(),
+                item.editedDateIso, item.importedLedgerId
             )
             append(fields.joinToString("\t") { encodeField(it) }).append('\n')
         }
@@ -156,8 +202,12 @@ class NotificationReviewQueueRepository(
         if (raw.isBlank()) return emptyList()
         val lines = raw.lineSequence().toList()
         val header = lines.firstOrNull()
-        if (header != HEADER && header != HEADER_V1) return emptyList()
-        val expectedFields = if (header == HEADER) FIELD_COUNT else FIELD_COUNT_V1
+        val expectedFields = when (header) {
+            HEADER -> FIELD_COUNT
+            HEADER_V2 -> FIELD_COUNT_V2
+            HEADER_V1 -> FIELD_COUNT_V1
+            else -> return emptyList()
+        }
         return lines.drop(1).mapNotNull { line ->
             runCatching {
                 val parts = line.split('\t')
@@ -166,23 +216,31 @@ class NotificationReviewQueueRepository(
                 val item = NotificationQueueItem(
                     id = values[0] ?: error("missing id"),
                     sourcePackage = values[1] ?: error("missing source"),
-                    notificationKey = values[2], bankReferenceId = values[3],
+                    notificationKey = values[2],
+                    bankReferenceId = values[3],
                     operationType = values[4] ?: error("missing operation"),
                     flow = values[5] ?: error("missing flow"),
-                    amountKopecks = values[6]?.toLong(), currency = values[7],
-                    merchant = values[8], category = values[9],
+                    amountKopecks = values[6]?.toLong(),
+                    currency = values[7],
+                    merchant = values[8],
+                    category = values[9],
                     observedAtMillis = values[10]?.toLong() ?: error("missing timestamp"),
                     confidence = values[11]?.toDouble() ?: error("missing confidence"),
                     reviewReasons = values[12]?.takeIf(String::isNotEmpty)?.split(',') ?: emptyList(),
                     sourcePayload = values[13] ?: "",
                     status = NotificationQueueStatus.valueOf(values[14] ?: error("missing status")),
                     editedAmountKopecks = values[15]?.toLong(),
-                    editedFlow = values[16], editedMerchant = values[17], editedCategory = values[18],
+                    editedFlow = values[16],
+                    editedMerchant = values[17],
+                    editedCategory = values[18],
                     decisionAtMillis = values[19]?.toLong(),
-                    amountWasCleared = values.getOrNull(21)?.toBooleanStrictOrNull() ?: false
+                    amountWasCleared = values.getOrNull(21)?.toBooleanStrictOrNull() ?: false,
+                    editedDateIso = if (expectedFields >= 23) values[22] else null,
+                    importedLedgerId = if (expectedFields >= 24) values[23] else null
                 )
                 require(item.id.isNotBlank() && item.sourcePackage == T_BANK_PACKAGE)
                 require(item.confidence in 0.0..1.0)
+                item.editedDateIso?.let { LocalDate.parse(it) }
                 item
             }.getOrNull()
         }.distinctBy { it.id }
