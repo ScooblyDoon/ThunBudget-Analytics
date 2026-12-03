@@ -2576,8 +2576,7 @@ private fun ThunBudgetApp() {
                                 notificationKey = item.notificationKey,
                                 bankReferenceId = item.bankReferenceId,
                                 availableCategories = availableCategoryNames,
-                                userCategoryRules = rules,
-                                merchantCatalog = OfflineMerchantCatalog.load(context)
+                                userCategoryRules = rules
                             )
                         )
                         event != null && notificationQueueRepository.reconcileParsedCandidate(item.id, event)
