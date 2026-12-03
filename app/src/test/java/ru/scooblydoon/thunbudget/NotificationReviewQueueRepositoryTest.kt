@@ -26,7 +26,7 @@ class NotificationReviewQueueRepositoryTest {
 
     @Test fun accumulatesSeveralNotificationsWithoutOverwriting() {
         val store = MemoryStore()
-        val queue = NotificationReviewQueueRepository(store) { "id-\${store.value?.length ?: 0}-\${store.value.hashCode()}" }
+        val queue = NotificationReviewQueueRepository(store) { "id-${store.value?.length ?: 0}-${store.value.hashCode()}" }
         assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "one"))
         assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event("Покупка Аптека 200 ₽"), packageName, "two"))
         assertEquals(2, queue.loadPending().size)
@@ -60,13 +60,13 @@ class NotificationReviewQueueRepositoryTest {
     @Test fun parallelNotificationEnqueuesDoNotOverwriteEachOther() {
         val store = MemoryStore()
         val nextId = java.util.concurrent.atomic.AtomicInteger()
-        val queue = NotificationReviewQueueRepository(store) { "parallel-\${nextId.getAndIncrement()}" }
+        val queue = NotificationReviewQueueRepository(store) { "parallel-${nextId.getAndIncrement()}" }
         val executor = java.util.concurrent.Executors.newFixedThreadPool(8)
         try {
             val tasks = (0 until 48).map { index ->
                 executor.submit {
                     queue.enqueue(
-                        event("Покупка Магнит \${index + 1} ₽", key = "notification-$index"),
+                        event("Покупка Магнит ${index + 1} ₽", key = "notification-$index"),
                         packageName,
                         "payload-$index"
                     )
