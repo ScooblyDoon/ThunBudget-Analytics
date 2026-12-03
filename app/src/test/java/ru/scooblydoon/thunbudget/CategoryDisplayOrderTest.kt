@@ -109,7 +109,7 @@ class CategoryDisplayOrderTest {
         val bottoms = tops.mapValues { it.value + 80f }
 
         val insertionIndex = CategoryDisplayOrder.destinationIndexFromPointer(
-            order, "A", tops, bottoms, 615f
+            order, "A", tops, bottoms, 645f
         )
 
         assertEquals(4, insertionIndex)
