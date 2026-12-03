@@ -40,6 +40,27 @@ class TBankNotificationParserTest {
         assertEquals("Здоровье", event.category)
     }
 
+    @Test fun unknownMerchantUsesConfiguredCatchAllCategory() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка Неизвестный магазин 300 ₽")
+        )!!
+
+        assertEquals("Прочее", event.category)
+    }
+
+    @Test fun learnedMerchantRuleOverridesBuiltInCategory() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка Магнит 300 ₽").copy(
+                availableCategories = listOf("Покупки", "Прочее"),
+                userCategoryRules = listOf(
+                    UserCategoryKeywordRule("Покупки", listOf("Магнит"))
+                )
+            )
+        )!!
+
+        assertEquals("Покупки", event.category)
+    }
+
     @Test fun unknownMerchantExpenseGoesToOther() {
         val event = TBankNotificationParser.parse(input("Покупка Неизвестный магазин 300 ₽"))!!
         assertEquals("Другое", event.category)

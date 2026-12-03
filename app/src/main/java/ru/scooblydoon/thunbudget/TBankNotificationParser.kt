@@ -178,7 +178,11 @@ object TBankNotificationParser {
             availableCategories = availableCategories,
             userRules = userRules
         )
-        return suggestion?.categoryName ?: "Другое"
+        return suggestion?.categoryName
+            ?: availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) }
+            ?: availableCategories.firstOrNull { it.equals("Другое", ignoreCase = true) }
+            ?: availableCategories.firstOrNull()
+            ?: "Прочее"
     }
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {

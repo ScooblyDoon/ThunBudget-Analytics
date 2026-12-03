@@ -82,6 +82,13 @@ class TBankNotificationListenerService : NotificationListenerService() {
                     return@launch
                 }
 
+                val merchantRules = MerchantCategoryRuleStore(applicationContext)
+                val builtInCategories = listOf(
+                    "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
+                    "Покупки", "Здоровье", "Накопления", "Прочее"
+                )
+                val learnedRules = merchantRules.load()
+                val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
                 val parsed = TBankNotificationParser.parse(
                     TBankNotificationParser.Input(
                         packageName = packageName,
@@ -89,7 +96,9 @@ class TBankNotificationListenerService : NotificationListenerService() {
                         text = text,
                         bigText = bigText,
                         postTimeMillis = postedAt,
-                        notificationKey = deliveryKey
+                        notificationKey = deliveryKey,
+                        availableCategories = availableCategoryNames,
+                        userCategoryRules = learnedRules
                     )
                 )
                 if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
