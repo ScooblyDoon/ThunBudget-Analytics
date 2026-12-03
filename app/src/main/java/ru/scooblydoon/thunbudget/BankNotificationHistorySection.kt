@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
@@ -48,6 +49,9 @@ internal fun BankNotificationHistorySection(
     onChanged: () -> Unit
 ) {
     var editing by remember { mutableStateOf<NotificationQueueItem?>(null) }
+    val context = LocalContext.current
+    val userRules = remember(context, items) { MerchantCategoryRuleStore(context).load() }
+    val anyImportInProgress = importingIds.isNotEmpty()
     val actionable = items.filter { it.isActionable }
         .sortedByDescending { it.observedAtMillis }
 
@@ -59,7 +63,7 @@ internal fun BankNotificationHistorySection(
                     when {
                         actionable.isEmpty() -> "Нет операций, ожидающих добавления"
                         actionable.size == 1 -> "1 операция ожидает добавления"
-                        else -> "\${actionable.size} операции ожидают добавления"
+                        else -> "${actionable.size} операции ожидают добавления"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -96,14 +100,19 @@ internal fun BankNotificationHistorySection(
                 }
             } else {
                 actionable.forEach { item ->
-                    val flow = runCatching {
-                        TBankNotificationParser.Flow.valueOf(item.effectiveFlow)
-                    }.getOrDefault(TBankNotificationParser.Flow.REVIEW)
+                    val flow = BankNotificationFlowResolver.resolve(item)
                     val isImportableFlow = flow == TBankNotificationParser.Flow.EXPENSE ||
                         flow == TBankNotificationParser.Flow.INCOME
                     val amountValid = (item.effectiveAmountKopecks ?: 0L) > 0L
+                    val resolvedCategory = BankNotificationCategoryResolver.resolve(
+                        categoryCandidate = item.effectiveCategory,
+                        merchant = item.effectiveMerchant,
+                        sourcePayload = item.sourcePayload,
+                        availableCategories = categories,
+                        userRules = userRules
+                    )
                     val categoryValid = flow != TBankNotificationParser.Flow.EXPENSE ||
-                        categories.any { it.equals(item.effectiveCategory, ignoreCase = true) }
+                        !resolvedCategory.isNullOrBlank()
                     val importing = item.id in importingIds
 
                     Card(
@@ -137,22 +146,22 @@ internal fun BankNotificationHistorySection(
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                             )
                             Text(
-                                "\${flow.toNotificationLabel()} · \${item.effectiveCategory ?: "Без категории"}",
+                                "${flow.toNotificationLabel()} · ${resolvedCategory ?: "Без категории"}",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
-                                "Дата операции: \${formatIsoDate(item.effectiveDateIso)}",
+                                "Дата операции: ${formatIsoDate(item.effectiveDateIso)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "Получено: \${formatObservedTime(item.observedAtMillis)}",
+                                "Получено: ${formatObservedTime(item.observedAtMillis)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             if (item.reviewReasons.isNotEmpty()) {
                                 Text(
-                                    "Требует проверки: \${item.reviewReasons.joinToString()}",
+                                    "Требует проверки: ${item.reviewReasons.joinToString()}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -168,7 +177,7 @@ internal fun BankNotificationHistorySection(
                                 ) { Text("Изменить") }
                                 Button(
                                     onClick = { onImport(item) },
-                                    enabled = !importing && isImportableFlow && amountValid && categoryValid,
+                                    enabled = !anyImportInProgress && !importing && isImportableFlow && amountValid && categoryValid,
                                     modifier = Modifier.weight(1.35f)
                                 ) {
                                     Text(if (importing) "Добавление…" else "Добавить в историю")
@@ -244,7 +253,7 @@ private fun NotificationQueueEditDialog(
     }
     var merchant by remember(item.id) { mutableStateOf(item.effectiveMerchant.orEmpty()) }
     var category by remember(item.id) { mutableStateOf(item.effectiveCategory.orEmpty()) }
-    var flow by remember(item.id) { mutableStateOf(item.effectiveFlow) }
+    var flow by remember(item.id) { mutableStateOf(BankNotificationFlowResolver.resolve(item).name) }
     var date by remember(item.id) { mutableStateOf(formatIsoDate(item.effectiveDateIso)) }
     var categoryExpanded by remember { mutableStateOf(false) }
     var flowExpanded by remember { mutableStateOf(false) }

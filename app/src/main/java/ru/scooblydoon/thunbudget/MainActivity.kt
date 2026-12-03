@@ -2504,7 +2504,10 @@ private fun ThunBudgetApp() {
             Toast.makeText(context, "Финансовые данные ещё загружаются.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (item.id in bankImportingIds) return
+        if (bankImportingIds.isNotEmpty()) {
+            Toast.makeText(context, "Сначала дождись завершения текущего импорта.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val latest = notificationQueueRepository.loadAll().firstOrNull { it.id == item.id }
         if (latest == null || !latest.isActionable) {
             refreshBankImportStatus()
@@ -2521,9 +2524,7 @@ private fun ThunBudgetApp() {
             Toast.makeText(context, "Проверь дату операции.", Toast.LENGTH_LONG).show()
             return
         }
-        val flow = runCatching {
-            TBankNotificationParser.Flow.valueOf(latest.effectiveFlow)
-        }.getOrDefault(TBankNotificationParser.Flow.REVIEW)
+        val flow = BankNotificationFlowResolver.resolve(latest)
         if (flow != TBankNotificationParser.Flow.EXPENSE && flow != TBankNotificationParser.Flow.INCOME) {
             Toast.makeText(
                 context,
@@ -2595,16 +2596,13 @@ private fun ThunBudgetApp() {
 
                 val categoryNames = categories.map { it.name }
                 val categoryRules = MerchantCategoryRuleStore(context)
-                val suggestedCategory = ExpenseAutoCategorizer.suggest(
-                    description = listOfNotNull(merchant, latest.sourcePayload).joinToString(" "),
+                val category = BankNotificationCategoryResolver.resolve(
+                    categoryCandidate = latest.effectiveCategory,
+                    merchant = merchant,
+                    sourcePayload = latest.sourcePayload,
                     availableCategories = categoryNames,
                     userRules = categoryRules.load()
-                )?.categoryName
-                val category = latest.effectiveCategory
-                    ?.takeIf { candidate -> categoryNames.any { it.equals(candidate, ignoreCase = true) } }
-                    ?: suggestedCategory
-                    ?: categoryNames.firstOrNull { it.equals("Прочее", ignoreCase = true) }
-                    ?: categoryNames.firstOrNull()
+                )
                 if (category.isNullOrBlank()) {
                     finishImportAttempt()
                     Toast.makeText(
