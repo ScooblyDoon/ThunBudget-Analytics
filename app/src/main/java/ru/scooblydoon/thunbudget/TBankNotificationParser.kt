@@ -250,8 +250,12 @@ object TBankNotificationParser {
         // The bank's notification title usually contains the merchant/terminal,
         // while the body can say only "Покупка на 48 ₽". Prefer a meaningful
         // title over a word captured from the transaction preposition.
-        val titleMerchant = title?.lineSequence()
-            ?.flatMap { line -> line.split(Regex("""\s*[·|—]\s*""")).asSequence() }
+        val titleMerchant = title
+            ?.takeIf {
+                containsAny(normalized, "покупка", "оплата", "оплачено", "списание", "purchase", "payment")
+            }
+            ?.lineSequence()
+            ?.flatMap { line -> line.split(Regex("""\s*[·•|—]\s*""")).asSequence() }
             ?.map { segment ->
                 segment.replace(
                     Regex("""(?iu)^\s*т-?банк\s*[:—-]\s*"""),
@@ -271,8 +275,18 @@ object TBankNotificationParser {
     }
 
     private fun usableMerchantCandidate(value: String): String? {
-        val candidate = value.trim(' ', '.', ',', ':', '—', '-', '·')
+        val rawCandidate = value.trim(' ', '.', ',', ':', '—', '-', '·', '•')
+        // Strip a grammatical preposition, but never turn a bare amount clause
+        // ("на 48 ₽") into a merchant name.
+        val candidate = rawCandidate.replace(
+            Regex("""(?iu)^(?:на|в|у|по|за|с|со|от|до|к|из|для|при|через)\s+"""),
+            ""
+        ).trim()
         if (candidate.length < 2) return null
+        if (
+            Regex("""(?iu)\d[\d\s.,]*\s*(?:₽|руб(?:\.|лей|ля)?|RUB)|\bкарта\s*\*""")
+                .containsMatchIn(candidate)
+        ) return null
 
         val normalizedCandidate = normalize(candidate)
             .replace(Regex("""[\s-]+"""), "")
