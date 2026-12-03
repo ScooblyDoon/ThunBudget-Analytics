@@ -12,7 +12,7 @@ interface NotificationQueueStore {
 }
 
 /** CONFIRMED is the legacy diagnostic state; IMPORTED means the finance ledger write succeeded. */
-enum class NotificationQueueStatus { PENDING, CONFIRMED, REJECTED, IMPORTED, ACKNOWLEDGED }
+enum class NotificationQueueStatus { PENDING, CONFIRMED, REJECTED, IMPORTED, ACKNOWLEDGED, DISMISSED }
 enum class NotificationQueueEnqueueResult { INSERTED, ALREADY_QUEUED, ALREADY_REVIEWED }
 
 data class NotificationQueueItem(
@@ -257,7 +257,48 @@ class NotificationReviewQueueRepository(
     fun reject(id: String, decidedAtMillis: Long): Boolean =
         transition(id, NotificationQueueStatus.REJECTED, decidedAtMillis)
 
-    private fun transition(id: String, status: NotificationQueueStatus, at: Long): Boolean {
+    /**
+     * Removes an unused notification from the review inbox without touching
+     * the income/expense ledgers. When a stable bank identity is available,
+     * retain only a scrubbed tombstone so refresh/re-delivery cannot bring the
+     * same unwanted notification back. Rows without a stable identity are
+     * physically removed because there is no safe deduplication key to retain.
+     */
+    @Synchronized
+    fun dismiss(id: String, dismissedAtMillis: Long): Boolean {
+        val current = loadAll()
+        val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
+        val replacement = if (item.stableDeduplicationKey.isNullOrBlank()) {
+            null
+        } else {
+            item.copy(
+                operationType = TBankNotificationParser.OperationType.UNKNOWN.name,
+                flow = TBankNotificationParser.Flow.REVIEW.name,
+                amountKopecks = null,
+                currency = null,
+                merchant = null,
+                category = null,
+                confidence = 0.0,
+                reviewReasons = emptyList(),
+                sourcePayload = "",
+                status = NotificationQueueStatus.DISMISSED,
+                editedAmountKopecks = null,
+                amountWasCleared = false,
+                editedFlow = null,
+                editedMerchant = null,
+                editedCategory = null,
+                decisionAtMillis = dismissedAtMillis,
+                editedDateIso = null,
+                importedLedgerId = null
+            )
+        }
+        val updated = current.mapNotNull { existing ->
+            if (existing.id != id) existing else replacement
+        }
+        return persist(updated)
+    }
+
+    private fun transition(id: String, status: NotificationQueueStatus, at: Long) {
         val current = loadAll()
         val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
         return persist(current.map { if (it.id == id) item.copy(status = status, decisionAtMillis = at) else it })
