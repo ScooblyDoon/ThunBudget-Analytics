@@ -2028,7 +2028,7 @@ private fun ThunBudgetApp() {
     var showAllocationDialog by remember { mutableStateOf(false) }
     var showDynamicAllocationDialog by remember { mutableStateOf(false) }
     var showExpenseForecast by rememberSaveable { mutableStateOf(false) }
-    var analyticsIncomeMode by rememberSaveable(key = "analytics_income_source_mode_v2") { mutableIntStateOf(0) }
+    var analyticsIncomeMode by rememberUiInt(context, "analytics_income_source_mode_v2", 0)
     var autoAllocationEnabled by remember { mutableStateOf(false) }
     var autoRedistributionEnabled by remember { mutableStateOf(false) }
     var redistributionLedger by remember { mutableStateOf(emptyList<AppliedBudgetRedistributionTransfer>()) }
@@ -2037,6 +2037,10 @@ private fun ThunBudgetApp() {
     var tab by remember { mutableIntStateOf(if ((context as? Activity)?.intent?.getBooleanExtra("open_recurring_payments", false) == true) 5 else 0) }
     var navigationOrder by remember { mutableStateOf(store.loadNavigationOrder()) }
     var dashboardOrder by remember { mutableStateOf(store.loadDashboardOrder()) }
+    var overviewCategoryOrder by remember {
+        mutableStateOf(loadUiStringList(context, "overview_category_order_v1"))
+    }
+    var showOverviewCategories by rememberUiExpanded(context, "overview_categories", true)
     var showPeriodDetails by rememberUiExpanded(context, "overview_period_details", true)
     var showDashboardArrangeDialog by remember { mutableStateOf(false) }
     var firstPeriodStartDay by remember { mutableIntStateOf(9) }
@@ -2066,6 +2070,27 @@ private fun ThunBudgetApp() {
     var showHistoryFilters by rememberUiExpanded(context, "history_filters")
     var showHistoryBankImports by rememberUiExpanded(context, "history_bank_imports", true)
     var quickActionsExpanded by rememberUiExpanded(context, "quick_actions_panel", true)
+    LaunchedEffect(categories) {
+        if (categories.isNotEmpty()) {
+            val normalizedOrder = CategoryDisplayOrder.merge(
+                overviewCategoryOrder,
+                categories.map { it.name }
+            )
+            if (normalizedOrder != overviewCategoryOrder) {
+                overviewCategoryOrder = normalizedOrder
+                persistUiStringList(context, "overview_category_order_v1", normalizedOrder)
+            }
+        }
+    }
+    val orderedOverviewCategories = remember(categories, overviewCategoryOrder) {
+        val normalizedOrder = CategoryDisplayOrder.merge(
+            overviewCategoryOrder,
+            categories.map { it.name }
+        )
+        val byName = categories.associateBy { it.name }
+        normalizedOrder.mapNotNull(byName::get)
+    }
+    val categoryDragThresholdPx = with(density) { 48.dp.toPx() }
     val today = LocalDate.now()
     val baseMonth = YearMonth.from(if (today.dayOfMonth < firstPeriodStartDay) today.minusMonths(1) else today)
     val firstPeriodStart = baseMonth.atDay(firstPeriodStartDay.coerceAtMost(baseMonth.lengthOfMonth()))
@@ -2351,6 +2376,14 @@ private fun ThunBudgetApp() {
                     )
                 }.onSuccess { result ->
                     if (writeVersion == categoryWriteVersion) {
+                        if (renamedNames.isNotEmpty()) {
+                            val renamedOrder = overviewCategoryOrder.map { renamedNames[it] ?: it }
+                            overviewCategoryOrder = CategoryDisplayOrder.merge(
+                                renamedOrder,
+                                result.snapshot.categories.map { it.name }
+                            )
+                            persistUiStringList(context, "overview_category_order_v1", overviewCategoryOrder)
+                        }
                         categories = result.snapshot.categories
                         expenses = result.snapshot.expenses
                         recurringPayments = result.snapshot.recurringPayments
@@ -3915,7 +3948,7 @@ private fun ThunBudgetApp() {
             }
         ) { padding ->
             when(tab) {
-                0 -> LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(top=12.dp,bottom=24.dp)) {
+                0 -> LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(top=10.dp,bottom=24.dp)) {
                     item { Text("Обзор",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold) }
                     items(dashboardOrder,key={it}) { section ->
                         when(section) {
@@ -3978,7 +4011,7 @@ private fun ThunBudgetApp() {
                             }
                             "budget" -> Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Card(colors=CardDefaults.cardColors(containerColor=visualPalette.budgetCardSurface),shape=RoundedCornerShape(26.dp)) {
-                                    Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                         Text("Доступно в бюджете",color=visualPalette.budgetCardContent.copy(alpha=.78f),style=MaterialTheme.typography.labelLarge)
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
@@ -3992,61 +4025,53 @@ private fun ThunBudgetApp() {
                                             style=MaterialTheme.typography.bodyMedium
                                         )
                                         if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
-                                            Divider(color=visualPalette.budgetCardContent.copy(alpha=.14f))
                                             Row(
                                                 modifier=Modifier.fillMaxWidth(),
                                                 verticalAlignment=Alignment.CenterVertically
                                             ) {
-                                                Column(
+                                                Text(
+                                                    "Платежи: " + unpaidRecurringPayments.take(2).joinToString(" · ") {
+                                                        "${it.payment.title} — ${money(it.payment.amount)}"
+                                                    },
                                                     modifier=Modifier.weight(1f),
-                                                    verticalArrangement=Arrangement.spacedBy(2.dp)
+                                                    color=visualPalette.budgetCardContent.copy(alpha=.72f),
+                                                    style=MaterialTheme.typography.labelSmall,
+                                                    maxLines=1
+                                                )
+                                                TextButton(
+                                                    onClick={tab=5},
+                                                    contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
                                                 ) {
-                                                    Text(
-                                                        "Предстоящие платежи",
-                                                        color=visualPalette.budgetCardContent.copy(alpha=.92f),
-                                                        style=MaterialTheme.typography.bodyMedium,
-                                                        fontWeight=FontWeight.SemiBold
-                                                    )
-                                                    Text(
-                                                        unpaidRecurringPayments.take(2).joinToString(" · ") {
-                                                            "${it.payment.title} — ${money(it.payment.amount)}"
-                                                        },
-                                                        color=visualPalette.budgetCardContent.copy(alpha=.72f),
-                                                        style=MaterialTheme.typography.bodySmall
-                                                    )
-                                                }
-                                                TextButton(onClick={tab=5}) {
-                                                    Text(
-                                                        money(budgetAvailability.upcomingPaymentsAmount),
-                                                        fontWeight=FontWeight.Bold
-                                                    )
+                                                    Text(money(budgetAvailability.upcomingPaymentsAmount),fontWeight=FontWeight.Bold)
                                                 }
                                             }
                                         }
-                                        LinearProgressIndicator(progress={if(planned>0)(totalSpent/planned).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(top=4.dp),color=visualPalette.budgetCardProgress,trackColor=visualPalette.budgetCardProgressTrack)
+                                        LinearProgressIndicator(progress={if(planned>0)(totalSpent/planned).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(top=2.dp),color=visualPalette.budgetCardProgress,trackColor=visualPalette.budgetCardProgressTrack)
                                     }
                                 }
                                 if(canUndo) OutlinedButton(onClick={showUndoConfirmation=true},modifier=Modifier.fillMaxWidth()) { Text("Отменить последнее действие") }
                             }
                             "income" -> Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape=RoundedCornerShape(16.dp)) {
-                                Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                         Text("Операции дохода за период",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
-                                        TextButton(onClick={showIncomeEntries=!showIncomeEntries;persistUiExpanded(context,"income_entries",showIncomeEntries)}) {
+                                        TextButton(
+                                            onClick={showIncomeEntries=!showIncomeEntries;persistUiExpanded(context,"income_entries",showIncomeEntries)},
+                                            contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
+                                        ) {
                                             Text(if(showIncomeEntries) "Скрыть ▲" else "Показать ▼")
                                         }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { showAdditionalIncomeEditor = true },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Outlined.Add, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Дополнительный доход")
+                                        TextButton(
+                                            onClick = { showAdditionalIncomeEditor = true },
+                                            contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier=Modifier.size(16.dp))
+                                            Text("Добавить")
+                                        }
                                     }
                                     if(showIncomeEntries) {
                                         val visibleIncomeEntries=incomeEntries.filter{it.periodStart==periodStart&&it.periodEnd==periodEnd}.sortedByDescending{it.date}
-                                        if(visibleIncomeEntries.isEmpty()) Text("Отдельных поступлений пока нет. Добавь доход голосом или кнопкой «Дополнительный доход».",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if(visibleIncomeEntries.isEmpty()) Text("Отдельных поступлений пока нет. Добавь доход голосом или кнопкой «Добавить».",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                         else visibleIncomeEntries.forEach { entry ->
                                             Row(verticalAlignment=Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
@@ -4060,49 +4085,95 @@ private fun ThunBudgetApp() {
                                     }
                                 }
                             }
-                            "categories" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                            "categories" -> Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
                                     Text("Бюджет по категориям",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = {
+                                            showOverviewCategories = !showOverviewCategories
+                                            persistUiExpanded(context, "overview_categories", showOverviewCategories)
+                                        },
+                                        contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
+                                    ) {
+                                        Text(if(showOverviewCategories) "Скрыть ▲" else "Показать ▼")
+                                    }
                                     IconButton(onClick={showCategoryManager=true}) { Icon(Icons.Outlined.Add, contentDescription = "Управление категориями", tint = MaterialTheme.colorScheme.primary) }
                                 }
-                                categories.forEach { cat ->
-                                    val spent=expenses.filter {
-                                        it.category==cat.name && it.date>=periodStart && it.date<=periodEnd && it.date<=today.toString()
-                                    }.sumOf{it.amount}
-                                    val futurePlanned=expenses.filter {
-                                        it.category==cat.name && it.date>=periodStart && it.date<=periodEnd && it.date>today.toString()
-                                    }.sumOf{it.amount}
-                                    val committed = spent + futurePlanned
-                                    val cap = overviewCategoryBudget(cat.name)
-                                    val planPercent = BudgetRedistributionCalculator.effectiveCategoryPercent(
-                                        adjustedCategoryBudget = cap,
-                                        totalPeriodBudget = planned,
-                                        fallbackPercent = overviewCategoryPercent(cat.name)
-                                    )
-                                    Card(onClick={selectedCategory=cat.name}, colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface), shape=RoundedCornerShape(16.dp)) {
-                                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                                            if (cat.name.equals("Перенос средств", ignoreCase = true)) {
-                                                Text(cat.name, fontWeight = FontWeight.SemiBold)
-                                                Text("Перенесено в следующий отчётный период: ${money(spent)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            } else {
-                                                Row(verticalAlignment=Alignment.CenterVertically) {
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text(cat.name,fontWeight=FontWeight.SemiBold)
-                                                        val free=BudgetAllocationCalculator.freePercent(cap,committed)
-                                                        Text(free?.let{if(it>=0.0) "После будущих платежей свободно: ${String.format(Locale("ru","RU"),"%.1f",it)}%" else "Превышение с учётом будущих платежей: ${String.format(Locale("ru","RU"),"%.1f",-it)}%"} ?: "Нет бюджета на период",style=MaterialTheme.typography.labelSmall,color=if((free?:0.0)<0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (showOverviewCategories) {
+                                    orderedOverviewCategories.forEach { cat ->
+                                        val spent=expenses.filter {
+                                            it.category==cat.name && it.date>=periodStart && it.date<=periodEnd && it.date<=today.toString()
+                                        }.sumOf{it.amount}
+                                        val futurePlanned=expenses.filter {
+                                            it.category==cat.name && it.date>=periodStart && it.date<=periodEnd && it.date>today.toString()
+                                        }.sumOf{it.amount}
+                                        val committed = spent + futurePlanned
+                                        val cap = overviewCategoryBudget(cat.name)
+                                        val planPercent = BudgetRedistributionCalculator.effectiveCategoryPercent(
+                                            adjustedCategoryBudget = cap,
+                                            totalPeriodBudget = planned,
+                                            fallbackPercent = overviewCategoryPercent(cat.name)
+                                        )
+                                        Card(
+                                            onClick={selectedCategory=cat.name},
+                                            colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface),
+                                            shape=RoundedCornerShape(16.dp)
+                                        ) {
+                                            Column(Modifier.fillMaxWidth().padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                                if (cat.name.equals("Перенос средств", ignoreCase = true)) {
+                                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                                        Text(cat.name, fontWeight = FontWeight.SemiBold, modifier=Modifier.weight(1f))
+                                                        overviewCategoryDragHandle(cat.name, overviewCategoryOrder, orderedOverviewCategories.map { it.name }, categoryDragThresholdPx) { newOrder ->
+                                                            overviewCategoryOrder = newOrder
+                                                            persistUiStringList(context, "overview_category_order_v1", newOrder)
+                                                        }
                                                     }
-                                                    IconButton(onClick={editingCategory=cat}) { Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
-                                                    Text("${String.format(Locale("ru", "RU"), "%.1f", planPercent)}% · ${money(cap)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold)
-                                                }
-                                                LinearProgressIndicator(progress={if(cap>0)(committed/cap).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(vertical=8.dp),color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,trackColor=visualPalette.progressTrack)
-                                                Row {
-                                                    Text("Факт: ${money(spent)}",style=MaterialTheme.typography.bodySmall)
-                                                    Spacer(Modifier.weight(1f))
-                                                    Text("Будущие платежи: ${money(futurePlanned)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                                }
-                                                Row {
-                                                    Spacer(Modifier.weight(1f))
-                                                    Text(if(committed>cap) "Превышение: ${money(committed-cap)}" else "Осталось: ${money(cap-committed)}",style=MaterialTheme.typography.bodySmall,color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive)
+                                                    Text("Перенесено в следующий отчётный период: ${money(spent)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                } else {
+                                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text(cat.name,fontWeight=FontWeight.SemiBold)
+                                                            val free=BudgetAllocationCalculator.freePercent(cap,committed)
+                                                            Text(
+                                                                free?.let {
+                                                                    if(it>=0.0) "Свободно: ${String.format(Locale("ru","RU"),"%.1f",it)}%"
+                                                                    else "Превышение: ${String.format(Locale("ru","RU"),"%.1f",-it)}%"
+                                                                } ?: "Нет бюджета",
+                                                                style=MaterialTheme.typography.labelSmall,
+                                                                color=if((free?:0.0)<0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines=1
+                                                            )
+                                                        }
+                                                        Text("${String.format(Locale("ru", "RU"), "%.1f", planPercent)}% · ${money(cap)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
+                                                        IconButton(onClick={editingCategory=cat},modifier=Modifier.size(32.dp)) {
+                                                            Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                                                        }
+                                                        overviewCategoryDragHandle(cat.name, overviewCategoryOrder, orderedOverviewCategories.map { it.name }, categoryDragThresholdPx) { newOrder ->
+                                                            overviewCategoryOrder = newOrder
+                                                            persistUiStringList(context, "overview_category_order_v1", newOrder)
+                                                        }
+                                                    }
+                                                    LinearProgressIndicator(
+                                                        progress={if(cap>0)(committed/cap).coerceIn(0.0,1.0).toFloat() else 0f},
+                                                        modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
+                                                        color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,
+                                                        trackColor=visualPalette.progressTrack
+                                                    )
+                                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                                        Text(
+                                                            "Факт: ${money(spent)} · Будущие: ${money(futurePlanned)}",
+                                                            style=MaterialTheme.typography.labelSmall,
+                                                            color=MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines=1
+                                                        )
+                                                        Spacer(Modifier.weight(1f))
+                                                        Text(
+                                                            if(committed>cap) "Превышение: ${money(committed-cap)}" else "Осталось: ${money(cap-committed)}",
+                                                            style=MaterialTheme.typography.labelSmall,
+                                                            color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,
+                                                            maxLines=1
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -6656,6 +6727,37 @@ private fun persistUiExpanded(context: Context, key: String, expanded: Boolean) 
         .edit().putBoolean(key, expanded).commit()
 }
 
+private fun loadUiStringList(context: Context, key: String): List<String> {
+    val preferences = context.getSharedPreferences("thunbudget_ui_state", Context.MODE_PRIVATE)
+    val raw = preferences.getString(key, null) ?: return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { index ->
+            array.optString(index).takeIf(String::isNotBlank)
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun persistUiStringList(context: Context, key: String, values: List<String>) {
+    val array = JSONArray().apply { values.forEach { put(it) } }
+    context.getSharedPreferences("thunbudget_ui_state", Context.MODE_PRIVATE)
+        .edit().putString(key, array.toString()).commit()
+}
+
+@Composable
+private fun rememberUiInt(context: Context, key: String, defaultValue: Int): MutableIntState {
+    val preferences = remember(context) {
+        context.getSharedPreferences("thunbudget_ui_state", Context.MODE_PRIVATE)
+    }
+    val state = rememberSaveable(key) {
+        mutableIntStateOf(preferences.getInt(key, defaultValue))
+    }
+    SideEffect {
+        preferences.edit().putInt(key, state.intValue).apply()
+    }
+    return state
+}
+
 @Composable
 private fun rememberUiExpanded(context: Context, key: String, defaultValue: Boolean = true): MutableState<Boolean> {
     val preferences = remember(context) {
@@ -6668,6 +6770,48 @@ private fun rememberUiExpanded(context: Context, key: String, defaultValue: Bool
         preferences.edit().putBoolean(key, state.value).apply()
     }
     return state
+}
+
+@Composable
+private fun overviewCategoryDragHandle(
+    categoryName: String,
+    savedOrder: List<String>,
+    currentCategoryNames: List<String>,
+    thresholdPx: Float,
+    onOrderChanged: (List<String>) -> Unit
+) {
+    Icon(
+        imageVector = Icons.Outlined.DragHandle,
+        contentDescription = "Удерживай, чтобы переместить категорию $categoryName",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .size(28.dp)
+            .pointerInput(categoryName, savedOrder, currentCategoryNames) {
+                var dragDistance = 0f
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragDistance = 0f },
+                    onDragEnd = {
+                        if (kotlin.math.abs(dragDistance) >= thresholdPx * 0.5f) {
+                            val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
+                            val fromIndex = order.indexOf(categoryName)
+                            if (fromIndex >= 0) {
+                                val steps = kotlin.math.ceil(kotlin.math.abs(dragDistance) / thresholdPx)
+                                    .toInt().coerceAtLeast(1)
+                                val direction = if (dragDistance < 0f) -1 else 1
+                                val targetIndex = (fromIndex + direction * steps).coerceIn(0, order.lastIndex)
+                                val updated = CategoryDisplayOrder.move(order, fromIndex, targetIndex)
+                                if (updated != order) onOrderChanged(updated)
+                            }
+                        }
+                    },
+                    onDragCancel = { dragDistance = 0f },
+                    onDrag = { change, dragAmount ->
+                        dragDistance += dragAmount.y
+                        change.consume()
+                    }
+                )
+            }
+    )
 }
 
 @Composable
