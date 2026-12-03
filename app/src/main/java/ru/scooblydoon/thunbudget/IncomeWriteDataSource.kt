@@ -15,7 +15,8 @@ internal interface IncomeWriteDataSource {
         date: String,
         start: String,
         end: String,
-        isAdditional: Boolean = false
+        isAdditional: Boolean = false,
+        stableId: String? = null
     ): IncomeWriteResult
 
     suspend fun update(entry: IncomeEntry): IncomeWriteResult
@@ -39,9 +40,16 @@ internal class SharedPreferencesIncomeWriteDataSource(
         date: String,
         start: String,
         end: String,
-        isAdditional: Boolean
+        isAdditional: Boolean,
+        stableId: String?
     ): IncomeWriteResult = withContext(Dispatchers.IO) {
-        result(store.addIncomeEntryAtomically(title, amount, date, start, end, isAdditional = isAdditional))
+        result(
+            store.addIncomeEntryAtomically(
+                title, amount, date, start, end,
+                isAdditional = isAdditional,
+                entryId = stableId
+            )
+        )
     }
 
     override suspend fun update(entry: IncomeEntry): IncomeWriteResult = withContext(Dispatchers.IO) {
@@ -84,11 +92,12 @@ internal class RoomIncomeWriteDataSource(
         date: String,
         start: String,
         end: String,
-        isAdditional: Boolean
+        isAdditional: Boolean,
+        stableId: String?
     ): IncomeWriteResult = provider.withWriteRepository { repository ->
         repository.addIncomeEntry(
             IncomeEntry(
-                id = java.util.UUID.randomUUID().toString(),
+                id = stableId?.takeIf(String::isNotBlank) ?: java.util.UUID.randomUUID().toString(),
                 title = title,
                 amount = amount,
                 date = date,

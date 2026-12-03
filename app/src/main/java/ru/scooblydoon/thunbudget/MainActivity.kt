@@ -299,7 +299,8 @@ internal class BudgetStore(
         end: String,
         isCarryover: Boolean = false,
         linkedExpenseId: Long? = null,
-        isAdditional: Boolean = false
+        isAdditional: Boolean = false,
+        entryId: String? = null
     ): String? = synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
         requireCanonicalIncomeJournal()
         require(title.isNotBlank() && amount.isFinite() && amount > 0.0)
@@ -308,7 +309,7 @@ internal class BudgetStore(
         val parsedEnd = LocalDate.parse(end)
         require(!parsedEnd.isBefore(parsedStart) && parsedDate >= parsedStart && parsedDate <= parsedEnd)
         val entry = IncomeEntry(
-            id = java.util.UUID.randomUUID().toString(),
+            id = entryId?.takeIf(String::isNotBlank) ?: java.util.UUID.randomUUID().toString(),
             title = title.trim(),
             amount = amount,
             date = parsedDate.toString(),
@@ -2453,7 +2454,7 @@ private fun ThunBudgetApp() {
         }
     }
 
-    fun saveExpenseCollection(updated: List<Expense>) {
+    fun saveExpenseCollection(updated: List<Expense>, onSuccess: () -> Unit = {}) {
         expenses = updated
         val writeVersion = ++expenseWriteVersion
         screenDataScope.launch {
@@ -2467,6 +2468,7 @@ private fun ThunBudgetApp() {
                         periodIncomes = snapshot.periodIncomes
                         canUndo = actionUndoDataSource.hasUndo()
                     }
+                    onSuccess()
                 }.onFailure { error ->
                     if (writeVersion == expenseWriteVersion) {
                         val legacySnapshot = withContext(Dispatchers.IO) {
