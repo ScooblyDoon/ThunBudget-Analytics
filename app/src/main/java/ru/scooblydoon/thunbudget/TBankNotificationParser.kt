@@ -59,6 +59,16 @@ object TBankNotificationParser {
         val requiresReview: Boolean get() = flow == Flow.REVIEW || reviewReasons.isNotEmpty()
     }
 
+
+    /**
+     * A StatusBarNotification key can be reused when the bank updates one
+     * notification slot. Include postTime so a later transaction in that slot
+     * is not collapsed into an earlier one. This identity is only for duplicate
+     * callback delivery; merchant+amount is never a deduplication key.
+     */
+    fun notificationDeliveryKey(notificationKey: String?, postTimeMillis: Long): String? =
+        notificationKey?.takeIf { it.isNotBlank() }?.let { "$it@$postTimeMillis" }
+
     fun parse(input: Input): ParsedEvent? {
         if (input.packageName != T_BANK_PACKAGE) return null
         val raw = listOfNotNull(input.title, input.text, input.bigText)

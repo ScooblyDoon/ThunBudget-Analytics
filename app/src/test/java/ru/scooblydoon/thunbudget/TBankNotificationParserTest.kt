@@ -118,6 +118,16 @@ class TBankNotificationParserTest {
         assertNull(second.safeDeduplicationKey)
     }
 
+    @Test fun reusedNotificationSlotGetsDistinctDeliveryIdentityForDifferentPosts() {
+        val first = TBankNotificationParser.notificationDeliveryKey("bank|notification-slot", 1000L)
+        val sameDelivery = TBankNotificationParser.notificationDeliveryKey("bank|notification-slot", 1000L)
+        val laterPost = TBankNotificationParser.notificationDeliveryKey("bank|notification-slot", 2000L)
+
+        assertEquals(first, sameDelivery)
+        assertNotEquals(first, laterPost)
+        assertNull(TBankNotificationParser.notificationDeliveryKey(null, 1000L))
+    }
+
     @Test fun stableNotificationKeyProducesDeduplicationKey() {
         val event = TBankNotificationParser.parse(input("Покупка Магнит 100 ₽", key = "notification-123"))!!
         assertEquals("tbank:${TBankNotificationParser.T_BANK_PACKAGE}:notification-123", event.safeDeduplicationKey)

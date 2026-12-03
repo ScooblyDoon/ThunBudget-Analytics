@@ -3,12 +3,24 @@ package ru.scooblydoon.thunbudget
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Diagnostic-only listener. It only creates local review candidates and never
  * writes to the income or expense ledger.
+ *
+ * NotificationListenerService callbacks run on the app main thread from Android N.
+ * All parsing and synchronous SharedPreferences persistence are therefore moved
+ * to Dispatchers.IO to keep the system callback responsive.
  */
 class TBankNotificationListenerService : NotificationListenerService() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         NotificationListenerDiagnosticsStore.onConnected(applicationContext)
@@ -19,51 +31,72 @@ class TBankNotificationListenerService : NotificationListenerService() {
         super.onListenerDisconnected()
     }
 
+    override fun onDestroy() {
+        NotificationListenerDiagnosticsStore.onDisconnected(applicationContext)
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName != TBankNotificationParser.T_BANK_PACKAGE) return
-        NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext)
 
-        runCatching {
-            val extras = sbn.notification?.extras ?: run {
-                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                return
-            }
-            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            val parsed = TBankNotificationParser.parse(
-                TBankNotificationParser.Input(
-                    packageName = sbn.packageName,
-                    title = title,
-                    text = text,
-                    bigText = bigText,
-                    postTimeMillis = sbn.postTime,
-                    // SBN key can be reused by an app; posting time separates later alerts.
-                    notificationKey = sbn.key?.let { "$it@\${sbn.postTime}" }
-                )
-            )
-            if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
-                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                return
-            }
+        // Read Notification extras while the callback is active; pass only immutable
+        // strings and scalar metadata to the IO coroutine.
+        val notification = sbn.notification
+        val extras = notification?.extras
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        val packageName = sbn.packageName
+        val postedAt = sbn.postTime
+        val deliveryKey = TBankNotificationParser.notificationDeliveryKey(sbn.key, postedAt)
 
-            val payload = NotificationPayloadRedactor.redact(
-                listOfNotNull(title, text, bigText).distinct().joinToString("\n")
-            )
-            val repository = NotificationReviewQueueRepository(
-                SharedPreferencesNotificationQueueStore(
-                    getSharedPreferences("thunbudget_bank_import", MODE_PRIVATE)
+        serviceScope.launch {
+            try {
+                NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext)
+                if (extras == null) {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    return@launch
+                }
+
+                val parsed = TBankNotificationParser.parse(
+                    TBankNotificationParser.Input(
+                        packageName = packageName,
+                        title = title,
+                        text = text,
+                        bigText = bigText,
+                        postTimeMillis = postedAt,
+                        notificationKey = deliveryKey
+                    )
                 )
-            )
-            when (repository.enqueue(parsed, sbn.packageName, payload)) {
-                NotificationQueueEnqueueResult.INSERTED ->
-                    NotificationListenerDiagnosticsStore.onQueued(applicationContext)
-                NotificationQueueEnqueueResult.ALREADY_QUEUED,
-                NotificationQueueEnqueueResult.ALREADY_REVIEWED ->
-                    NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+                if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    return@launch
+                }
+
+                val payload = NotificationPayloadRedactor.redact(
+                    listOfNotNull(title, text, bigText).distinct().joinToString("\n")
+                )
+                val repository = NotificationReviewQueueRepository(
+                    SharedPreferencesNotificationQueueStore(
+                        getSharedPreferences("thunbudget_bank_import", MODE_PRIVATE)
+                    )
+                )
+                when (repository.enqueue(parsed, packageName, payload)) {
+                    NotificationQueueEnqueueResult.INSERTED ->
+                        NotificationListenerDiagnosticsStore.onQueued(applicationContext)
+                    NotificationQueueEnqueueResult.ALREADY_QUEUED,
+                    NotificationQueueEnqueueResult.ALREADY_REVIEWED ->
+                        NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                NotificationListenerDiagnosticsStore.onError(
+                    applicationContext,
+                    error
+                )
             }
-        }.onFailure { error ->
-            NotificationListenerDiagnosticsStore.onError(applicationContext, error)
         }
     }
 }
