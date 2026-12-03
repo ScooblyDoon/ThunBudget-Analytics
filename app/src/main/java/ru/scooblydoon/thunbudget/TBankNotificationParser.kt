@@ -245,16 +245,46 @@ object TBankNotificationParser {
                 Regex("""(?i)(?:покупка|оплата|оплачено|перевод на|перевод от|списание)\s*[:—-]?\s*(.+?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4})|$)""").find(line)?.groupValues?.get(1),
                 Regex("""(?i)(?:в|у)\s+([A-Za-zА-Яа-яЁё0-9 .&'-]{3,40})\s*$""").find(line)?.groupValues?.get(1)
             )
-        }.filterNotNull().map { it.trim(' ', '.', ',', ':', '—', '-') }
-            .filter { it.length >= 2 && !it.matches(Regex("""(?i)(\d[\d\s.,]*\s*(₽|руб.*)|карта.*)""")) }
-        val extracted = candidates.firstOrNull()?.take(80)
-        if (extracted != null) return extracted
-        val titleCandidate = title?.trim()?.takeIf {
-            it.length >= 2 && !normalize(it).matches(Regex("""(т-?банк|тинькофф|альфа-банк|сбербанк|втб|банк)"""))
-        }
-        return titleCandidate?.takeIf {
-            containsAny(normalized, "покупка", "оплата", "оплачено", "списание", "purchase", "payment")
-        }?.take(80)
+        }.mapNotNull(::usableMerchantCandidate)
+
+        // The bank's notification title usually contains the merchant/terminal,
+        // while the body can say only "Покупка на 48 ₽". Prefer a meaningful
+        // title over a word captured from the transaction preposition.
+        val titleMerchant = title?.lineSequence()
+            ?.flatMap { line -> line.split(Regex("""\s*[·|—]\s*""")).asSequence() }
+            ?.map { segment ->
+                segment.replace(
+                    Regex("""(?iu)^\s*т-?банк\s*[:—-]\s*"""),
+                    ""
+                ).trim()
+            }
+            ?.mapNotNull { segment ->
+                val operationPrefixed = Regex(
+                    """(?iu)^(?:покупка|оплата|оплачено|списание|плат[её]ж)\s+(.+)$"""
+                ).find(segment)?.groupValues?.get(1) ?: segment
+                usableMerchantCandidate(operationPrefixed)
+            }
+            ?.firstOrNull()
+
+        val extracted = titleMerchant ?: candidates.firstOrNull()
+        return extracted?.take(80)
+    }
+
+    private fun usableMerchantCandidate(value: String): String? {
+        val candidate = value.trim(' ', '.', ',', ':', '—', '-', '·')
+        if (candidate.length < 2) return null
+
+        val normalizedCandidate = normalize(candidate)
+            .replace(Regex("""[\s-]+"""), "")
+        val genericWords = setOf(
+            "на", "в", "у", "по", "за", "с", "со", "от", "до", "к", "из",
+            "для", "при", "через", "покупка", "оплата", "оплачено", "списание",
+            "платеж", "перевод", "операция", "тбанк", "тинькофф", "альфабанк",
+            "сбербанк", "втб", "банк"
+        )
+        if (normalizedCandidate in genericWords) return null
+        if (candidate.matches(Regex("""(?iu)(\d[\d\s.,]*\s*(?:₽|руб.*)|карта.*)"""))) return null
+        return candidate.takeIf { it.any(Char::isLetter) }
     }
 
     /**
