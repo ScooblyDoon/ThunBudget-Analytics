@@ -69,7 +69,7 @@ class TBankNotificationParserTest {
 
         assertEquals(eventTimestamp, event.observedAtMillis)
         assertEquals("2026-12-03", eventTimestamp.let {
-            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.of("Asia/Krasnoyarsk")).toLocalDate().toString()
         })
     }
 
