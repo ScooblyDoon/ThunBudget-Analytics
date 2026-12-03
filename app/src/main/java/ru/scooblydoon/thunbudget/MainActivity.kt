@@ -2601,7 +2601,8 @@ private fun ThunBudgetApp() {
                     merchant = merchant,
                     sourcePayload = latest.sourcePayload,
                     availableCategories = categoryNames,
-                    userRules = categoryRules.load()
+                    userRules = categoryRules.load(),
+                    categoryWasEdited = latest.editedCategory != null
                 )
                 if (category.isNullOrBlank()) {
                     finishImportAttempt()

@@ -126,7 +126,8 @@ object TBankNotificationParser {
 
         val category = when {
             flow != Flow.EXPENSE -> null
-            type == OperationType.TRANSFER_OUT -> "Другое"
+            type == OperationType.TRANSFER_OUT ->
+                input.availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) } ?: "Другое"
             else -> resolveExpenseCategory(
                 merchant, normalized, input.availableCategories, input.userCategoryRules
             )

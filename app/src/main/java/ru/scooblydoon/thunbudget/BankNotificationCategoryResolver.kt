@@ -11,12 +11,18 @@ internal object BankNotificationCategoryResolver {
         merchant: String?,
         sourcePayload: String,
         availableCategories: Collection<String>,
-        userRules: List<UserCategoryKeywordRule>
+        userRules: List<UserCategoryKeywordRule>,
+        categoryWasEdited: Boolean = false
     ): String? {
         val available = availableCategories.filter { it.isNotBlank() }
         if (available.isEmpty()) return null
 
         val description = listOfNotNull(merchant, sourcePayload).joinToString(" ")
+        val validCandidate = categoryCandidate?.let { candidate ->
+            available.firstOrNull { it.equals(candidate, ignoreCase = true) }
+        }
+        if (categoryWasEdited && validCandidate != null) return validCandidate
+
         val userSuggestion = ExpenseAutoCategorizer.suggest(
             description = description,
             availableCategories = available,
@@ -24,9 +30,7 @@ internal object BankNotificationCategoryResolver {
         )?.takeIf { it.source == CategorySuggestionSource.USER_RULE }
         if (userSuggestion != null) return userSuggestion.categoryName
 
-        categoryCandidate?.let { candidate ->
-            available.firstOrNull { it.equals(candidate, ignoreCase = true) }?.let { return it }
-        }
+        if (validCandidate != null) return validCandidate
 
         val builtInSuggestion = ExpenseAutoCategorizer.suggest(
             description = description,

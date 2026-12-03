@@ -63,7 +63,7 @@ class TBankNotificationParserTest {
 
     @Test fun unknownMerchantExpenseGoesToOther() {
         val event = TBankNotificationParser.parse(input("Покупка Неизвестный магазин 300 ₽"))!!
-        assertEquals("Другое", event.category)
+        assertEquals("Прочее", event.category)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
     }
 
@@ -101,7 +101,7 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(1_000L, event.amountKopecks)
         assertNull(event.merchant)
-        assertEquals("Другое", event.category)
+        assertEquals("Прочее", event.category)
     }
 
     @Test fun incomingTopUpUsesAmountAndIgnoresFollowingBalance() {
@@ -143,7 +143,7 @@ class TBankNotificationParserTest {
         val event = TBankNotificationParser.parse(input("Перевод на 10 ₽, счет RUB...."))!!
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
-        assertEquals("Другое", event.category)
+        assertEquals("Прочее", event.category)
     }
 
     @Test fun ownAccountTransferDoesNotAffectIncomeOrExpense() {
@@ -169,7 +169,7 @@ class TBankNotificationParserTest {
         val event = TBankNotificationParser.parse(input("Снятие наличных 5 000 ₽"))!!
         assertEquals(TBankNotificationParser.OperationType.CASH_WITHDRAWAL, event.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
-        assertEquals("Другое", event.category)
+        assertEquals("Прочее", event.category)
     }
 
     @Test fun cashbackAmountIsRecognizedButBalanceIsExcluded() {

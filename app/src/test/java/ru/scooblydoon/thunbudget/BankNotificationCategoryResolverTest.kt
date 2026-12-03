@@ -94,6 +94,19 @@ class BankNotificationCategoryResolverTest {
     }
 
     @Test
+    fun explicitlyEditedCategoryOverridesPreviouslyLearnedMerchantRule() {
+        val result = BankNotificationCategoryResolver.resolve(
+            categoryCandidate = "Покупки",
+            merchant = "Магнит",
+            sourcePayload = "Покупка Магнит 350 ₽",
+            availableCategories = categories,
+            userRules = listOf(UserCategoryKeywordRule("Здоровье", listOf("Магнит"))),
+            categoryWasEdited = true
+        )
+        assertEquals("Покупки", result)
+    }
+
+    @Test
     fun returnsNullRatherThanInventingCategoryWhenUserHasNoCategories() {
         val result = BankNotificationCategoryResolver.resolve(
             categoryCandidate = null,

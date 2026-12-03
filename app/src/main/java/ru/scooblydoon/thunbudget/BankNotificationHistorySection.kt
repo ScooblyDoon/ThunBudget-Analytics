@@ -214,6 +214,14 @@ internal fun BankNotificationHistorySection(
         NotificationQueueEditDialog(
             item = item,
             categories = categories,
+            initialCategory = BankNotificationCategoryResolver.resolve(
+                categoryCandidate = item.effectiveCategory,
+                merchant = item.effectiveMerchant,
+                sourcePayload = item.sourcePayload,
+                availableCategories = categories,
+                userRules = userRules,
+                categoryWasEdited = item.editedCategory != null
+            ),
             onDismiss = { editing = null },
             onSave = { amountKopecks, flow, merchant, category, dateIso, clearAmount ->
                 val saved = repository.editPending(
@@ -238,6 +246,7 @@ internal fun BankNotificationHistorySection(
 private fun NotificationQueueEditDialog(
     item: NotificationQueueItem,
     categories: List<String>,
+    initialCategory: String?,
     onDismiss: () -> Unit,
     onSave: (
         amountKopecks: Long?,
@@ -252,7 +261,7 @@ private fun NotificationQueueEditDialog(
         mutableStateOf(item.effectiveAmountKopecks?.takeIf { it > 0L }?.let(::formatKopecks).orEmpty())
     }
     var merchant by remember(item.id) { mutableStateOf(item.effectiveMerchant.orEmpty()) }
-    var category by remember(item.id) { mutableStateOf(item.effectiveCategory.orEmpty()) }
+    var category by remember(item.id) { mutableStateOf(initialCategory.orEmpty()) }
     var flow by remember(item.id) { mutableStateOf(BankNotificationFlowResolver.resolve(item).name) }
     var date by remember(item.id) { mutableStateOf(formatIsoDate(item.effectiveDateIso)) }
     var categoryExpanded by remember { mutableStateOf(false) }
@@ -346,8 +355,8 @@ private fun NotificationQueueEditDialog(
                         validationError = "Проверь сумму. Она должна быть больше нуля."
                     parsedDate == null ->
                         validationError = "Проверь дату в формате ДД.ММ.ГГГГ."
-                    flow == "EXPENSE" && category.isBlank() ->
-                        validationError = "Для расхода выбери категорию."
+                    flow == "EXPENSE" && categories.none { it.equals(category, ignoreCase = true) } ->
+                        validationError = "Для расхода выбери категорию из списка приложения."
                     else -> onSave(
                         parsedAmount,
                         flow,
