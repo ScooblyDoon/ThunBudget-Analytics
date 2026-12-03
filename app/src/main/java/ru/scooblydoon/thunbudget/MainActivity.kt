@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -42,7 +43,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -2040,6 +2044,15 @@ private fun ThunBudgetApp() {
     var overviewCategoryOrder by remember {
         mutableStateOf(loadUiStringList(context, "overview_category_order_v1"))
     }
+    var overviewCategorySortModeKey by rememberSaveable {
+        mutableStateOf(
+            loadUiStringList(context, "overview_category_sort_mode_v1").firstOrNull()
+                ?: OverviewCategorySortMode.MANUAL.preferenceValue
+        )
+    }
+    val overviewCategorySortMode = OverviewCategorySortMode.fromPreference(overviewCategorySortModeKey)
+    val overviewCategoryBounds = remember { mutableStateMapOf<String, Rect>() }
+    var showOverviewCategorySortDialog by rememberSaveable { mutableStateOf(false) }
     var showOverviewCategories by rememberUiExpanded(context, "overview_categories", true)
     var showPeriodDetails by rememberUiExpanded(context, "overview_period_details", true)
     var showDashboardArrangeDialog by remember { mutableStateOf(false) }
@@ -2090,7 +2103,6 @@ private fun ThunBudgetApp() {
         val byName = categories.associateBy { it.name }
         normalizedOrder.mapNotNull(byName::get)
     }
-    val categoryDragThresholdPx = with(density) { 48.dp.toPx() }
     val today = LocalDate.now()
     val baseMonth = YearMonth.from(if (today.dayOfMonth < firstPeriodStartDay) today.minusMonths(1) else today)
     val firstPeriodStart = baseMonth.atDay(firstPeriodStartDay.coerceAtMost(baseMonth.lengthOfMonth()))
@@ -4097,16 +4109,43 @@ private fun ThunBudgetApp() {
                                     ) {
                                         Text(if(showOverviewCategories) "Скрыть ▲" else "Показать ▼")
                                     }
-                                    IconButton(onClick={showCategoryManager=true}) { Icon(Icons.Outlined.Add, contentDescription = "Управление категориями", tint = MaterialTheme.colorScheme.primary) }
+                                    IconButton(onClick={showOverviewCategorySortDialog=true}) {
+                                        Icon(Icons.Outlined.Sort, contentDescription = "Сортировка категорий")
+                                    }
+                                    IconButton(onClick={showCategoryManager=true}) {
+                                        Icon(Icons.Outlined.Add, contentDescription = "Управление категориями", tint = MaterialTheme.colorScheme.primary)
+                                    }
                                 }
                                 if (showOverviewCategories) {
-                                    orderedOverviewCategories.forEach { cat ->
-                                        val spent=expenses.filter {
-                                            it.category==cat.name && it.date>=periodStart && it.date<=periodEnd && it.date<=today.toString()
-                                        }.sumOf{it.amount}
-                                        val futurePlanned=expenses.filter {
-                                            it.category==cat.name && it.date>=periodStart && it.date<=periodEnd && it.date>today.toString()
-                                        }.sumOf{it.amount}
+                                    val categoryMetrics = orderedOverviewCategories.associate { category ->
+                                        val spent = expenses.asSequence().filter {
+                                            it.category.equals(category.name, ignoreCase = true) &&
+                                                it.date >= periodStart && it.date <= periodEnd &&
+                                                it.date <= today.toString()
+                                        }.sumOf { it.amount }
+                                        val futurePlanned = RecurringPaymentCalculator.futurePlannedAmountInCategory(
+                                            unpaidPayments = unpaidRecurringPayments,
+                                            expenses = expenses,
+                                            category = category.name,
+                                            periodStart = overviewPeriodStart,
+                                            periodEnd = overviewPeriodEnd,
+                                            today = today
+                                        )
+                                        val cap = overviewCategoryBudget(category.name)
+                                        category.name to Triple(cap - spent - futurePlanned, spent, futurePlanned)
+                                    }
+                                    val displayCategoryOrder = CategoryDisplayOrder.sort(
+                                        savedOrder = overviewCategoryOrder,
+                                        currentNames = orderedOverviewCategories.map { it.name },
+                                        mode = overviewCategorySortMode,
+                                        remainingByName = categoryMetrics.mapValues { it.value.first },
+                                        spentByName = categoryMetrics.mapValues { it.value.second }
+                                    )
+                                    val categoriesByName = orderedOverviewCategories.associateBy { it.name }
+                                    displayCategoryOrder.mapNotNull(categoriesByName::get).forEach { cat ->
+                                        val metrics = categoryMetrics[cat.name] ?: Triple(0.0, 0.0, 0.0)
+                                        val spent = metrics.second
+                                        val futurePlanned = metrics.third
                                         val committed = spent + futurePlanned
                                         val cap = overviewCategoryBudget(cat.name)
                                         val planPercent = BudgetRedistributionCalculator.effectiveCategoryPercent(
@@ -4116,12 +4155,20 @@ private fun ThunBudgetApp() {
                                         )
                                         Card(
                                             onClick={selectedCategory=cat.name},
-                                            modifier=Modifier.overviewCategoryDragTarget(
-                                                categoryName = cat.name,
-                                                savedOrder = overviewCategoryOrder,
-                                                currentCategoryNames = orderedOverviewCategories.map { it.name },
-                                                thresholdPx = categoryDragThresholdPx
-                                            ) { newOrder ->
+                                            modifier=Modifier
+                                                .onGloballyPositioned { coordinates ->
+                                                    val bounds = coordinates.boundsInRoot()
+                                                    if (overviewCategoryBounds[cat.name] != bounds) {
+                                                        overviewCategoryBounds[cat.name] = bounds
+                                                    }
+                                                }
+                                                .overviewCategoryDragTarget(
+                                                    categoryName = cat.name,
+                                                    savedOrder = overviewCategoryOrder,
+                                                    currentCategoryNames = orderedOverviewCategories.map { it.name },
+                                                    itemBounds = overviewCategoryBounds,
+                                                    enabled = overviewCategorySortMode == OverviewCategorySortMode.MANUAL
+                                                ) { newOrder ->
                                                 overviewCategoryOrder = newOrder
                                                 persistUiStringList(context, "overview_category_order_v1", newOrder)
                                             },
@@ -4132,7 +4179,7 @@ private fun ThunBudgetApp() {
                                                 if (cat.name.equals("Перенос средств", ignoreCase = true)) {
                                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                                         Text(cat.name, fontWeight = FontWeight.SemiBold, modifier=Modifier.weight(1f))
-overviewCategoryDragHandle(cat.name)
+if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategoryDragHandle(cat.name)
                                                     }
                                                     Text("Перенесено в следующий отчётный период: ${money(spent)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 } else {
@@ -4154,7 +4201,7 @@ overviewCategoryDragHandle(cat.name)
                                                         IconButton(onClick={editingCategory=cat},modifier=Modifier.size(32.dp)) {
                                                             Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                                                         }
-overviewCategoryDragHandle(cat.name)
+if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategoryDragHandle(cat.name)
                                                     }
                                                     LinearProgressIndicator(
                                                         progress={if(cap>0)(committed/cap).coerceIn(0.0,1.0).toFloat() else 0f},
@@ -5549,6 +5596,57 @@ overviewCategoryDragHandle(cat.name)
             }
         },confirmButton={Button(onClick={addFromCategory=categoryName;selectedCategory=null;showAdd=true}) { Text("Добавить расход") }},dismissButton={TextButton(onClick={selectedCategory=null}) { Text("Закрыть") }})
     }
+    if (showOverviewCategorySortDialog) {
+        var selectedOverviewSortModeKey by remember { mutableStateOf(overviewCategorySortModeKey) }
+        AppAlertDialog(
+            onDismissRequest = { showOverviewCategorySortDialog = false },
+            title = { Text("Сортировка категорий") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Выбери, в каком порядке показывать категории. При автоматической сортировке перетаскивание отключается.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OverviewCategorySortMode.values().forEach { option ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                selectedOverviewSortModeKey = option.preferenceValue
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selectedOverviewSortModeKey == option.preferenceValue,
+                                onClick = { selectedOverviewSortModeKey = option.preferenceValue }
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(option.title, fontWeight = FontWeight.Medium)
+                                Text(
+                                    option.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    overviewCategorySortModeKey = selectedOverviewSortModeKey
+                    persistUiStringList(
+                        context,
+                        "overview_category_sort_mode_v1",
+                        listOf(selectedOverviewSortModeKey)
+                    )
+                    showOverviewCategorySortDialog = false
+                }) { Text("Применить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOverviewCategorySortDialog = false }) { Text("Отмена") }
+            }
+        )
+    }
     if(showAdd) AddExpenseDialog(categories,initialCategory=addFromCategory,onDismiss={showAdd=false},onSave={title,category,amount,date->
         prepareLegacyUndoSnapshotIfNeeded()
         val updated=(listOf(Expense(System.currentTimeMillis(),title,category,amount,date))+expenses).sortedByDescending { it.date }
@@ -6789,29 +6887,39 @@ private fun Modifier.overviewCategoryDragTarget(
     categoryName: String,
     savedOrder: List<String>,
     currentCategoryNames: List<String>,
-    thresholdPx: Float,
+    itemBounds: Map<String, Rect>,
+    enabled: Boolean,
     onOrderChanged: (List<String>) -> Unit
-): Modifier = pointerInput(categoryName, savedOrder, currentCategoryNames) {
-    var dragDistance = 0f
+): Modifier = pointerInput(categoryName, savedOrder, currentCategoryNames, enabled) {
+    if (!enabled) return@pointerInput
+
+    var pointerStartY = 0f
+    var draggedDistanceY = 0f
     detectDragGesturesAfterLongPress(
-        onDragStart = { dragDistance = 0f },
+        onDragStart = { localStart ->
+            pointerStartY = (itemBounds[categoryName]?.top ?: 0f) + localStart.y
+            draggedDistanceY = 0f
+        },
         onDragEnd = {
-            if (kotlin.math.abs(dragDistance) >= thresholdPx * 0.5f) {
-                val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
-                val fromIndex = order.indexOf(categoryName)
-                if (fromIndex >= 0) {
-                    val steps = kotlin.math.ceil(kotlin.math.abs(dragDistance) / thresholdPx)
-                        .toInt().coerceAtLeast(1)
-                    val direction = if (dragDistance < 0f) -1 else 1
-                    val targetIndex = (fromIndex + direction * steps).coerceIn(0, order.lastIndex)
-                    val updated = CategoryDisplayOrder.move(order, fromIndex, targetIndex)
-                    if (updated != order) onOrderChanged(updated)
-                }
+            val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
+            val centersByName = currentCategoryNames.mapNotNull { name ->
+                itemBounds[name]?.let { name to it.center.y }
+            }.toMap()
+            val destinationIndex = CategoryDisplayOrder.destinationIndexFromPointer(
+                order = order,
+                draggedCategory = categoryName,
+                centerYByName = centersByName,
+                pointerY = pointerStartY + draggedDistanceY
+            )
+            val fromIndex = order.indexOf(categoryName)
+            if (fromIndex >= 0 && destinationIndex != null) {
+                val updated = CategoryDisplayOrder.move(order, fromIndex, destinationIndex)
+                if (updated != order) onOrderChanged(updated)
             }
         },
-        onDragCancel = { dragDistance = 0f },
+        onDragCancel = { draggedDistanceY = 0f },
         onDrag = { change, dragAmount ->
-            dragDistance += dragAmount.y
+            draggedDistanceY += dragAmount.y
             change.consume()
         }
     )
