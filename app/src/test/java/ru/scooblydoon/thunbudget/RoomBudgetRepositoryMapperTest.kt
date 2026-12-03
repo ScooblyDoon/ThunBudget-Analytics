@@ -166,6 +166,58 @@ class RoomBudgetRepositoryMapperTest {
     }
 
     @Test
+    fun redistributionProposalAllowsMultipleTransfersWithSameFingerprintAndTimestamp() {
+        val fingerprint = "b".repeat(64)
+        val appliedAt = "2026-11-15T12:00:00Z"
+        val transfers = listOf(
+            AppliedBudgetRedistributionTransfer(
+                periodStart = LocalDate.parse("2026-11-09"),
+                periodEnd = LocalDate.parse("2026-11-23"),
+                fromCategory = "Транспорт",
+                toCategory = "Продукты",
+                amount = 1000.0,
+                proposalFingerprint = fingerprint,
+                appliedAt = appliedAt
+            ),
+            AppliedBudgetRedistributionTransfer(
+                periodStart = LocalDate.parse("2026-11-09"),
+                periodEnd = LocalDate.parse("2026-11-23"),
+                fromCategory = "Кафе и развлечения",
+                toCategory = "Продукты",
+                amount = 500.0,
+                proposalFingerprint = fingerprint,
+                appliedAt = appliedAt
+            )
+        )
+
+        val rows = RoomBudgetDomainMapper.toBudgetRedistributionTransferEntities(transfers)
+
+        assertEquals(2, rows.size)
+        assertEquals(2, rows.map { it.id }.distinct().size)
+        assertEquals(setOf("Транспорт", "Кафе и развлечения"), rows.map { it.fromCategoryName }.toSet())
+        assertTrue(rows.all { it.proposalFingerprint == fingerprint && it.appliedAtIso == appliedAt })
+    }
+
+    @Test
+    fun redistributionMapperRejectsAnExactDuplicateTransfer() {
+        val transfer = AppliedBudgetRedistributionTransfer(
+            periodStart = LocalDate.parse("2026-11-09"),
+            periodEnd = LocalDate.parse("2026-11-23"),
+            fromCategory = "Транспорт",
+            toCategory = "Продукты",
+            amount = 1000.0,
+            proposalFingerprint = "c".repeat(64),
+            appliedAt = "2026-11-15T12:00:00Z"
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            RoomBudgetDomainMapper.toBudgetRedistributionTransferEntities(
+                listOf(transfer, transfer.copy())
+            )
+        }
+    }
+
+    @Test
     fun rejectsDuplicateExpenseIdsAndSubKopeckMoneyValues() {
         assertThrows(IllegalArgumentException::class.java) {
             RoomBudgetDomainMapper.toExpenseEntities(
