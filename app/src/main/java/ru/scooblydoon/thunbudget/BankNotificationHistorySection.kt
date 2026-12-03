@@ -51,6 +51,7 @@ internal fun BankNotificationHistorySection(
     onChanged: () -> Unit
 ) {
     var editing by remember { mutableStateOf<NotificationQueueItem?>(null) }
+    var deleting by remember { mutableStateOf<NotificationQueueItem?>(null) }
     val context = LocalContext.current
     val userRules = remember(context, items) { MerchantCategoryRuleStore(context).load() }
     val anyImportInProgress = importingIds.isNotEmpty()
@@ -196,11 +197,52 @@ internal fun BankNotificationHistorySection(
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = { deleting = item },
+                                    enabled = !anyImportInProgress && !importing
+                                ) {
+                                    Text("Удалить")
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    deleting?.let { item ->
+        var deletionError by remember(item.id) { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Удалить уведомление?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Уведомление исчезнет из списка и не будет добавлено в историю. Уже сохранённые расходы и доходы не затрагиваются.")
+                    deletionError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val removed = repository.dismiss(item.id, System.currentTimeMillis())
+                    if (removed) {
+                        deleting = null
+                        onChanged()
+                    } else {
+                        deletionError = "Не удалось удалить уведомление. Обнови список и попробуй ещё раз."
+                    }
+                }) { Text("Удалить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("Отмена") }
+            }
+        )
     }
 
     editing?.let { item ->
