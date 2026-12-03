@@ -75,13 +75,74 @@ class CategoryDisplayOrderTest {
     }
 
     @Test
-    fun dragDestinationUsesActualPointerPositionAmongOtherCards() {
+    fun dragIntoUpperHalfOfTargetInsertsImmediatelyBeforeThatCard() {
         val order = listOf("A", "B", "C", "D")
-        val centers = mapOf("A" to 100f, "B" to 200f, "C" to 300f, "D" to 400f)
+        val tops = mapOf("A" to 100f, "B" to 220f, "C" to 340f, "D" to 460f)
+        val bottoms = tops.mapValues { it.value + 80f }
 
-        assertEquals(2, CategoryDisplayOrder.destinationIndexFromPointer(order, "A", centers, 350f))
-        assertEquals(3, CategoryDisplayOrder.destinationIndexFromPointer(order, "A", centers, 450f))
-        assertEquals(0, CategoryDisplayOrder.destinationIndexFromPointer(order, "D", centers, 50f))
-        assertEquals(1, CategoryDisplayOrder.destinationIndexFromPointer(order, "B", centers, 250f))
+        val insertionIndex = CategoryDisplayOrder.destinationIndexFromPointer(
+            order, "D", tops, bottoms, 235f
+        )
+
+        assertEquals(1, insertionIndex)
+        assertEquals(listOf("A", "D", "B", "C"), CategoryDisplayOrder.move(order, 3, insertionIndex!!))
+    }
+
+    @Test
+    fun dragIntoLowerHalfOfTargetInsertsImmediatelyAfterThatCard() {
+        val order = listOf("A", "B", "C", "D")
+        val tops = mapOf("A" to 100f, "B" to 220f, "C" to 340f, "D" to 460f)
+        val bottoms = tops.mapValues { it.value + 80f }
+
+        val insertionIndex = CategoryDisplayOrder.destinationIndexFromPointer(
+            order, "A", tops, bottoms, 275f
+        )
+
+        assertEquals(1, insertionIndex)
+        assertEquals(listOf("B", "A", "C", "D"), CategoryDisplayOrder.move(order, 0, insertionIndex!!))
+    }
+
+    @Test
+    fun dragAcrossSeveralCardsUsesTheCardAtTheDropPointRatherThanDistance() {
+        val order = listOf("A", "B", "C", "D", "E")
+        val tops = mapOf("A" to 100f, "B" to 220f, "C" to 340f, "D" to 460f, "E" to 580f)
+        val bottoms = tops.mapValues { it.value + 80f }
+
+        val insertionIndex = CategoryDisplayOrder.destinationIndexFromPointer(
+            order, "A", tops, bottoms, 615f
+        )
+
+        assertEquals(4, insertionIndex)
+        assertEquals(listOf("B", "C", "D", "E", "A"), CategoryDisplayOrder.move(order, 0, insertionIndex!!))
+    }
+
+    @Test
+    fun dragInGapUsesNearestCardAndInvalidMeasurementsDoNotMoveAnything() {
+        val order = listOf("A", "B", "C")
+        val tops = mapOf("A" to 100f, "B" to 220f, "C" to 340f)
+        val bottoms = tops.mapValues { it.value + 80f }
+
+        assertEquals(
+            1,
+            CategoryDisplayOrder.destinationIndexFromPointer(order, "A", tops, bottoms, 310f)
+        )
+        assertEquals(
+            null,
+            CategoryDisplayOrder.destinationIndexFromPointer(order, "A", emptyMap(), emptyMap(), 200f)
+        )
+        assertEquals(
+            null,
+            CategoryDisplayOrder.destinationIndexFromPointer(order, "missing", tops, bottoms, 200f)
+        )
+    }
+
+    @Test
+    fun dragDestinationIsClampedAtFirstAndLastInsertionPositions() {
+        val order = listOf("A", "B", "C", "D")
+        val tops = mapOf("A" to 100f, "B" to 220f, "C" to 340f, "D" to 460f)
+        val bottoms = tops.mapValues { it.value + 80f }
+
+        assertEquals(0, CategoryDisplayOrder.destinationIndexFromPointer(order, "D", tops, bottoms, -200f))
+        assertEquals(3, CategoryDisplayOrder.destinationIndexFromPointer(order, "A", tops, bottoms, 1000f))
     }
 }
