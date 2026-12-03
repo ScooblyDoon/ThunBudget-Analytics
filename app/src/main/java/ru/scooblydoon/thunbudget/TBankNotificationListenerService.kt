@@ -99,8 +99,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                         postTimeMillis = eventTimestampMillis,
                         notificationKey = deliveryKey,
                         availableCategories = availableCategoryNames,
-                        userCategoryRules = learnedRules,
-                        merchantCatalog = OfflineMerchantCatalog.load(applicationContext)
+                        userCategoryRules = learnedRules
                     )
                 )
                 if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {

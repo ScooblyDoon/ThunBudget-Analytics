@@ -38,8 +38,7 @@ object TBankNotificationParser {
             "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
             "Покупки", "Здоровье", "Накопления", "Личные расходы", "Другое", "Прочее"
         ),
-        val userCategoryRules: List<UserCategoryKeywordRule> = emptyList(),
-        val merchantCatalog: List<OfflineMerchantCatalog.Entry> = OfflineMerchantCatalog.bundledEntries
+        val userCategoryRules: List<UserCategoryKeywordRule> = emptyList()
     )
 
     data class ParsedEvent(
@@ -111,7 +110,7 @@ object TBankNotificationParser {
         val amount = parseAmountKopecks(raw, type)
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
         val extractedMerchant = extractMerchant(raw, normalized, input.title)
-        val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, input.merchantCatalog)
+        val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant)
         val merchant = catalogMatch?.canonicalName ?: extractedMerchant
         val reasons = mutableListOf<ReviewReason>()
 
