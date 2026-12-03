@@ -1758,7 +1758,6 @@ private fun ThunBudgetApp() {
     var bankNotificationAccessEnabled by remember {
         mutableStateOf(NotificationListenerDiagnosticsStore.isAccessEnabled(context))
     }
-    var showBankNotificationQueue by remember { mutableStateOf(false) }
 
     fun refreshBankImportStatus() {
         bankQueueItems = notificationQueueRepository.loadAll()
@@ -5442,10 +5441,14 @@ private fun ThunBudgetApp() {
         darkTheme=darkTheme,
         bankNotificationAccessEnabled=bankNotificationAccessEnabled,
         bankListenerDiagnostics=bankListenerDiagnostics,
-        pendingBankNotificationCount=bankQueueItems.count { it.status == NotificationQueueStatus.PENDING },
+        pendingBankNotificationCount=bankQueueItems.count { it.isActionable },
         onEnableBankNotificationAccess={NotificationListenerDiagnosticsStore.openAccessSettings(context)},
         onRefreshBankImportStatus={refreshBankImportStatus()},
-        onOpenBankNotificationQueue={refreshBankImportStatus();showBankNotificationQueue=true},
+        onOpenBankNotificationQueue={
+            refreshBankImportStatus()
+            showSettings = false
+            tab = 4
+        },
         onThemeChange={ darkTheme=it; store.saveDarkTheme(it) },
         onRequestReset={showResetConfirmation=true},
         hasPreviousRestoreBackup=hasPreviousRestoreBackup,
@@ -5541,30 +5544,6 @@ private fun ThunBudgetApp() {
             onSuccess = { showSettings=false }
         )
     })
-    if (showBankNotificationQueue) {
-        Dialog(
-            onDismissRequest = {
-                showBankNotificationQueue = false
-                refreshBankImportStatus()
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.88f),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                NotificationReviewQueueScreen(
-                    repository = notificationQueueRepository,
-                    onClose = {
-                        showBankNotificationQueue = false
-                        refreshBankImportStatus()
-                    },
-                    onChanged = { refreshBankImportStatus() }
-                )
-            }
-        }
-    }
     if(showResetConfirmation) AppAlertDialog(
                 onDismissRequest={showResetConfirmation=false},
         title={Text("Полностью сбросить данные?")},
@@ -6816,11 +6795,14 @@ private fun SettingsDialog(
                         ) { Text("Обновить состояние импорта") }
                         OutlinedButton(
                             onClick=onOpenBankNotificationQueue,
-                            enabled=pendingBankNotificationCount > 0 || bankListenerDiagnostics.eventsQueued > 0,
                             modifier=Modifier.fillMaxWidth()
-                        ) { Text("Очередь проверки ($pendingBankNotificationCount)") }
+                        ) {
+                            Text(if (pendingBankNotificationCount > 0)
+                                "Открыть историю ($pendingBankNotificationCount)"
+                                else "Открыть историю операций")
+                        }
                         Text(
-                            "На этом этапе уведомления только распознаются и сохраняются в локальную очередь. Они не изменяют расходы, доходы и аналитику. Подтверждение пока означает только отметку о проверке.",
+                            "Проверка, редактирование и добавление банковских операций теперь находятся в разделе «История». До нажатия «Добавить в историю» уведомление не меняет расходы, доходы и аналитику.",
                             style=MaterialTheme.typography.bodySmall,
                             color=MaterialTheme.colorScheme.onSurfaceVariant
                         )
