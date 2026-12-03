@@ -278,16 +278,35 @@ class NotificationReviewQueueRepository(
                 val parts = line.split('\t')
                 require(parts.size == expectedFields)
                 val values = parts.map(::decodeField)
+                val operationType = values[4] ?: error("missing operation")
+                val editedMerchant = values[17]
+                val storedMerchant = values[8]
+                val isTransfer = operationType in setOf(
+                    TBankNotificationParser.OperationType.TRANSFER_IN.name,
+                    TBankNotificationParser.OperationType.TRANSFER_OUT.name,
+                    TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER.name
+                )
+                val isMisparsedTransferMerchant = storedMerchant?.let {
+                    it.contains("₽") ||
+                        it.contains("счет", ignoreCase = true) ||
+                        it.contains("счёт", ignoreCase = true) ||
+                        it.contains("RUB", ignoreCase = true)
+                } == true
+                val merchant = if (isTransfer && editedMerchant == null && isMisparsedTransferMerchant) {
+                    null
+                } else {
+                    storedMerchant
+                }
                 val item = NotificationQueueItem(
                     id = values[0] ?: error("missing id"),
                     sourcePackage = values[1] ?: error("missing source"),
                     notificationKey = values[2],
                     bankReferenceId = values[3],
-                    operationType = values[4] ?: error("missing operation"),
+                    operationType = operationType,
                     flow = values[5] ?: error("missing flow"),
                     amountKopecks = values[6]?.toLong(),
                     currency = values[7],
-                    merchant = values[8],
+                    merchant = merchant,
                     category = values[9],
                     observedAtMillis = values[10]?.toLong() ?: error("missing timestamp"),
                     confidence = values[11]?.toDouble() ?: error("missing confidence"),
@@ -296,7 +315,7 @@ class NotificationReviewQueueRepository(
                     status = NotificationQueueStatus.valueOf(values[14] ?: error("missing status")),
                     editedAmountKopecks = values[15]?.toLong(),
                     editedFlow = values[16],
-                    editedMerchant = values[17],
+                    editedMerchant = editedMerchant,
                     editedCategory = values[18],
                     decisionAtMillis = values[19]?.toLong(),
                     amountWasCleared = values.getOrNull(21)?.toBooleanStrictOrNull() ?: false,
