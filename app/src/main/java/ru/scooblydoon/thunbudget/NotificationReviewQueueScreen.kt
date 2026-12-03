@@ -69,8 +69,12 @@ fun NotificationReviewQueueScreen(
             }
         }
         val visible = rows.filter {
-            if (showResolved) it.status != NotificationQueueStatus.PENDING
-            else it.status == NotificationQueueStatus.PENDING
+            if (showResolved) {
+                it.status != NotificationQueueStatus.PENDING &&
+                    it.status != NotificationQueueStatus.DISMISSED
+            } else {
+                it.status == NotificationQueueStatus.PENDING
+            }
         }
         if (visible.isEmpty()) {
             item {
