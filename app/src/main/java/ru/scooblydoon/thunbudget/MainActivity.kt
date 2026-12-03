@@ -516,7 +516,7 @@ internal class BudgetStore(
             BudgetCategory("Продукты", 25.0), BudgetCategory("Транспорт", 10.0),
             BudgetCategory("Жильё и ЖКХ", 20.0), BudgetCategory("Кафе и развлечения", 10.0),
             BudgetCategory("Покупки", 10.0), BudgetCategory("Здоровье", 5.0),
-            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0)
+            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0, protectedFromRedistribution = true)
         )
         return runCatching {
             val a = JSONArray(raw); (0 until a.length()).map { val o=a.getJSONObject(it)
@@ -2421,11 +2421,13 @@ private fun ThunBudgetApp() {
         val legacyCatchAll = categories.firstOrNull { it.name.equals("Прочее", ignoreCase = true) }
         val updatedCategories = if (legacyCatchAll != null) {
             categories.map { category ->
-                if (category.name.equals(legacyCatchAll.name, ignoreCase = true)) category.copy(name = "Другое")
+                if (category.name.equals(legacyCatchAll.name, ignoreCase = true)) {
+                    category.copy(name = "Другое", protectedFromRedistribution = true)
+                }
                 else category
             }
         } else {
-            categories + BudgetCategory("Другое", 0.0)
+            categories + BudgetCategory("Другое", 0.0, protectedFromRedistribution = true)
         }
         launchCategoryWrite(
             updated = updatedCategories,
