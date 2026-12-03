@@ -174,6 +174,19 @@ class TBankNotificationParserTest {
         assertNull(event.merchant)
     }
 
+    @Test fun expandedPurchaseTitleWithOnlyPrepositionAndAmountIsNotMerchant() {
+        val title = TBankNotificationParser.combineNotificationTitles(
+            "Т-Банк",
+            "Покупка на 48 ₽"
+        )
+        val event = TBankNotificationParser.parse(
+            input("Покупка на 48 ₽, счет карты *4747", title = title)
+        )!!
+
+        assertEquals(4_800L, event.amountKopecks)
+        assertNull(event.merchant)
+    }
+
     @Test fun outgoingTransferUsesTransferAmountAndIgnoresFollowingBalance() {
         val event = TBankNotificationParser.parse(
             input("Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽")
