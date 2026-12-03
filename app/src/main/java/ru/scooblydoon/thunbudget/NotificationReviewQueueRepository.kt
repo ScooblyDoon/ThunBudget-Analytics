@@ -298,7 +298,7 @@ class NotificationReviewQueueRepository(
         return persist(updated)
     }
 
-    private fun transition(id: String, status: NotificationQueueStatus, at: Long) {
+    private fun transition(id: String, status: NotificationQueueStatus, at: Long): Boolean {
         val current = loadAll()
         val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
         return persist(current.map { if (it.id == id) item.copy(status = status, decisionAtMillis = at) else it })
