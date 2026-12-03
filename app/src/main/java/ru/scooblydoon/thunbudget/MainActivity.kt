@@ -2442,10 +2442,12 @@ private fun ThunBudgetApp() {
                     }
                     .onFailure { error ->
                         if (writeVersion == incomeWriteVersion) {
-                            val snapshot = withContext(Dispatchers.IO) { screenDataSource.load() }
-                            expenses = snapshot.expenses
-                            incomeEntries = snapshot.incomeEntries
-                            periodIncomes = snapshot.periodIncomes
+                            runCatching { withContext(Dispatchers.IO) { screenDataSource.load() } }
+                                .onSuccess { snapshot ->
+                                    expenses = snapshot.expenses
+                                    incomeEntries = snapshot.incomeEntries
+                                    periodIncomes = snapshot.periodIncomes
+                                }
                         }
                         Toast.makeText(
                             context,
@@ -2479,12 +2481,12 @@ private fun ThunBudgetApp() {
                     onSuccess()
                 }.onFailure { error ->
                     if (writeVersion == expenseWriteVersion) {
-                        val legacySnapshot = withContext(Dispatchers.IO) {
-                            screenDataSource.load()
-                        }
-                        expenses = legacySnapshot.expenses
-                        incomeEntries = legacySnapshot.incomeEntries
-                        periodIncomes = legacySnapshot.periodIncomes
+                        runCatching { withContext(Dispatchers.IO) { screenDataSource.load() } }
+                            .onSuccess { legacySnapshot ->
+                                expenses = legacySnapshot.expenses
+                                incomeEntries = legacySnapshot.incomeEntries
+                                periodIncomes = legacySnapshot.periodIncomes
+                            }
                     }
                     Toast.makeText(
                         context,

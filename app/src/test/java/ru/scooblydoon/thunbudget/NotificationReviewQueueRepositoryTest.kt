@@ -159,6 +159,37 @@ class NotificationReviewQueueRepositoryTest {
         } catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun readsVersionTwoConfirmedDiagnosticRowsAsActionableForLedgerImport() {
+        val store = MemoryStore()
+        fun encode(value: String?): String =
+            value?.let {
+                java.util.Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(it.toByteArray(Charsets.UTF_8))
+            } ?: "~"
+
+        val legacyFields = listOf(
+            "old-confirmed", packageName, "old-notification-key", null,
+            "TRANSFER_OUT", "EXPENSE", "1000", "RUB", null, "Другое",
+            "1796200980000", "0.65", "AMBIGUOUS_AMOUNT",
+            "Перевод на 10 ₽, счёт RUB. Марк П. Баланс 9 426,47 ₽",
+            "CONFIRMED", null, null, null, null, "1796200985000",
+            "tbank:$packageName:old-notification-key", "false"
+        )
+        store.value = "THUNBUDGET_NOTIFICATION_QUEUE_V2\n" +
+            legacyFields.joinToString("\t", transform = ::encode) + "\n"
+
+        val queue = NotificationReviewQueueRepository(store)
+        val item = queue.loadActionable().single()
+
+        assertEquals("old-confirmed", item.id)
+        assertEquals(NotificationQueueStatus.CONFIRMED, item.status)
+        assertEquals(1_000L, item.effectiveAmountKopecks)
+        assertNull(item.effectiveMerchant)
+        assertTrue(queue.markImported(item.id, "expense-legacy-1", 1_796_201_990_000L))
+        assertEquals(NotificationQueueStatus.IMPORTED, queue.loadAll().single().status)
+        assertTrue(queue.loadActionable().isEmpty())
+    }
+
     @Test fun nonTrustedPackageIsRejected() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         try {
