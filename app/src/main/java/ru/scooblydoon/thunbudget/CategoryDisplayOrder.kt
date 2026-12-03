@@ -70,20 +70,40 @@ internal object CategoryDisplayOrder {
     }
 
     /**
-     * Returns the insertion index after removing the dragged item.
-     * Each other item's actual on-screen centre is compared with the pointer,
-     * so a drop is resolved by target position rather than drag distance.
+     * Resolves the final insertion point from the actual vertical bounds of
+     * the cards. The dragged item is excluded before finding a drop target.
+     * Dropping in the upper half inserts before a target; the lower half
+     * inserts after it. If the pointer is in a gap, the nearest card is used.
      */
     fun destinationIndexFromPointer(
         order: List<String>,
         draggedCategory: String,
-        centerYByName: Map<String, Float>,
+        topByName: Map<String, Float>,
+        bottomByName: Map<String, Float>,
         pointerY: Float
     ): Int? {
-        if (draggedCategory !in order || order.size < 2) return null
+        if (draggedCategory !in order || order.size < 2 || !pointerY.isFinite()) return null
+
         val remaining = order.filterNot { it == draggedCategory }
-        return remaining.count { name ->
-            centerYByName[name]?.let { it < pointerY } ?: false
-        }.coerceIn(0, order.lastIndex)
+        val candidates = remaining.mapNotNull { name ->
+            val top = topByName[name] ?: return@mapNotNull null
+            val bottom = bottomByName[name] ?: return@mapNotNull null
+            if (!top.isFinite() || !bottom.isFinite() || bottom < top) return@mapNotNull null
+
+            val distance = when {
+                pointerY < top -> top - pointerY
+                pointerY > bottom -> pointerY - bottom
+                else -> 0f
+            }
+            Triple(name, (top + bottom) / 2f, distance)
+        }
+        val target = candidates.minWithOrNull(
+            compareBy<Triple<String, Float, Float>> { it.third }
+                .thenBy { remaining.indexOf(it.first) }
+        ) ?: return null
+
+        val targetIndex = remaining.indexOf(target.first)
+        val insertAfter = pointerY >= target.second
+        return (targetIndex + if (insertAfter) 1 else 0).coerceIn(0, remaining.size)
     }
 }
