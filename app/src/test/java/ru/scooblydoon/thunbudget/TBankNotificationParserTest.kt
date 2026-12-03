@@ -107,6 +107,15 @@ class TBankNotificationParserTest {
         assertEquals("Иван Петров", event.merchant)
     }
 
+    @Test fun incomingCreditPreservesNamedCounterparty() {
+        val event = TBankNotificationParser.parse(
+            input("Зачисление от ООО Ромашка 2 000 ₽")
+        )!!
+
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals("ООО Ромашка", event.merchant)
+    }
+
     @Test fun incomingTransferIsIncomeCandidateNotExpense() {
         val event = TBankNotificationParser.parse(input("Поступление от Иван 5 000 ₽"))!!
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
