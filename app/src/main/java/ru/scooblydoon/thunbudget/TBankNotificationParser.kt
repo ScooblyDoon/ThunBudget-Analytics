@@ -245,7 +245,7 @@ object TBankNotificationParser {
                 Regex("""(?i)(?:покупка|оплата|оплачено|перевод на|перевод от|списание)\s*[:—-]?\s*(.+?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4})|$)""").find(line)?.groupValues?.get(1),
                 Regex("""(?i)(?:в|у)\s+([A-Za-zА-Яа-яЁё0-9 .&'-]{3,40})\s*$""").find(line)?.groupValues?.get(1)
             )
-        }.mapNotNull(::usableMerchantCandidate)
+        }.filterNotNull().mapNotNull(::usableMerchantCandidate)
 
         // The bank's notification title usually contains the merchant/terminal,
         // while the body can say only "Покупка на 48 ₽". Prefer a meaningful
