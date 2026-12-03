@@ -174,8 +174,17 @@ class NotificationReviewQueueRepository(
             event.flow in setOf(TBankNotificationParser.Flow.EXPENSE, TBankNotificationParser.Flow.INCOME)
         ) event.flow.name else item.flow
 
-        val merchant = if (item.merchant.isNullOrBlank() && item.editedMerchant == null)
-            event.merchant ?: item.merchant else item.merchant
+        val isTransfer = event.operationType in setOf(
+            TBankNotificationParser.OperationType.TRANSFER_IN,
+            TBankNotificationParser.OperationType.TRANSFER_OUT,
+            TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER
+        )
+        val merchant = when {
+            item.editedMerchant != null -> item.merchant
+            isTransfer -> event.merchant
+            item.merchant.isNullOrBlank() -> event.merchant ?: item.merchant
+            else -> item.merchant
+        }
 
         val category = if (
             item.editedCategory == null &&

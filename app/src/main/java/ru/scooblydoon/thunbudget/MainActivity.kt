@@ -2510,6 +2510,14 @@ private fun ThunBudgetApp() {
                     item.effectiveAmountKopecks == null ||
                     item.effectiveFlow == TBankNotificationParser.Flow.REVIEW.name ||
                     (
+                        item.operationType in setOf("TRANSFER_IN", "TRANSFER_OUT", "OWN_ACCOUNT_TRANSFER") &&
+                            item.editedMerchant == null &&
+                            item.effectiveMerchant?.let {
+                                it.contains("₽") || it.contains("счет", ignoreCase = true) ||
+                                    it.contains("счёт", ignoreCase = true) || it.contains("RUB", ignoreCase = true)
+                            } == true
+                    ) ||
+                    (
                         item.effectiveFlow == TBankNotificationParser.Flow.EXPENSE.name &&
                             (item.effectiveCategory.isNullOrBlank() ||
                                 item.effectiveCategory.equals("Другое", ignoreCase = true))

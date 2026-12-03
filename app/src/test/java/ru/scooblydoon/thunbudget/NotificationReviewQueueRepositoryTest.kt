@@ -169,7 +169,7 @@ class NotificationReviewQueueRepositoryTest {
 
         val legacyFields = listOf(
             "old-confirmed", packageName, "old-notification-key", null,
-            "TRANSFER_OUT", "REVIEW", null, "RUB", null, "Другое",
+            "TRANSFER_OUT", "REVIEW", null, "RUB", "10 ₽, счет RUB. Марк П", "Другое",
             "1796200980000", "0.45", "AMBIGUOUS_AMOUNT",
             "Перевод на 10 ₽, счёт RUB. Марк П. Баланс 9 426,47 ₽",
             "CONFIRMED", null, null, null, null, "1796200985000",
@@ -199,6 +199,7 @@ class NotificationReviewQueueRepositoryTest {
         val enriched = queue.loadActionable().single()
         assertEquals(1_000L, enriched.effectiveAmountKopecks)
         assertEquals("EXPENSE", enriched.effectiveFlow)
+        assertNull(enriched.effectiveMerchant)
         assertEquals(NotificationQueueStatus.CONFIRMED, enriched.status)
 
         assertTrue(queue.markImported(item.id, "expense-legacy-1", 1_796_201_990_000L))
