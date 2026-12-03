@@ -25,7 +25,7 @@ from typing import Any
 
 def normalize(value: str) -> str:
     value = unicodedata.normalize("NFKC", value.lower().replace("ё", "е"))
-    return re.sub(r"\\s+", " ", re.sub(r"[^\\w]+", " ", value, flags=re.UNICODE)).strip()
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", value, flags=re.UNICODE)).strip()
 
 
 def category_for(tags: dict[str, str]) -> str | None:
@@ -101,7 +101,7 @@ def main() -> None:
         "entries": sorted(grouped.values(), key=lambda row: row["canonicalName"].casefold()),
     }
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.output).write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+    Path(args.output).write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

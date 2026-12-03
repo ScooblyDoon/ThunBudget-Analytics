@@ -251,12 +251,11 @@ internal fun BankNotificationHistorySection(
                     id = item.id,
                     amountKopecks = amountKopecks,
                     flow = flow,
-                    merchant = merchant,
-                    category = category.takeIf {
-                        item.editedCategory != null || !it.orEmpty().equals(initialCategory.orEmpty(), ignoreCase = true)
-                    },
                     merchant = merchant.takeIf {
                         item.editedMerchant != null || !it.equals(item.effectiveMerchant.orEmpty(), ignoreCase = true)
+                    },
+                    category = category.takeIf {
+                        item.editedCategory != null || !it.orEmpty().equals(initialCategory.orEmpty(), ignoreCase = true)
                     },
                     clearAmount = clearAmount,
                     dateIso = dateIso

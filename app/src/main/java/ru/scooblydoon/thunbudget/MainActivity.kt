@@ -2542,7 +2542,8 @@ private fun ThunBudgetApp() {
                 item.effectiveFlow == TBankNotificationParser.Flow.EXPENSE.name &&
                     item.editedCategory == null &&
                     (item.effectiveCategory.isNullOrBlank() ||
-                        item.effectiveCategory.equals("Другое", ignoreCase = true))
+                        item.effectiveCategory.equals("Другое", ignoreCase = true) ||
+                        item.effectiveCategory.equals("Прочее", ignoreCase = true))
             amountNeedsRecognition || flowNeedsRecognition || merchantNeedsCleanup || categoryNeedsRecognition
         }
         if (candidates.isEmpty()) {
