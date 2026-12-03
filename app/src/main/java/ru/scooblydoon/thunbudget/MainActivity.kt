@@ -2425,7 +2425,7 @@ private fun ThunBudgetApp() {
                 else category
             }
         } else {
-            categories + BudgetCategory("Другое", 0.0, protectedFromRedistribution = true)
+            categories + BudgetCategory("Другое", 0.0)
         }
         launchCategoryWrite(
             updated = updatedCategories,
@@ -2563,6 +2563,7 @@ private fun ThunBudgetApp() {
                     val availableCategoryNames = categories.map { it.name }.ifEmpty { defaultCategories }
                     val merchantRules = MerchantCategoryRuleStore(context)
                     val rules = merchantRules.load()
+                    TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(context))
                     candidates.count { item ->
                         val event = TBankNotificationParser.parse(
                             TBankNotificationParser.Input(
