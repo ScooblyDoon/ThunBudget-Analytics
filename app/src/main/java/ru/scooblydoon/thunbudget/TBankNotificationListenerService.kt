@@ -68,7 +68,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val text = textParts.joinToString("\n").takeIf { it.isNotBlank() }
         val packageName = sbn.packageName
         val postedAt = sbn.postTime
-        val notificationWhen = notification?.when ?: 0L
+        val notificationWhen = notification?.`when` ?: 0L
         val eventTimestampMillis = notificationWhen.takeIf { it > 0L } ?: postedAt
         val deliveryKey = TBankNotificationParser.notificationDeliveryKey(
             sbn.key, notificationWhen, postedAt
