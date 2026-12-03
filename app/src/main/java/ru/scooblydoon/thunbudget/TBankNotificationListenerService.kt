@@ -68,12 +68,15 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val text = textParts.joinToString("\n").takeIf { it.isNotBlank() }
         val packageName = sbn.packageName
         val postedAt = sbn.postTime
-        val deliveryKey = TBankNotificationParser.notificationDeliveryKey(sbn.key, postedAt)
+        val notificationWhen = notification?.when ?: 0L
+        val deliveryKey = TBankNotificationParser.notificationDeliveryKey(
+            sbn.key, notificationWhen, postedAt
+        )
         val parserTitle = TBankNotificationParser.combineNotificationTitles(title, bigTitle)
 
         serviceScope.launch {
             try {
-                NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext)
+                NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
                 if (!hasExtras) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch

@@ -71,6 +71,53 @@ class TBankNotificationParserTest {
         assertEquals("Продукты", event.category)
     }
 
+    @Test fun outgoingTransferUsesTransferAmountAndIgnoresFollowingBalance() {
+        val event = TBankNotificationParser.parse(
+            input("Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(1_000L, event.amountKopecks)
+        assertNull(event.merchant)
+        assertEquals("Другое", event.category)
+    }
+
+    @Test fun incomingTopUpUsesAmountAndIgnoresFollowingBalance() {
+        val event = TBankNotificationParser.parse(
+            input("Пополнение на 10 ₽, счет RUB. Баланс 9 426,47 ₽", title = "Альфа-Банк")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(1_000L, event.amountKopecks)
+        assertNull(event.category)
+    }
+
+    @Test fun transactionAmountWinsOverBalanceAndCommissionForWithdrawal() {
+        val event = TBankNotificationParser.parse(
+            input("Снятие наличных 5 000 ₽, комиссия 100 ₽, остаток 4 000 ₽")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.CASH_WITHDRAWAL, event.operationType)
+        assertEquals(500_000L, event.amountKopecks)
+    }
+
+    @Test fun notificationDeliveryKeyPrefersStableNotificationWhenTime() {
+        val firstPost = TBankNotificationParser.notificationDeliveryKey(
+            "bank|slot", 1_700_000_000_000L, 1_700_000_000_100L
+        )
+        val sameNotificationUpdated = TBankNotificationParser.notificationDeliveryKey(
+            "bank|slot", 1_700_000_000_000L, 1_700_000_000_500L
+        )
+        val laterTransaction = TBankNotificationParser.notificationDeliveryKey(
+            "bank|slot", 1_700_000_001_000L, 1_700_000_001_000L
+        )
+
+        assertEquals(firstPost, sameNotificationUpdated)
+        assertNotEquals(firstPost, laterTransaction)
+    }
+
     @Test fun outgoingTransferToAnotherPersonIsOtherExpense() {
         val event = TBankNotificationParser.parse(input("Перевод на 10 ₽, счет RUB...."))!!
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)

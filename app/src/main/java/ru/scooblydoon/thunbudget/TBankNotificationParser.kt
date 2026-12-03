@@ -79,7 +79,17 @@ object TBankNotificationParser {
             .takeIf { it.isNotBlank() }
 
     fun notificationDeliveryKey(notificationKey: String?, postTimeMillis: Long): String? =
-        notificationKey?.takeIf { it.isNotBlank() }?.let { "$it@$postTimeMillis" }
+        notificationDeliveryKey(notificationKey, 0L, postTimeMillis)
+
+    fun notificationDeliveryKey(
+        notificationKey: String?,
+        notificationWhenMillis: Long,
+        postTimeMillis: Long
+    ): String? {
+        val key = notificationKey?.takeIf { it.isNotBlank() } ?: return null
+        val eventTime = notificationWhenMillis.takeIf { it > 0L } ?: postTimeMillis
+        return "$key@$eventTime"
+    }
 
     fun parse(input: Input): ParsedEvent? {
         if (input.packageName != T_BANK_PACKAGE) return null
@@ -172,6 +182,9 @@ object TBankNotificationParser {
     }
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
+        if (containsAny(normalized, "перевод на", "перевод от", "входящий перевод", "исходящий перевод", "поступление", "зачисление", "пополнение на")) {
+            return null
+        }
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
         val candidates = lines.flatMap { line ->
             listOf(
@@ -201,25 +214,29 @@ object TBankNotificationParser {
         val matches = Regex(amountPattern, RegexOption.IGNORE_CASE).findAll(raw).toList()
         if (matches.isEmpty()) return null
 
+        if (type == OperationType.BALANCE_NOTICE) return null
+
         val transactionLabels = listOf(
-            "покупка", "оплата", "оплачено", "списание", "purchase", "payment",
-            "перевод", "поступление", "зачисление", "снятие наличных", "внесение наличных"
+            "покупка", "оплата", "оплачено", "списание", "списано",
+            "purchase", "payment", "перевод", "поступление", "зачисление",
+            "пополнение", "снятие наличных", "выдача наличных",
+            "внесение наличных", "перечисление", "подписка"
         )
         val informationalLabels = listOf(
             "кэшбэк", "кешбэк", "cashback", "баланс", "остаток",
-            "доступно на счете", "доступно на карте"
+            "доступно на счете", "доступно на карте", "комиссия",
+            "комисс", "лимит", "задолженность"
         )
 
-        val candidates = if (type != OperationType.PURCHASE) {
-            matches
-        } else {
-            matches.filterIndexed { index, match ->
-                val clauseStart = if (index == 0) 0 else matches[index - 1].range.last + 1
-                val prefix = raw.substring(clauseStart, match.range.first).lowercase(Locale.ROOT)
-                val transactionPosition = transactionLabels.maxOfOrNull { prefix.lastIndexOf(it) } ?: -1
-                val informationalPosition = informationalLabels.maxOfOrNull { prefix.lastIndexOf(it) } ?: -1
-                informationalPosition < 0 || transactionPosition > informationalPosition
-            }
+        // Each candidate is evaluated against the text since the previous amount.
+        // This distinguishes a transaction amount from later balance/fee/cashback
+        // values for every operation type, not just purchases.
+        val candidates = matches.filterIndexed { index, match ->
+            val clauseStart = if (index == 0) 0 else matches[index - 1].range.last + 1
+            val prefix = raw.substring(clauseStart, match.range.first).lowercase(Locale.ROOT)
+            val transactionPosition = transactionLabels.maxOfOrNull { prefix.lastIndexOf(it) } ?: -1
+            val informationalPosition = informationalLabels.maxOfOrNull { prefix.lastIndexOf(it) } ?: -1
+            transactionPosition >= 0 && transactionPosition > informationalPosition
         }
 
         if (candidates.size != 1) return null

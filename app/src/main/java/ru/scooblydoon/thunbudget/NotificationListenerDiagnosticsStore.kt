@@ -12,6 +12,7 @@ internal data class NotificationListenerDiagnostics(
     val lastConnectedAtMillis: Long = 0L,
     val lastNotificationAtMillis: Long = 0L,
     val notificationsReceived: Int = 0,
+    val uniqueNotifications: Int = 0,
     val eventsQueued: Int = 0,
     val ignoredNotifications: Int = 0,
     val duplicateNotifications: Int = 0,
@@ -24,6 +25,8 @@ internal object NotificationListenerDiagnosticsStore {
     private const val LAST_CONNECTED = "listener_last_connected"
     private const val LAST_NOTIFICATION = "listener_last_notification"
     private const val RECEIVED = "listener_notifications_received"
+    private const val UNIQUE = "listener_unique_notifications"
+    private const val UNIQUE_KEYS = "listener_unique_notification_keys"
     private const val QUEUED = "listener_events_queued"
     private const val IGNORED = "listener_ignored_notifications"
     private const val DUPLICATES = "listener_duplicate_notifications"
@@ -37,6 +40,7 @@ internal object NotificationListenerDiagnosticsStore {
             lastConnectedAtMillis = prefs.getLong(LAST_CONNECTED, 0L),
             lastNotificationAtMillis = prefs.getLong(LAST_NOTIFICATION, 0L),
             notificationsReceived = prefs.getInt(RECEIVED, 0),
+            uniqueNotifications = prefs.getInt(UNIQUE, 0),
             eventsQueued = prefs.getInt(QUEUED, 0),
             ignoredNotifications = prefs.getInt(IGNORED, 0),
             duplicateNotifications = prefs.getInt(DUPLICATES, 0),
@@ -59,12 +63,28 @@ internal object NotificationListenerDiagnosticsStore {
     }
 
     @Synchronized
-    fun onNotificationReceived(context: Context) {
+    fun onNotificationReceived(context: Context, deliveryKey: String?) {
         val prefs = preferences(context)
-        prefs.edit()
+        val currentKeys = runCatching {
+            org.json.JSONArray(prefs.getString(UNIQUE_KEYS, "[]")).let { array ->
+                (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+            }
+        }.getOrDefault(emptyList()).toMutableList()
+
+        val isUnique = deliveryKey.isNullOrBlank() || deliveryKey !in currentKeys
+        if (!deliveryKey.isNullOrBlank() && isUnique) {
+            currentKeys += deliveryKey
+            while (currentKeys.size > 256) currentKeys.removeAt(0)
+        }
+
+        val editor = prefs.edit()
             .putLong(LAST_NOTIFICATION, System.currentTimeMillis())
             .putInt(RECEIVED, prefs.getInt(RECEIVED, 0) + 1)
-            .apply()
+        if (isUnique) editor.putInt(UNIQUE, prefs.getInt(UNIQUE, 0) + 1)
+        if (!deliveryKey.isNullOrBlank() && isUnique) {
+            editor.putString(UNIQUE_KEYS, org.json.JSONArray(currentKeys).toString())
+        }
+        editor.apply()
     }
 
     @Synchronized

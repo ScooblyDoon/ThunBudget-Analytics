@@ -6471,7 +6471,7 @@ private fun SettingsDialog(
                                 MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Получено уведомлений Т-Банка: ${bankListenerDiagnostics.notificationsReceived} · В очередь: ${bankListenerDiagnostics.eventsQueued}",
+                            "Событий Listener: ${bankListenerDiagnostics.notificationsReceived} · Уникальных уведомлений: ${bankListenerDiagnostics.uniqueNotifications} · В очереди: ${bankListenerDiagnostics.eventsQueued}",
                             style=MaterialTheme.typography.bodySmall
                         )
                         Text(
