@@ -30,6 +30,11 @@ internal object BankNotificationCategoryResolver {
         )?.takeIf { it.source == CategorySuggestionSource.USER_RULE }
         if (userSuggestion != null) return userSuggestion.categoryName
 
+        val catalogCategory = OfflineMerchantCatalog.findMatch(description, merchant)?.categoryName?.let { candidate ->
+            available.firstOrNull { it.equals(candidate, ignoreCase = true) }
+        }
+        if (catalogCategory != null) return catalogCategory
+
         if (validCandidate != null) return validCandidate
 
         val builtInSuggestion = ExpenseAutoCategorizer.suggest(
@@ -38,8 +43,8 @@ internal object BankNotificationCategoryResolver {
         )
         if (builtInSuggestion != null) return builtInSuggestion.categoryName
 
-        return available.firstOrNull { it.equals("Прочее", ignoreCase = true) }
-            ?: available.firstOrNull { it.equals("Другое", ignoreCase = true) }
+        return available.firstOrNull { it.equals("Другое", ignoreCase = true) }
+            ?: available.firstOrNull { it.equals("Прочее", ignoreCase = true) }
     }
 }
 
@@ -56,6 +61,7 @@ internal object BankNotificationFlowResolver {
                 TBankNotificationParser.Flow.EXPENSE
             "TRANSFER_IN", "CASH_DEPOSIT", "CASHBACK" ->
                 TBankNotificationParser.Flow.INCOME
+            "OWN_ACCOUNT_TRANSFER" -> TBankNotificationParser.Flow.INTERNAL
             else -> TBankNotificationParser.Flow.REVIEW
         }
     }

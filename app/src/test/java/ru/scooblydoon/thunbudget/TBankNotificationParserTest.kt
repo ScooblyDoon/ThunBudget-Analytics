@@ -45,7 +45,7 @@ class TBankNotificationParserTest {
             input("Покупка Неизвестный магазин 300 ₽")
         )!!
 
-        assertEquals("Прочее", event.category)
+        assertEquals("Другое", event.category)
     }
 
     @Test fun learnedMerchantRuleOverridesBuiltInCategory() {
@@ -85,8 +85,26 @@ class TBankNotificationParserTest {
 
     @Test fun unknownMerchantExpenseGoesToOther() {
         val event = TBankNotificationParser.parse(input("Покупка Неизвестный магазин 300 ₽"))!!
-        assertEquals("Прочее", event.category)
+        assertEquals("Другое", event.category)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+    }
+
+    @Test fun offlineCatalogCanonicalizesMerchantAndCategory() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка PYATEROCHKA KRASNOYARSK 125 1 250 ₽")
+        )!!
+
+        assertEquals("Пятёрочка", event.merchant)
+        assertEquals("Продукты", event.category)
+    }
+
+    @Test fun incomingTransferPreservesNamedCounterparty() {
+        val event = TBankNotificationParser.parse(
+            input("Перевод от Иван Петров 2 000 ₽")
+        )!!
+
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals("Иван Петров", event.merchant)
     }
 
     @Test fun incomingTransferIsIncomeCandidateNotExpense() {
@@ -123,7 +141,7 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(1_000L, event.amountKopecks)
         assertNull(event.merchant)
-        assertEquals("Прочее", event.category)
+        assertEquals("Другое", event.category)
     }
 
     @Test fun incomingTopUpUsesAmountAndIgnoresFollowingBalance() {
@@ -165,7 +183,7 @@ class TBankNotificationParserTest {
         val event = TBankNotificationParser.parse(input("Перевод на 10 ₽, счет RUB...."))!!
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
-        assertEquals("Прочее", event.category)
+        assertEquals("Другое", event.category)
     }
 
     @Test fun ownAccountTransferDoesNotAffectIncomeOrExpense() {
@@ -191,7 +209,7 @@ class TBankNotificationParserTest {
         val event = TBankNotificationParser.parse(input("Снятие наличных 5 000 ₽"))!!
         assertEquals(TBankNotificationParser.OperationType.CASH_WITHDRAWAL, event.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
-        assertEquals("Прочее", event.category)
+        assertEquals("Другое", event.category)
     }
 
     @Test fun cashbackAmountIsRecognizedButBalanceIsExcluded() {

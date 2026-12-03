@@ -125,6 +125,28 @@ class NotificationReviewQueueRepositoryTest {
         assertTrue(queue.loadPending().isEmpty())
     }
 
+    @Test fun internalTransferAcknowledgementRemovesItFromActionableQueueWithoutLedgerImport() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        queue.enqueue(event("Перевод между своими счетами 1 500 ₽"), packageName, "internal")
+        val item = queue.loadPending().single()
+        assertEquals(TBankNotificationParser.Flow.INTERNAL.name, item.effectiveFlow)
+
+        assertTrue(queue.acknowledgeInternalTransfer(item.id, 2_000L))
+        val saved = queue.loadAll().single()
+        assertEquals(NotificationQueueStatus.ACKNOWLEDGED, saved.status)
+        assertTrue(queue.loadActionable().isEmpty())
+        assertNull(saved.importedLedgerId)
+        assertFalse(queue.markImported(item.id, "expense-1", 3_000L))
+    }
+
+    @Test fun cannotAcknowledgeARegularExpenseAsInternalTransfer() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "purchase")
+        val item = queue.loadPending().single()
+        assertFalse(queue.acknowledgeInternalTransfer(item.id, 2_000L))
+        assertEquals(NotificationQueueStatus.PENDING, queue.loadAll().single().status)
+    }
+
     @Test fun oldConfirmedDiagnosticItemsRemainImportable() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "payload")

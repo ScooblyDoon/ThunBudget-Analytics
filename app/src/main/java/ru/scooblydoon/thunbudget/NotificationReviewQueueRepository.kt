@@ -12,7 +12,7 @@ interface NotificationQueueStore {
 }
 
 /** CONFIRMED is the legacy diagnostic state; IMPORTED means the finance ledger write succeeded. */
-enum class NotificationQueueStatus { PENDING, CONFIRMED, REJECTED, IMPORTED }
+enum class NotificationQueueStatus { PENDING, CONFIRMED, REJECTED, IMPORTED, ACKNOWLEDGED }
 enum class NotificationQueueEnqueueResult { INSERTED, ALREADY_QUEUED, ALREADY_REVIEWED }
 
 data class NotificationQueueItem(
@@ -190,6 +190,7 @@ class NotificationReviewQueueRepository(
             item.editedCategory == null &&
             (item.category.isNullOrBlank() ||
                 item.category.equals("Другое", ignoreCase = true) ||
+                item.category.equals("Прочее", ignoreCase = true) ||
                 item.category.equals("Без категории", ignoreCase = true))
         ) event.category ?: item.category else item.category
 
@@ -217,6 +218,25 @@ class NotificationReviewQueueRepository(
     @Synchronized
     fun confirm(id: String, decidedAtMillis: Long): Boolean =
         transition(id, NotificationQueueStatus.CONFIRMED, decidedAtMillis)
+
+    /**
+     * A confirmed internal movement leaves the review inbox without being
+     * written as income or expense; general account-transfer history is not
+     * part of the current financial ledger yet.
+     */
+    @Synchronized
+    fun acknowledgeInternalTransfer(id: String, decidedAtMillis: Long): Boolean {
+        val current = loadAll()
+        val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
+        if (BankNotificationFlowResolver.resolve(item) != TBankNotificationParser.Flow.INTERNAL) return false
+        if ((item.effectiveAmountKopecks ?: 0L) <= 0L) return false
+        return persist(current.map {
+            if (it.id == id) item.copy(
+                status = NotificationQueueStatus.ACKNOWLEDGED,
+                decisionAtMillis = decidedAtMillis
+            ) else it
+        })
+    }
 
     /** Call only after the expense/income write has completed successfully. */
     @Synchronized

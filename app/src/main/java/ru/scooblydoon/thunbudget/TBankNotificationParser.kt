@@ -38,7 +38,8 @@ object TBankNotificationParser {
             "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
             "Покупки", "Здоровье", "Накопления", "Личные расходы", "Другое", "Прочее"
         ),
-        val userCategoryRules: List<UserCategoryKeywordRule> = emptyList()
+        val userCategoryRules: List<UserCategoryKeywordRule> = emptyList(),
+        val merchantCatalog: List<OfflineMerchantCatalog.Entry> = OfflineMerchantCatalog.bundledEntries
     )
 
     data class ParsedEvent(
@@ -109,7 +110,9 @@ object TBankNotificationParser {
         val type = classify(normalized)
         val amount = parseAmountKopecks(raw, type)
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
-        val merchant = extractMerchant(raw, normalized, input.title)
+        val extractedMerchant = extractMerchant(raw, normalized, input.title)
+        val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, input.merchantCatalog)
+        val merchant = catalogMatch?.canonicalName ?: extractedMerchant
         val reasons = mutableListOf<ReviewReason>()
 
         var flow = when (type) {
@@ -135,9 +138,11 @@ object TBankNotificationParser {
         val category = when {
             flow != Flow.EXPENSE -> null
             type == OperationType.TRANSFER_OUT ->
-                input.availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) } ?: "Другое"
+                input.availableCategories.firstOrNull { it.equals("Другое", ignoreCase = true) }
+                    ?: input.availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) }
             else -> resolveExpenseCategory(
-                merchant, normalized, input.availableCategories, input.userCategoryRules
+                merchant, normalized, input.availableCategories, input.userCategoryRules,
+                catalogMatch?.categoryName
             )
         }
         val stableId = input.bankReferenceId?.takeIf { it.isNotBlank() }
@@ -185,22 +190,43 @@ object TBankNotificationParser {
         merchant: String?,
         normalized: String,
         availableCategories: Collection<String>,
-        userRules: List<UserCategoryKeywordRule>
+        userRules: List<UserCategoryKeywordRule>,
+        catalogCategory: String?
     ): String {
-        val suggestion = ExpenseAutoCategorizer.suggest(
-            description = "${merchant.orEmpty()} $normalized",
+        val description = "${merchant.orEmpty()} $normalized"
+        val learned = ExpenseAutoCategorizer.suggest(
+            description = description,
             availableCategories = availableCategories,
             userRules = userRules
+        )?.takeIf { it.source == CategorySuggestionSource.USER_RULE }
+        if (learned != null) return learned.categoryName
+
+        val catalog = catalogCategory?.let { candidate ->
+            availableCategories.firstOrNull { it.equals(candidate, ignoreCase = true) }
+        }
+        if (catalog != null) return catalog
+
+        val builtIn = ExpenseAutoCategorizer.suggest(
+            description = description,
+            availableCategories = availableCategories
         )
-        return suggestion?.categoryName
-            ?: availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) }
+        return builtIn?.categoryName
             ?: availableCategories.firstOrNull { it.equals("Другое", ignoreCase = true) }
+            ?: availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) }
             ?: availableCategories.firstOrNull()
-            ?: "Прочее"
+            ?: "Другое"
     }
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
-        if (containsAny(normalized, "перевод на", "перевод от", "входящий перевод", "исходящий перевод", "поступление", "зачисление", "пополнение на")) {
+        // Preserve a named transfer counterparty as the operation title.
+        val counterpartyPattern = Regex("""(?i)(?:перевод\s+(?:от|на)|отправитель|от\s+кого|получатель|кому)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4}|баланс|остаток)|$)""")
+        val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
+            ?.trim(' ', '.', ',', ':', '—', '-')
+            ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }
+        if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление")) {
+            return counterparty.take(80)
+        }
+        if (containsAny(normalized, "входящий перевод", "исходящий перевод", "поступление", "зачисление", "пополнение на")) {
             return null
         }
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }

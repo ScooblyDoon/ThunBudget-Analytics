@@ -516,7 +516,7 @@ internal class BudgetStore(
             BudgetCategory("Продукты", 25.0), BudgetCategory("Транспорт", 10.0),
             BudgetCategory("Жильё и ЖКХ", 20.0), BudgetCategory("Кафе и развлечения", 10.0),
             BudgetCategory("Покупки", 10.0), BudgetCategory("Здоровье", 5.0),
-            BudgetCategory("Накопления", 10.0), BudgetCategory("Прочее", 10.0)
+            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0)
         )
         return runCatching {
             val a = JSONArray(raw); (0 until a.length()).map { val o=a.getJSONObject(it)
@@ -1752,6 +1752,7 @@ private fun ThunBudgetApp() {
     var bankQueueItems by remember { mutableStateOf(notificationQueueRepository.loadAll()) }
     var bankImportingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var bankReparsing by remember { mutableStateOf(false) }
+    var catchAllCategoryBootstrapStarted by remember { mutableStateOf(false) }
     var bankListenerDiagnostics by remember {
         mutableStateOf(NotificationListenerDiagnosticsStore.read(context))
     }
@@ -2410,6 +2411,29 @@ private fun ThunBudgetApp() {
         }
     }
 
+    // One-time compatibility step: rename the legacy catch-all through the
+    // normal category writer so historical expenses, recurring rules and plans retain links.
+    LaunchedEffect(screenDataReady) {
+        if (!screenDataReady || catchAllCategoryBootstrapStarted) return@LaunchedEffect
+        catchAllCategoryBootstrapStarted = true
+        if (categories.any { it.name.equals("Другое", ignoreCase = true) }) return@LaunchedEffect
+
+        val legacyCatchAll = categories.firstOrNull { it.name.equals("Прочее", ignoreCase = true) }
+        val updatedCategories = if (legacyCatchAll != null) {
+            categories.map { category ->
+                if (category.name.equals(legacyCatchAll.name, ignoreCase = true)) category.copy(name = "Другое")
+                else category
+            }
+        } else {
+            categories + BudgetCategory("Другое", 0.0, protectedFromRedistribution = true)
+        }
+        launchCategoryWrite(
+            updated = updatedCategories,
+            renamedNames = legacyCatchAll?.let { mapOf(it.name to "Другое") } ?: emptyMap(),
+            preserveExactShares = true
+        )
+    }
+
     /**
      * Serializes every income mutation with the expense writers, then applies
      * the returned snapshot as one UI update. The version guard prevents a late
@@ -2533,7 +2557,7 @@ private fun ThunBudgetApp() {
                 val reparsedCount = withContext(Dispatchers.IO) {
                     val defaultCategories = listOf(
                         "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
-                        "Покупки", "Здоровье", "Накопления", "Прочее"
+                        "Покупки", "Здоровье", "Накопления", "Другое"
                     )
                     val availableCategoryNames = categories.map { it.name }.ifEmpty { defaultCategories }
                     val merchantRules = MerchantCategoryRuleStore(context)
@@ -2548,7 +2572,8 @@ private fun ThunBudgetApp() {
                                 notificationKey = item.notificationKey,
                                 bankReferenceId = item.bankReferenceId,
                                 availableCategories = availableCategoryNames,
-                                userCategoryRules = rules
+                                userCategoryRules = rules,
+                                merchantCatalog = OfflineMerchantCatalog.load(context)
                             )
                         )
                         event != null && notificationQueueRepository.reconcileParsedCandidate(item.id, event)
@@ -2705,7 +2730,7 @@ private fun ThunBudgetApp() {
                                     latest.id, stableExpenseId.toString(), System.currentTimeMillis()
                                 )
                             }
-                            if (!merchant.isNullOrBlank()) {
+                            if (!merchant.isNullOrBlank() && latest.editedCategory != null) {
                                 withContext(Dispatchers.IO) {
                                     runCatching { categoryRules.save(merchant, category) }
                                 }
@@ -2781,6 +2806,44 @@ private fun ThunBudgetApp() {
             }
 
             else -> finishImportAttempt()
+        }
+    }
+
+    fun confirmInternalBankTransfer(item: NotificationQueueItem) {
+        if (!screenDataReady) {
+            Toast.makeText(context, "Финансовые данные ещё загружаются.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (bankImportingIds.isNotEmpty()) {
+            Toast.makeText(context, "Сначала дождись завершения текущего действия.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val latest = notificationQueueRepository.loadAll().firstOrNull { it.id == item.id }
+        if (latest == null || !latest.isActionable) {
+            refreshBankImportStatus()
+            return
+        }
+        if (BankNotificationFlowResolver.resolve(latest) != TBankNotificationParser.Flow.INTERNAL) {
+            Toast.makeText(context, "Операция не распознана как перемещение между своими счетами.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if ((latest.effectiveAmountKopecks ?: 0L) <= 0L) {
+            Toast.makeText(context, "Сначала укажи корректную сумму перемещения.", Toast.LENGTH_LONG).show()
+            return
+        }
+        bankImportingIds = bankImportingIds + latest.id
+        screenDataScope.launch {
+            val acknowledged = withContext(Dispatchers.IO) {
+                notificationQueueRepository.acknowledgeInternalTransfer(latest.id, System.currentTimeMillis())
+            }
+            bankImportingIds = bankImportingIds - latest.id
+            refreshBankImportStatus()
+            Toast.makeText(
+                context,
+                if (acknowledged) "Перемещение подтверждено. Оно не включено в доходы и расходы."
+                else "Не удалось подтвердить перемещение. Проверь данные операции.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -4811,6 +4874,7 @@ private fun ThunBudgetApp() {
                             isRefreshing = bankReparsing,
                             onRefresh = { reparseLegacyBankNotifications() },
                             onImport = { item -> importBankNotification(item) },
+                            onConfirmInternalTransfer = { item -> confirmInternalBankTransfer(item) },
                             onChanged = { refreshBankImportStatus() }
                         )
                     }

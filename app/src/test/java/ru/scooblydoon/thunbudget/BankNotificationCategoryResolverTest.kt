@@ -92,6 +92,18 @@ class BankNotificationCategoryResolverTest {
     }
 
     @Test
+    fun routesOwnAccountTransferToInternalDirection() {
+        val own = NotificationQueueItem(
+            id = "own", sourcePackage = TBankNotificationParser.T_BANK_PACKAGE,
+            notificationKey = null, bankReferenceId = null, operationType = "OWN_ACCOUNT_TRANSFER",
+            flow = "INTERNAL", amountKopecks = 150_000L, currency = "RUB", merchant = null,
+            category = null, observedAtMillis = 1L, confidence = 0.92,
+            reviewReasons = emptyList(), sourcePayload = "Перевод между своими счетами 1 500 ₽"
+        )
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, BankNotificationFlowResolver.resolve(own))
+    }
+
+    @Test
     fun keepsRefundAndOwnAccountTransferInReviewAndRespectsExplicitReview() {
         val base = NotificationQueueItem(
             id = "review", sourcePackage = TBankNotificationParser.T_BANK_PACKAGE,

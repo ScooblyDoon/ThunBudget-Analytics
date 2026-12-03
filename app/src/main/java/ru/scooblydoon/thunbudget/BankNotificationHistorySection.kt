@@ -47,6 +47,7 @@ internal fun BankNotificationHistorySection(
     onExpandedChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onImport: (NotificationQueueItem) -> Unit,
+    onConfirmInternalTransfer: (NotificationQueueItem) -> Unit,
     onChanged: () -> Unit
 ) {
     var editing by remember { mutableStateOf<NotificationQueueItem?>(null) }
@@ -104,6 +105,7 @@ internal fun BankNotificationHistorySection(
             } else {
                 actionable.forEach { item ->
                     val flow = BankNotificationFlowResolver.resolve(item)
+                    val isInternalFlow = flow == TBankNotificationParser.Flow.INTERNAL
                     val isImportableFlow = flow == TBankNotificationParser.Flow.EXPENSE ||
                         flow == TBankNotificationParser.Flow.INCOME
                     val amountValid = (item.effectiveAmountKopecks ?: 0L) > 0L
@@ -135,11 +137,15 @@ internal fun BankNotificationHistorySection(
                                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
                                 )
                                 Text(
-                                    if (item.status == NotificationQueueStatus.CONFIRMED)
-                                        "Проверено ранее"
-                                    else "Ожидает проверки",
+                                    when {
+                                        item.reviewReasons.isEmpty() && item.confidence >= 0.85 -> "Распознано"
+                                        item.reviewReasons.isNotEmpty() -> "Есть сомнения"
+                                        else -> "Автопроверка"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (item.reviewReasons.isEmpty() && item.confidence >= 0.85)
+                                        MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Text(
@@ -149,7 +155,11 @@ internal fun BankNotificationHistorySection(
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                             )
                             Text(
-                                "${flow.toNotificationLabel()} · ${resolvedCategory ?: "Без категории"}",
+                                if (flow == TBankNotificationParser.Flow.EXPENSE) {
+                                    "${flow.toNotificationLabel()} · ${resolvedCategory ?: "Другое"}"
+                                } else {
+                                    flow.toNotificationLabel()
+                                },
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text(
@@ -164,7 +174,7 @@ internal fun BankNotificationHistorySection(
                             )
                             if (item.reviewReasons.isNotEmpty()) {
                                 Text(
-                                    "Требует проверки: ${item.reviewReasons.joinToString()}",
+                                    "Автопроверка: ${item.reviewReasons.joinToString()}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -179,11 +189,21 @@ internal fun BankNotificationHistorySection(
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Изменить") }
                                 Button(
-                                    onClick = { onImport(item) },
-                                    enabled = !anyImportInProgress && !importing && isImportableFlow && amountValid && categoryValid,
+                                    onClick = {
+                                        if (isInternalFlow) onConfirmInternalTransfer(item) else onImport(item)
+                                    },
+                                    enabled = !anyImportInProgress && !importing &&
+                                        (if (isInternalFlow) amountValid else isImportableFlow && amountValid && categoryValid),
                                     modifier = Modifier.weight(1.35f)
                                 ) {
-                                    Text(if (importing) "Добавление…" else "Добавить в историю")
+                                    Text(
+                                        when {
+                                            importing && isInternalFlow -> "Подтверждение…"
+                                            importing -> "Добавление…"
+                                            isInternalFlow -> "Подтвердить перемещение"
+                                            else -> "Добавить в историю"
+                                        }
+                                    )
                                 }
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -195,11 +215,11 @@ internal fun BankNotificationHistorySection(
                                     enabled = !importing
                                 ) { Text("Отклонить") }
                             }
-                            if (!amountValid || !isImportableFlow || !categoryValid) {
+                            if (!amountValid || (!isImportableFlow && !isInternalFlow) || !categoryValid) {
                                 Text(
                                     when {
-                                        !amountValid -> "Укажи корректную сумму, чтобы добавить операцию."
-                                        !isImportableFlow -> "Проверь направление операции: сейчас оно не является доходом или расходом."
+                                        !amountValid -> if (isInternalFlow) "Укажи сумму перемещения." else "Укажи корректную сумму, чтобы добавить операцию."
+                                        !isImportableFlow && !isInternalFlow -> "Направление автоматически не определено. Исправь его или отклони уведомление."
                                         else -> "Выбери категорию из списка приложения."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
@@ -232,7 +252,12 @@ internal fun BankNotificationHistorySection(
                     amountKopecks = amountKopecks,
                     flow = flow,
                     merchant = merchant,
-                    category = category,
+                    category = category.takeIf {
+                        item.editedCategory != null || !it.orEmpty().equals(initialCategory.orEmpty(), ignoreCase = true)
+                    },
+                    merchant = merchant.takeIf {
+                        item.editedMerchant != null || !it.equals(item.effectiveMerchant.orEmpty(), ignoreCase = true)
+                    },
                     clearAmount = clearAmount,
                     dateIso = dateIso
                 )
@@ -299,21 +324,23 @@ private fun NotificationQueueEditDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Column {
-                    Text("Категория", style = MaterialTheme.typography.labelMedium)
-                    OutlinedButton(
-                        onClick = { categoryExpanded = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(category.ifBlank { "Выбрать категорию" }) }
-                    DropdownMenu(
-                        expanded = categoryExpanded,
-                        onDismissRequest = { categoryExpanded = false }
-                    ) {
-                        categories.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option) },
-                                onClick = { category = option; categoryExpanded = false }
-                            )
+                if (flow == "EXPENSE") {
+                    Column {
+                        Text("Категория", style = MaterialTheme.typography.labelMedium)
+                        OutlinedButton(
+                            onClick = { categoryExpanded = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(category.ifBlank { "Выбрать категорию" }) }
+                        DropdownMenu(
+                            expanded = categoryExpanded,
+                            onDismissRequest = { categoryExpanded = false }
+                        ) {
+                            categories.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option) },
+                                    onClick = { category = option; categoryExpanded = false }
+                                )
+                            }
                         }
                     }
                 }
@@ -327,7 +354,7 @@ private fun NotificationQueueEditDialog(
                         expanded = flowExpanded,
                         onDismissRequest = { flowExpanded = false }
                     ) {
-                        listOf("EXPENSE", "INCOME", "INTERNAL", "REVIEW", "NONE").forEach { option ->
+                        listOf("EXPENSE", "INCOME", "INTERNAL").forEach { option ->
                             DropdownMenuItem(
                                 text = { Text(option.toNotificationLabel()) },
                                 onClick = { flow = option; flowExpanded = false }
@@ -358,6 +385,8 @@ private fun NotificationQueueEditDialog(
                         validationError = "Проверь сумму. Она должна быть больше нуля."
                     parsedDate == null ->
                         validationError = "Проверь дату в формате ДД.ММ.ГГГГ."
+                    flow !in setOf("EXPENSE", "INCOME", "INTERNAL") ->
+                        validationError = "Выбери расход, доход или перемещение между своими счетами."
                     flow == "EXPENSE" && categories.none { it.equals(category, ignoreCase = true) } ->
                         validationError = "Для расхода выбери категорию из списка приложения."
                     else -> onSave(
@@ -394,9 +423,9 @@ private fun String.toNotificationLabel(): String = when (this) {
     "IMPORTED" -> "Добавлено в историю"
     "EXPENSE" -> "Расход"
     "INCOME" -> "Доход"
-    "INTERNAL" -> "Между своими счетами"
-    "NONE" -> "Не учитывать"
-    "REVIEW" -> "Нужна проверка"
+    "INTERNAL" -> "Перемещение между своими счетами"
+    "NONE" -> "Не определено"
+    "REVIEW" -> "Не определено"
     else -> this
 }
 
