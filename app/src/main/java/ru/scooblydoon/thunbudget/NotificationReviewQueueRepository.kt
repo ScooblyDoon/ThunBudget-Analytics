@@ -148,6 +148,62 @@ class NotificationReviewQueueRepository(
         return persist(current.map { if (it.id == id) updated else it })
     }
 
+    /**
+     * Reconciles old queued notification data with the current parser.
+     * Only missing/unresolved base fields are filled; explicit user edits,
+     * status and the original source payload are never overwritten.
+     */
+    @Synchronized
+    fun reconcileParsedCandidate(
+        id: String,
+        event: TBankNotificationParser.ParsedEvent
+    ): Boolean {
+        val current = loadAll()
+        val item = current.firstOrNull { it.id == id && it.isActionable } ?: return false
+        if (event.operationType == TBankNotificationParser.OperationType.UNKNOWN ||
+            event.operationType == TBankNotificationParser.OperationType.BALANCE_NOTICE ||
+            event.flow == TBankNotificationParser.Flow.NONE
+        ) return false
+
+        val amount = if (
+            item.amountKopecks == null && item.editedAmountKopecks == null && !item.amountWasCleared
+        ) event.amountKopecks ?: item.amountKopecks else item.amountKopecks
+
+        val flow = if (
+            item.flow == TBankNotificationParser.Flow.REVIEW.name && item.editedFlow == null &&
+            event.flow in setOf(TBankNotificationParser.Flow.EXPENSE, TBankNotificationParser.Flow.INCOME)
+        ) event.flow.name else item.flow
+
+        val merchant = if (item.merchant.isNullOrBlank() && item.editedMerchant == null)
+            event.merchant ?: item.merchant else item.merchant
+
+        val category = if (
+            item.editedCategory == null &&
+            (item.category.isNullOrBlank() ||
+                item.category.equals("Другое", ignoreCase = true) ||
+                item.category.equals("Без категории", ignoreCase = true))
+        ) event.category ?: item.category else item.category
+
+        val unresolvedReasons = if (amount != null && flow != TBankNotificationParser.Flow.REVIEW.name) {
+            (item.reviewReasons + event.reviewReasons.map { it.name })
+                .filterNot { it == TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT.name }
+                .distinct()
+        } else {
+            (item.reviewReasons + event.reviewReasons.map { it.name }).distinct()
+        }
+
+        val updated = item.copy(
+            amountKopecks = amount,
+            flow = flow,
+            merchant = merchant,
+            category = category,
+            reviewReasons = unresolvedReasons,
+            confidence = maxOf(item.confidence, event.confidence)
+        )
+        if (updated == item) return false
+        return persist(current.map { if (it.id == id) updated else it })
+    }
+
     /** Legacy diagnostic transition. This only records that a user reviewed the candidate. */
     @Synchronized
     fun confirm(id: String, decidedAtMillis: Long): Boolean =

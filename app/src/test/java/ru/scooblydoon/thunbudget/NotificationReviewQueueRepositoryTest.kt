@@ -190,6 +190,60 @@ class NotificationReviewQueueRepositoryTest {
         assertTrue(queue.loadActionable().isEmpty())
     }
 
+    @Test fun reparseEnrichesOldConfirmedOutgoingTransferWithoutChangingStatus() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "legacy-out" }
+        val oldEvent = event("Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽", key = "old-out")
+        queue.enqueue(oldEvent.copy(
+            flow = TBankNotificationParser.Flow.REVIEW,
+            amountKopecks = null,
+            merchant = null,
+            category = "Другое",
+            reviewReasons = listOf(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT)
+        ), packageName, "Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽")
+        val item = queue.loadPending().single()
+        assertTrue(queue.confirm(item.id, 100L))
+
+        val reparsed = event("Перевод на 10 ₽, счет RUB. Марк П. Баланс 9 426,47 ₽", key = "old-out")
+        assertTrue(queue.reconcileParsedCandidate(item.id, reparsed))
+
+        val updated = queue.loadAll().single()
+        assertEquals(NotificationQueueStatus.CONFIRMED, updated.status)
+        assertEquals(1_000L, updated.effectiveAmountKopecks)
+        assertEquals("EXPENSE", updated.effectiveFlow)
+        assertNull(updated.effectiveMerchant)
+        assertFalse(updated.reviewReasons.contains("AMBIGUOUS_AMOUNT"))
+    }
+
+    @Test fun reparseEnrichesOldConfirmedIncomingTransferAndPreservesManualEdits() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "legacy-in" }
+        val oldEvent = event("Пополнение на 10 ₽, счет RUB. Баланс 9 426,47 ₽", key = "old-in")
+        queue.enqueue(oldEvent.copy(
+            flow = TBankNotificationParser.Flow.REVIEW,
+            amountKopecks = null,
+            category = null,
+            reviewReasons = listOf(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT)
+        ), packageName, "Пополнение на 10 ₽, счет RUB. Баланс 9 426,47 ₽")
+        val item = queue.loadPending().single()
+        assertTrue(queue.confirm(item.id, 100L))
+        assertTrue(queue.editPending(
+            id = item.id, amountKopecks = 2_500L, flow = "INCOME",
+            merchant = "Мой банк", category = "Прочее", dateIso = "2026-12-02"
+        ))
+
+        val reparsed = event("Пополнение на 10 ₽, счет RUB. Баланс 9 426,47 ₽", key = "old-in")
+        queue.reconcileParsedCandidate(item.id, reparsed)
+        val updated = queue.loadAll().single()
+
+        assertEquals(NotificationQueueStatus.CONFIRMED, updated.status)
+        assertEquals(2_500L, updated.effectiveAmountKopecks)
+        assertEquals("INCOME", updated.effectiveFlow)
+        assertEquals("Мой банк", updated.effectiveMerchant)
+        assertEquals("2026-12-02", updated.effectiveDateIso)
+        assertEquals("Прочее", updated.effectiveCategory)
+    }
+
     @Test fun nonTrustedPackageIsRejected() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         try {
