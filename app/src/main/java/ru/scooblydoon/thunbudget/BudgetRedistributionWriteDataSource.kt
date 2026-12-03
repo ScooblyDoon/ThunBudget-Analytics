@@ -26,7 +26,9 @@ internal class SharedPreferencesBudgetRedistributionWriteDataSource(
         proposal: BudgetRedistributionProposal,
         appliedAt: String
     ): BudgetRedistributionWriteResult = withContext(Dispatchers.IO) {
-        store.prepareUndoSnapshot()
+        // This is an automatic follow-up to the preceding financial action.
+        // Keep that action's undo snapshot instead of replacing it with a
+        // snapshot that already contains the imported transaction.
         store.applyBudgetRedistribution(proposal, appliedAt)
         BudgetRedistributionWriteResult(
             snapshot = SharedPreferencesBudgetScreenDataSource(store).load()
@@ -51,7 +53,7 @@ internal class RoomBudgetRedistributionWriteDataSource(
     override suspend fun apply(
         proposal: BudgetRedistributionProposal,
         appliedAt: String
-    ): BudgetRedistributionWriteResult = provider.withWriteRepository { repository ->
+    ): BudgetRedistributionWriteResult = provider.withWriteRepository(recordUndoSnapshot = false) { repository ->
         repository.applyBudgetRedistribution(proposal, appliedAt)
         BudgetRedistributionWriteResult(
             snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
