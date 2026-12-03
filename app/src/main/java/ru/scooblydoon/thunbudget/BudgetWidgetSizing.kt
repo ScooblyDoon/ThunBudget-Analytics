@@ -171,40 +171,44 @@ internal object BudgetWidgetSummaryFactory {
     ): BudgetWidgetSummary {
         val firstStartDay = snapshot.reportingFirstStartDay
         val firstEndDay = snapshot.reportingFirstEndDay
-        val range = ReportingPeriodCalculator.periodFor(today, firstStartDay, firstEndDay)
+        val savedRange = runCatching {
+            val savedStart = snapshot.currentPeriodStart?.let(LocalDate::parse)
+                ?: return@runCatching null
+            val savedEnd = snapshot.currentPeriodEnd?.let(LocalDate::parse)
+                ?: return@runCatching null
+            ReportingDateRange(savedStart, savedEnd)
+        }.getOrNull()
+        val range = savedRange
+            ?: ReportingPeriodCalculator.periodFor(today, firstStartDay, firstEndDay)
         val start = range.start
         val end = range.end
         val periodIncomes = snapshot.periodIncomes
         val expenses = snapshot.expenses
-        val periodIncomeRow = periodIncomes.firstOrNull {
-            it.start == start.toString() && it.end == end.toString()
-        }
-        val periodIncome = periodIncomeRow?.amount ?: 0.0
-        val carryover = AnalyticsBudgetCalculator.carryoverBefore(
-            start.toString(), periodIncomes, expenses, firstStartDay, firstEndDay
-        )
-        val effectiveIncome = periodIncome + carryover
+        // A reporting period belongs to the cycle of its start date. For
+        // example, 24.11–08.12 uses November's two-period income, not December's.
         val reportingCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
-            periodIncomes, YearMonth.from(today), firstStartDay, firstEndDay
+            periodIncomes, YearMonth.from(start), firstStartDay, firstEndDay
         ).totalIncome
         val monthlyFallback = reportingCycleIncome.takeIf { it > 0.0 } ?: snapshot.monthlyIncome
-        val periodIncomeIsDefined = periodIncomeRow != null || carryover != 0.0
-        val planned = AnalyticsBudgetCalculator.periodCategoryBudget(
-            periodIncome = effectiveIncome,
+        val budgetSummary = ReportingPeriodBudgetSummaryCalculator.calculate(
+            expenses = expenses,
+            periodIncomes = periodIncomes,
             monthlyIncomeFallback = monthlyFallback,
-            categoryPercent = 100.0,
-            start = start,
-            end = end,
-            periodIncomeIsDefined = periodIncomeIsDefined
+            periodStart = start,
+            periodEnd = end,
+            firstStartDay = firstStartDay,
+            firstEndDay = firstEndDay
         )
+        val periodIncome = budgetSummary.effectiveIncome
+        val planned = budgetSummary.plannedBudget
         val periodExpenses = expenses.filter { expense ->
             runCatching {
                 val date = LocalDate.parse(expense.date)
                 !date.isBefore(start) && !date.isAfter(end)
             }.getOrDefault(false)
         }
-        val spent = periodExpenses.sumOf { it.amount.coerceAtLeast(0.0) }
-        val remaining = planned - spent
+        val spent = budgetSummary.spent
+        val remaining = budgetSummary.remaining
         val recurring = RecurringPaymentCalculator.unpaidInPeriod(
             snapshot.recurringPayments, periodExpenses, start, end, today
         ).map { pending ->
