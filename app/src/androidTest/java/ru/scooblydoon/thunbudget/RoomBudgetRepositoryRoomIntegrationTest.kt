@@ -1652,7 +1652,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
-    fun actionUndoRestoresTheExactPreWriteSnapshotAndIsOneShot() = runBlocking {
+    fun actionUndoRollsBackLatestImportedIncomeAndPreservesEarlierExpense() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, ThunBudgetDatabase::class.java).build()
         val root = Files.createTempDirectory(context.cacheDir.toPath(), "room-action-undo-test-").toFile()
@@ -1692,21 +1692,35 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 restoreSafetyDirectory = restoreSafetyDirectory,
                 preferencesFileName = preferencesName
             )
-            val original = provider.withReadyRepository { it.readSnapshot() }
+            val earlierExpense = Expense(1234L, "Предыдущий расход", "Продукты", 40.25, "2026-12-02")
+            val expenseDataSource = RoomExpenseWriteDataSource(provider)
+            val incomeDataSource = RoomIncomeWriteDataSource(provider)
+
             assertFalse(undoSource.hasUndo())
-            provider.withWriteRepository { repository ->
-                repository.replaceExpenses(
-                    listOf(Expense(1234L, "Новый расход", "Продукты", 40.25, "2026-12-02"))
-                )
-            }
+            expenseDataSource.save(listOf(earlierExpense))
+            val importedIncome = incomeDataSource.add(
+                title = "Зачисление по уведомлению",
+                amount = 125.50,
+                date = "2026-12-03",
+                start = "2026-11-24",
+                end = "2026-12-08",
+                isAdditional = true,
+                stableId = "tbank-notification-undo-test"
+            )
+            assertEquals(1, importedIncome.snapshot.incomeEntries.size)
             assertTrue(undoSource.hasUndo())
+
+            // Undo is intentionally one action deep: it rolls back the latest
+            // income import while leaving the earlier, separate expense import.
             val restored = undoSource.undo()
             assertNotNull(restored)
-            assertTrue(restored!!.expenses.isEmpty())
-            assertEquals(original.budgetSettings, provider.withReadyRepository { it.readSnapshot().budgetSettings })
+            assertEquals(listOf(earlierExpense), restored!!.expenses)
+            assertTrue(restored.incomeEntries.isEmpty())
+            val stored = provider.withReadyRepository { it.readDomainSnapshot() }
+            assertEquals(listOf(earlierExpense), stored.expenses)
+            assertTrue(stored.incomeEntries.isEmpty())
             assertFalse(undoSource.hasUndo())
             assertNull(undoSource.undo())
-            assertTrue(provider.withReadyRepository { it.readSnapshot().expenses.isEmpty() })
         } finally {
             database.close()
             context.getSharedPreferences(preferencesName, 0).edit().clear().commit()
