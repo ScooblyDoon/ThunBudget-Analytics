@@ -2959,22 +2959,26 @@ private fun ThunBudgetApp() {
         firstEndDay = firstPeriodEndDay,
         incomeEntries = incomeEntries
     )
-    val totalActualSpent=expenses.filter {
-        it.date >= periodStart && it.date <= periodEnd && it.date <= today.toString()
-    }.sumOf { it.amount }
-    val futureEnteredPeriodExpenses=expenses.filter {
-        it.date >= periodStart && it.date <= periodEnd && it.date > today.toString()
-    }.sumOf { it.amount }
-    val totalSpent = totalActualSpent + futureEnteredPeriodExpenses
-    val planned = AnalyticsBudgetCalculator.periodCategoryBudget(
-        periodIncome = effectivePeriodIncome,
-        monthlyIncomeFallback = calculatedMonthlyIncome,
-        categoryPercent = 100.0,
-        start = LocalDate.parse(periodStart),
-        end = LocalDate.parse(periodEnd),
-        periodIncomeIsDefined = periodIncomeRow != null || carryoverIncome != 0.0
+    val overviewBudgetStart = LocalDate.parse(periodStart)
+    val overviewBudgetEnd = LocalDate.parse(periodEnd)
+    val overviewBudgetCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
+        periodIncomes,
+        YearMonth.from(overviewBudgetStart),
+        firstPeriodStartDay,
+        firstPeriodEndDay
+    ).totalIncome.takeIf { it > 0.0 } ?: income
+    val overviewBudgetSummary = ReportingPeriodBudgetSummaryCalculator.calculate(
+        expenses = expenses,
+        periodIncomes = periodIncomes,
+        monthlyIncomeFallback = overviewBudgetCycleIncome,
+        periodStart = overviewBudgetStart,
+        periodEnd = overviewBudgetEnd,
+        firstStartDay = firstPeriodStartDay,
+        firstEndDay = firstPeriodEndDay
     )
-    val remaining=planned-totalSpent
+    val totalSpent = overviewBudgetSummary.spent
+    val planned = overviewBudgetSummary.plannedBudget
+    val remaining = overviewBudgetSummary.remaining
     val overviewPeriodStart = LocalDate.parse(periodStart)
     val overviewPeriodEnd = LocalDate.parse(periodEnd)
     val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
