@@ -30,9 +30,11 @@ class BankStatementImportFoundationTest {
 
     @Test
     fun readsCommaDelimitedCsvWithoutSplittingQuotedDescriptions() {
-        val csv = """Date,Description,Amount
-2026-12-01,"Cafe, Main Street",-12.50
-2026-12-02,"Merchant ""Best Shop""",-25.00"""
+        val csv = listOf(
+            "Date,Description,Amount",
+            "2026-12-01,\"Cafe, Main Street\",-12.50",
+            "2026-12-02,\"Merchant \"\"Best Shop\"\"\",-25.00"
+        ).joinToString("\n")
         val table = BankStatementCsvReader.parse(csv)
 
         assertEquals(',', table.delimiter)
