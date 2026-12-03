@@ -348,4 +348,25 @@ class TBankNotificationParserTest {
         assertTrue(event.requiresReview)
     }
 
+    @Test fun explicitOutgoingTransferTitleSetsExpenseDirectionAndParsesSeparateAmountLine() {
+        val event = TBankNotificationParser.parse(
+            input("1 500 ₽", title = "Исходящий перевод")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(150_000L, event.amountKopecks)
+        assertNull(event.merchant)
+    }
+
+    @Test fun explicitIncomingTransferTitleRemainsIncomeWhenAmountIsOnSeparateLine() {
+        val event = TBankNotificationParser.parse(
+            input("1 500 ₽", title = "Входящий перевод")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(150_000L, event.amountKopecks)
+    }
+
 }
