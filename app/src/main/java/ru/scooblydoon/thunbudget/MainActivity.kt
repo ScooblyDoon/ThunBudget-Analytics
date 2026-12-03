@@ -4116,6 +4116,15 @@ private fun ThunBudgetApp() {
                                         )
                                         Card(
                                             onClick={selectedCategory=cat.name},
+                                            modifier=Modifier.overviewCategoryDragTarget(
+                                                categoryName = cat.name,
+                                                savedOrder = overviewCategoryOrder,
+                                                currentCategoryNames = orderedOverviewCategories.map { it.name },
+                                                thresholdPx = categoryDragThresholdPx
+                                            ) { newOrder ->
+                                                overviewCategoryOrder = newOrder
+                                                persistUiStringList(context, "overview_category_order_v1", newOrder)
+                                            },
                                             colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface),
                                             shape=RoundedCornerShape(16.dp)
                                         ) {
@@ -4123,10 +4132,7 @@ private fun ThunBudgetApp() {
                                                 if (cat.name.equals("Перенос средств", ignoreCase = true)) {
                                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                                         Text(cat.name, fontWeight = FontWeight.SemiBold, modifier=Modifier.weight(1f))
-                                                        overviewCategoryDragHandle(cat.name, overviewCategoryOrder, orderedOverviewCategories.map { it.name }, categoryDragThresholdPx) { newOrder ->
-                                                            overviewCategoryOrder = newOrder
-                                                            persistUiStringList(context, "overview_category_order_v1", newOrder)
-                                                        }
+overviewCategoryDragHandle(cat.name)
                                                     }
                                                     Text("Перенесено в следующий отчётный период: ${money(spent)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 } else {
@@ -4148,10 +4154,7 @@ private fun ThunBudgetApp() {
                                                         IconButton(onClick={editingCategory=cat},modifier=Modifier.size(32.dp)) {
                                                             Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                                                         }
-                                                        overviewCategoryDragHandle(cat.name, overviewCategoryOrder, orderedOverviewCategories.map { it.name }, categoryDragThresholdPx) { newOrder ->
-                                                            overviewCategoryOrder = newOrder
-                                                            persistUiStringList(context, "overview_category_order_v1", newOrder)
-                                                        }
+overviewCategoryDragHandle(cat.name)
                                                     }
                                                     LinearProgressIndicator(
                                                         progress={if(cap>0)(committed/cap).coerceIn(0.0,1.0).toFloat() else 0f},
@@ -5782,7 +5785,7 @@ private fun ThunBudgetApp() {
     if(showUndoConfirmation) AppAlertDialog(
                 onDismissRequest={showUndoConfirmation=false},
         title={Text("Отменить последнее действие?")},
-        text={Text("Будут восстановлены расходы, категории и настройки бюджета до последнего поддерживаемого изменения.")},
+        text={Text("Будут отменены последнее сохранённое изменение и восстановлены расходы, доходы, категории и настройки бюджета до него.")},
         confirmButton={Button(onClick={
             showUndoConfirmation=false
             screenDataScope.launch {
@@ -6773,44 +6776,44 @@ private fun rememberUiExpanded(context: Context, key: String, defaultValue: Bool
 }
 
 @Composable
-private fun overviewCategoryDragHandle(
+private fun overviewCategoryDragHandle(categoryName: String) {
+    Icon(
+        imageVector = Icons.Outlined.DragHandle,
+        contentDescription = "Удерживай категорию, чтобы переместить: $categoryName",
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(28.dp)
+    )
+}
+
+private fun Modifier.overviewCategoryDragTarget(
     categoryName: String,
     savedOrder: List<String>,
     currentCategoryNames: List<String>,
     thresholdPx: Float,
     onOrderChanged: (List<String>) -> Unit
-) {
-    Icon(
-        imageVector = Icons.Outlined.DragHandle,
-        contentDescription = "Удерживай, чтобы переместить категорию $categoryName",
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .size(28.dp)
-            .pointerInput(categoryName, savedOrder, currentCategoryNames) {
-                var dragDistance = 0f
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { dragDistance = 0f },
-                    onDragEnd = {
-                        if (kotlin.math.abs(dragDistance) >= thresholdPx * 0.5f) {
-                            val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
-                            val fromIndex = order.indexOf(categoryName)
-                            if (fromIndex >= 0) {
-                                val steps = kotlin.math.ceil(kotlin.math.abs(dragDistance) / thresholdPx)
-                                    .toInt().coerceAtLeast(1)
-                                val direction = if (dragDistance < 0f) -1 else 1
-                                val targetIndex = (fromIndex + direction * steps).coerceIn(0, order.lastIndex)
-                                val updated = CategoryDisplayOrder.move(order, fromIndex, targetIndex)
-                                if (updated != order) onOrderChanged(updated)
-                            }
-                        }
-                    },
-                    onDragCancel = { dragDistance = 0f },
-                    onDrag = { change, dragAmount ->
-                        dragDistance += dragAmount.y
-                        change.consume()
-                    }
-                )
+): Modifier = pointerInput(categoryName, savedOrder, currentCategoryNames) {
+    var dragDistance = 0f
+    detectDragGesturesAfterLongPress(
+        onDragStart = { dragDistance = 0f },
+        onDragEnd = {
+            if (kotlin.math.abs(dragDistance) >= thresholdPx * 0.5f) {
+                val order = CategoryDisplayOrder.merge(savedOrder, currentCategoryNames)
+                val fromIndex = order.indexOf(categoryName)
+                if (fromIndex >= 0) {
+                    val steps = kotlin.math.ceil(kotlin.math.abs(dragDistance) / thresholdPx)
+                        .toInt().coerceAtLeast(1)
+                    val direction = if (dragDistance < 0f) -1 else 1
+                    val targetIndex = (fromIndex + direction * steps).coerceIn(0, order.lastIndex)
+                    val updated = CategoryDisplayOrder.move(order, fromIndex, targetIndex)
+                    if (updated != order) onOrderChanged(updated)
+                }
             }
+        },
+        onDragCancel = { dragDistance = 0f },
+        onDrag = { change, dragAmount ->
+            dragDistance += dragAmount.y
+            change.consume()
+        }
     )
 }
 
