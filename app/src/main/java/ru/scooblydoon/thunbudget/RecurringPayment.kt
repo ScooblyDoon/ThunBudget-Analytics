@@ -80,6 +80,42 @@ internal object RecurringPaymentCalculator {
         }
         return result.sortedBy { it.dueDate }
     }
+
+    /**
+     * Sum unspent one-off expenses dated after today and unpaid recurring payments
+     * due today or later in the selected reporting period. The unpaid list is
+     * already reconciled against matching expense rows, preventing double counts.
+     */
+    fun futurePlannedAmountInCategory(
+        unpaidPayments: List<UnpaidRecurringPayment>,
+        expenses: List<Expense>,
+        category: String,
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        today: LocalDate
+    ): Double {
+        if (category.isBlank() || periodEnd.isBefore(periodStart)) return 0.0
+
+        val enteredFutureExpenses = expenses.asSequence()
+            .filter { expense ->
+                expense.category.equals(category, ignoreCase = true) &&
+                    expense.date > today.toString() &&
+                    expense.date >= periodStart.toString() &&
+                    expense.date <= periodEnd.toString()
+            }
+            .sumOf { it.amount.coerceAtLeast(0.0) }
+
+        val upcomingRecurringPayments = unpaidPayments.asSequence()
+            .filter { unpaid ->
+                unpaid.payment.category.equals(category, ignoreCase = true) &&
+                    !unpaid.dueDate.isBefore(today) &&
+                    !unpaid.dueDate.isBefore(periodStart) &&
+                    !unpaid.dueDate.isAfter(periodEnd)
+            }
+            .sumOf { it.payment.amount.coerceAtLeast(0.0) }
+
+        return enteredFutureExpenses + upcomingRecurringPayments
+    }
 }
 
 internal fun renameRecurringPaymentCategories(
