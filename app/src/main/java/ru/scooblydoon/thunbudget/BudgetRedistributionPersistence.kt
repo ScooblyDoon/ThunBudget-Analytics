@@ -66,7 +66,13 @@ object BudgetRedistributionLedgerCodec {
             require(row.fromCategory.isNotBlank() && row.toCategory.isNotBlank())
             require(!row.fromCategory.equals(row.toCategory, ignoreCase = true))
             require(row.amount.isFinite() && row.amount > 0.0)
-            require(BigDecimal.valueOf(row.amount).stripTrailingZeros().scale() <= 2) {
+            val roundedAmount = BigDecimal.valueOf(row.amount).setScale(2, RoundingMode.HALF_UP)
+            // Accept insignificant IEEE-754 noise from ordinary Double arithmetic
+            // (for example, 10.1 + 0.2), but reject real sub-kopeck amounts.
+            require(
+                BigDecimal.valueOf(row.amount).subtract(roundedAmount).abs() <=
+                    BigDecimal("0.000000001")
+            ) {
                 "Сумма перевода должна быть указана с точностью до копеек."
             }
             require(row.proposalFingerprint.matches(Regex("[0-9a-f]{64}")))
