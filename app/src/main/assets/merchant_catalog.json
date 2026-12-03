@@ -1,7 +1,7 @@
 {
-  "catalogVersion": 2,
+  "catalogVersion": 3,
   "updatedAt": "2026-12-03",
-  "description": "Curated offline merchant aliases for Russia and the Krasnoyarsk region; expanded regional and city-service coverage, not an exhaustive POI directory.",
+  "description": "Curated offline merchant aliases for Russia and the Krasnoyarsk region; not an exhaustive branch or point-of-interest directory.",
   "attribution": "Curated from public company pages, current local business references and regional retail reporting; not derived from OpenStreetMap.",
   "entries": [
     {
@@ -148,16 +148,6 @@
       "regionCode": "RU-KYA"
     },
     {
-      "canonicalName": "Красноярский хлеб",
-      "categoryName": "Продукты",
-      "aliases": [
-        "красноярский хлеб",
-        "красноярскхлеб",
-        "krasnoyarsk bread"
-      ],
-      "regionCode": "RU-KYA"
-    },
-    {
       "canonicalName": "Красноярскнефтепродукт",
       "categoryName": "Транспорт",
       "aliases": [
@@ -220,7 +210,6 @@
       "categoryName": "Продукты",
       "aliases": [
         "metro cash carry",
-        "metro cash&carry",
         "metro c&c",
         "метро кэш энд кэрри",
         "метро кэш энд керри"
@@ -242,7 +231,6 @@
       "categoryName": "Продукты",
       "aliases": [
         "перекресток",
-        "перекрёсток",
         "perekrestok"
       ],
       "regionCode": "RU"
@@ -270,7 +258,6 @@
       "categoryName": "Здоровье",
       "aliases": [
         "пион фарма",
-        "пион-фарма",
         "pion pharma"
       ],
       "regionCode": "RU-KYA"
@@ -292,7 +279,6 @@
       "categoryName": "Продукты",
       "aliases": [
         "пятерочка",
-        "пятёрочка",
         "pyaterochka"
       ],
       "regionCode": "RU"

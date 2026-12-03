@@ -6833,11 +6833,11 @@ private fun SettingsDialog(
                                 MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Listener: ${bankListenerDiagnostics.notificationsReceived} вызовов · ${bankListenerDiagnostics.uniqueNotifications} уникальных уведомлений · ${bankListenerDiagnostics.eventsQueued} операций в очереди всего",
+                            "Listener: ${bankListenerDiagnostics.notificationsReceived} вызовов · ${bankListenerDiagnostics.uniqueNotifications} новых ключей уведомлений · Добавлено в очередь всего: ${bankListenerDiagnostics.eventsQueued}",
                             style=MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            "Не распознано: ${bankListenerDiagnostics.ignoredNotifications} · Повторы: ${bankListenerDiagnostics.duplicateNotifications}",
+                            "Пропущено: ${bankListenerDiagnostics.ignoredNotifications} · Повторы: ${bankListenerDiagnostics.duplicateNotifications}",
                             style=MaterialTheme.typography.bodySmall,
                             color=MaterialTheme.colorScheme.onSurfaceVariant
                         )

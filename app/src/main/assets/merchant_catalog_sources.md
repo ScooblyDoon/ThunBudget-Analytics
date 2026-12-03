@@ -22,14 +22,16 @@ When OSM-derived data is added, generated output must preserve OpenStreetMap att
 The current asset is a maintained seed and is **not** an OSM extract. The importer adds OSM attribution and the ODbL licence metadata only when it processes an actual OSM extract.
 
 
-## Additional entries in catalogue version 2
+## Additional entries in catalogue version 3
 
-The version 2 update adds another small set of aliases. The list is still curated rather than exhaustive, and the sources below validate the presence/category of selected names; they do not prove every branch or every alias.
+The version 3 update removes the inactive «Красноярский хлеб» merchant, deduplicates aliases after punctuation/ё normalization, and retains only curated names with supporting regional references. The list is still curated rather than exhaustive, and the sources below validate the presence/category of selected names; they do not prove every branch or every alias.
 
 - Krasnoyarsk regional retail: «Фасоль» and «Красноярскнефтепродукт» were reported as a joint local convenience-store / fuel-station project; «Провинция Солгон» is listed as a local food and meat-products store network. References: https://krasnoyarsk.dk.ru/news/v-krasnoyarsk-zashla-produktovaya-set-magazinov-fasol-237098995 and https://krasnoyarsk.jsprav.ru/magazinyi-produktov/provintsiia-solgon-3/
-- Regional store names «Чистые Луга», «Красноярский хлеб» and «БигСи» appear as regional retail chains in a Krasnoyarsk academic/industry market overview. This source is dated and only supports historical regional presence; it is not a guarantee of current branch activity: https://economics.sfu-kras.ru/rrpt/assets/files/%D0%A1%D0%B1%D0%BE%D1%80%D0%BD%D0%B8%D0%BA%20%282016%29.pdf#page=367
+- «Чистые Луга» has a current public directory listing in Krasnoyarsk (one listed branch; third-party hours should be verified before visiting): https://urbanplaces.su/ru_krasnoyarskij-kraj/krasnoyarsk-gorodskoj-okrug-krasnoyarsk/card-2338019-chistyie-luga. «БигСи» has a current Krasnoyarsk grocery-store listing: https://krasnoyarsk.yaspravka.com/bigsi-9/
 - «Green House», «Перчини» and «Хочу Пури» are listed in the current Planeta Mall food directory; the page identifies Green House as a coffee-shop chain from Krasnoyarsk: https://krs.planeta-mall.ru/food/93511
 - «Академия кофе», «Traveler's Coffee» and «Green House» are listed among Krasnoyarsk coffee shops in a directory updated in October 2026: https://www.mirstat.ru/krasnoyarsk-krai/coffee_shop.html
 - The brand alias «ФАРМЭКОНОМ» is supported by its app/brand presence and a regional pharmacy footprint listing: https://play.google.com/store/apps/details?id=ru.pharmeconom.app
+- «Эльсити» is an active Krasnoyarsk retail chain; its company page describes the assortment and store network: https://xn--h1aahyg1df.xn--p1ai/about/
+- «Красноярский хлеб» is intentionally excluded from the current seed: reporting dated 10 November 2024 says the bakery had stopped production and its branded shop had closed: https://fedpress.ru/news/24/society/3347659
 
 The alias catalogue normalizes punctuation and letter variants, so multiple spellings may intentionally point to the same canonical merchant. It does not store store addresses, transaction IDs or geographic coordinates.

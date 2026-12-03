@@ -40,7 +40,15 @@ class OfflineMerchantCatalogTest {
     }
 
     @Test
-    fun unknownTextDoesNotCreateAMerchantMatch() {
+    fun unknownTextAndInactiveMerchantDoNotCreateAMatch() {
         assertEquals(null, OfflineMerchantCatalog.findMatch("Покупка неизвестный магазин 500 ₽"))
+        assertEquals(null, OfflineMerchantCatalog.findMatch("Покупка Красноярский хлеб"))
+    }
+
+    @Test
+    fun aliasesAreUniqueAfterNormalization() {
+        val normalized = OfflineMerchantCatalog.bundledEntries.flatMap { it.aliases }
+            .map(OfflineMerchantCatalog::normalize)
+        assertEquals(normalized.size, normalized.distinct().size)
     }
 }
