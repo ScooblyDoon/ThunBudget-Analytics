@@ -61,6 +61,18 @@ class TBankNotificationParserTest {
         assertEquals("Покупки", event.category)
     }
 
+    @Test fun transactionDateUsesNotificationWhenTimestampWhenAvailable() {
+        val eventTimestamp = 1_796_201_990_000L
+        val event = TBankNotificationParser.parse(
+            input("Покупка Магнит 100 ₽").copy(postTimeMillis = eventTimestamp)
+        )!!
+
+        assertEquals(eventTimestamp, event.observedAtMillis)
+        assertEquals("2026-12-03", eventTimestamp.let {
+            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
+        })
+    }
+
     @Test fun unknownMerchantExpenseGoesToOther() {
         val event = TBankNotificationParser.parse(input("Покупка Неизвестный магазин 300 ₽"))!!
         assertEquals("Прочее", event.category)
