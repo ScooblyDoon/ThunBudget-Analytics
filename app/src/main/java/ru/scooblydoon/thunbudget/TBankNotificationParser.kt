@@ -20,6 +20,14 @@ object TBankNotificationParser {
 
     enum class Flow { EXPENSE, INCOME, INTERNAL, NONE, REVIEW }
 
+    @Volatile
+    private var merchantCatalog: List<OfflineMerchantCatalog.Entry> = OfflineMerchantCatalog.bundledEntries
+
+    /** Installs the versioned app asset after the notification service starts. */
+    internal fun installMerchantCatalog(entries: List<OfflineMerchantCatalog.Entry>) {
+        if (entries.isNotEmpty()) merchantCatalog = entries
+    }
+
     enum class ReviewReason {
         AMBIGUOUS_DIRECTION, AMBIGUOUS_OPERATION, AMBIGUOUS_AMOUNT,
         POSSIBLE_OWN_ACCOUNT_TRANSFER, REFUND_WITHOUT_ORIGINAL
@@ -110,7 +118,7 @@ object TBankNotificationParser {
         val amount = parseAmountKopecks(raw, type)
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
         val extractedMerchant = extractMerchant(raw, normalized, input.title)
-        val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant)
+        val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, merchantCatalog)
         val merchant = catalogMatch?.canonicalName ?: extractedMerchant
         val reasons = mutableListOf<ReviewReason>()
 

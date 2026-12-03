@@ -90,6 +90,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 )
                 val learnedRules = merchantRules.load()
                 val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
+                TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(applicationContext))
                 val parsed = TBankNotificationParser.parse(
                     TBankNotificationParser.Input(
                         packageName = packageName,
