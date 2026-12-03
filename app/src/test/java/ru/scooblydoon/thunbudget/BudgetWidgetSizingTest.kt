@@ -133,6 +133,56 @@ class BudgetWidgetSizingTest {
         )
     }
 
+    @Test fun widgetBalanceMatchesOverviewWhenExpenseDateHasLegacyTimeSuffix() {
+        val today = LocalDate.parse("2026-12-03")
+        val start = "2026-11-24"
+        val end = "2026-12-08"
+        val snapshot = BudgetScreenDataSnapshot(
+            expenses = listOf(
+                Expense(1L, "Обычные расходы", "Продукты", 28_519.0, "2026-12-02"),
+                // Overview has historically accepted this in-range date string;
+                // a strict LocalDate parser in the widget used to drop 370 ₽.
+                Expense(2L, "Импортированная операция", "Продукты", 370.0, "2026-12-03 16:29"),
+                Expense(3L, "Следующий период", "Продукты", 500.0, "2026-12-09")
+            ),
+            incomeEntries = emptyList(),
+            periodIncomes = listOf(
+                PeriodIncome(
+                    start = start,
+                    end = end,
+                    amount = 36_892.0,
+                    earnedAmount = 36_892.0
+                )
+            ),
+            categories = listOf(BudgetCategory("Продукты", 100.0)),
+            reportingPeriodCategoryPlans = emptyMap(),
+            recurringPayments = emptyList(),
+            flexiblePeriods = emptyList(),
+            manualCategoryAllocations = null,
+            budgetRedistributionTransfers = emptyList(),
+            monthlyIncome = 100_000.0,
+            savingsGoalPercent = 10.0,
+            reportingFirstStartDay = 9,
+            reportingFirstEndDay = 23,
+            currentPeriodStart = start,
+            currentPeriodEnd = end,
+            selectedReportingPeriod = 1,
+            autoRedistributionEnabled = false,
+            analyticsAutoAllocationEnabled = false
+        )
+
+        val summary = BudgetWidgetSummaryFactory.createFromSnapshot(
+            snapshot = snapshot,
+            today = today
+        )
+
+        assertEquals(LocalDate.parse(start), summary.periodStart)
+        assertEquals(LocalDate.parse(end), summary.periodEnd)
+        assertEquals(36_892.0, summary.plannedBudget, 0.001)
+        assertEquals(28_889.0, summary.spent, 0.001)
+        assertEquals(8_003.0, summary.remaining, 0.001)
+    }
+
     @Test fun widgetSummaryUsesTheSameReportingSnapshotAndKeepsPendingPaymentsInformational() {
         val today = LocalDate.parse("2026-09-10")
         val snapshot = BudgetScreenDataSnapshot(
