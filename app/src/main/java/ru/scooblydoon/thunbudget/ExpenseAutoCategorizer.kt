@@ -28,7 +28,8 @@ object ExpenseAutoCategorizer {
             key = "products",
             categoryLabels = listOf("Продукты", "Продукты питания", "Еда", "Продовольствие"),
             keywords = listOf(
-                "пятерочка", "pyaterochka", "магнит", "magnit", "русский разгуляйка", "imperiya", "дикси", "dixy",
+                "пятерочка", "pyaterochka", "магнит", "magnit", "разгуляйка", "русский разгуляйка",
+                "империя", "imperiya", "дикси", "dixy",
                 "лента", "lenta", "ашан", "auchan", "перекресток", "perekrestok",
                 "чижик", "супермаркет", "продукты", "grocery", "supermarket"
             )

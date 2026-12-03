@@ -24,6 +24,20 @@ class BankNotificationCategoryResolverTest {
     }
 
     @Test
+    fun recognizesMerchantsFromTheUsersExistingHistoryAsGroceries() {
+        listOf("Разгуляйка", "ИМПЕРИЯ").forEach { merchant ->
+            val category = BankNotificationCategoryResolver.resolve(
+                categoryCandidate = null,
+                merchant = merchant,
+                sourcePayload = "Покупка $merchant 350 ₽",
+                availableCategories = categories,
+                userRules = emptyList()
+            )
+            assertEquals("Продукты", category)
+        }
+    }
+
+    @Test
     fun userRuleOverridesOlderOrBuiltInCategoryCandidate() {
         val result = BankNotificationCategoryResolver.resolve(
             categoryCandidate = "Продукты",
