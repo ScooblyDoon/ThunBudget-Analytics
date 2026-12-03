@@ -147,6 +147,54 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(NotificationQueueStatus.PENDING, queue.loadAll().single().status)
     }
 
+    @Test fun dismissRemovesOnlySelectedNotificationAndScrubsItsPayload() {
+        val queue = NotificationReviewQueueRepository(MemoryStore()) { java.util.UUID.randomUUID().toString() }
+        val unwanted = event("Покупка Магнит 100 ₽", key = "unwanted-key")
+        val keep = event("Покупка Аптека 200 ₽", key = "keep-key")
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(unwanted, packageName, "Покупка Магнит 100 ₽"))
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(keep, packageName, "Покупка Аптека 200 ₽"))
+        val unwantedId = queue.loadPending().first { it.notificationKey == "unwanted-key" }.id
+
+        assertTrue(queue.dismiss(unwantedId, 500L))
+
+        val all = queue.loadAll()
+        assertEquals(2, all.size)
+        val dismissed = all.first { it.id == unwantedId }
+        assertEquals(NotificationQueueStatus.DISMISSED, dismissed.status)
+        assertEquals("", dismissed.sourcePayload)
+        assertNull(dismissed.effectiveAmountKopecks)
+        assertNull(dismissed.effectiveMerchant)
+        assertNull(dismissed.effectiveCategory)
+        assertEquals(listOf("keep-key"), queue.loadActionable().mapNotNull { it.notificationKey })
+        assertFalse(queue.dismiss(unwantedId, 600L))
+    }
+
+    @Test fun dismissedStableNotificationIsNotReintroducedByRefreshOrDeliveryReplay() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "dismissed-id" }
+        val candidate = event("Покупка Магнит 100 ₽", key = "same-key")
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(candidate, packageName, "original payload"))
+        val id = queue.loadPending().single().id
+
+        assertTrue(queue.dismiss(id, 700L))
+        val reopened = NotificationReviewQueueRepository(store)
+
+        assertEquals(NotificationQueueEnqueueResult.ALREADY_REVIEWED, reopened.enqueue(candidate, packageName, "replayed payload"))
+        assertTrue(reopened.loadActionable().isEmpty())
+        assertEquals(NotificationQueueStatus.DISMISSED, reopened.loadAll().single().status)
+        assertEquals("", reopened.loadAll().single().sourcePayload)
+    }
+
+    @Test fun dismissWithoutStableIdentityPhysicallyRemovesOnlyThatPendingRow() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "payload")
+        val item = queue.loadPending().single()
+
+        assertTrue(queue.dismiss(item.id, 800L))
+
+        assertTrue(queue.loadAll().isEmpty())
+    }
+
     @Test fun oldConfirmedDiagnosticItemsRemainImportable() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "payload")
