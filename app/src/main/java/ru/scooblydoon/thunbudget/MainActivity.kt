@@ -1744,6 +1744,37 @@ private fun ThunBudgetApp() {
     val storagePreferences = remember(context) {
         context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
     }
+
+    val bankImportPreferences = remember(context) {
+        context.getSharedPreferences("thunbudget_bank_import", Context.MODE_PRIVATE)
+    }
+    val notificationQueueRepository = remember(context, bankImportPreferences) {
+        NotificationReviewQueueRepository(
+            SharedPreferencesNotificationQueueStore(bankImportPreferences)
+        )
+    }
+    var bankQueueItems by remember { mutableStateOf(notificationQueueRepository.loadAll()) }
+    var bankListenerDiagnostics by remember {
+        mutableStateOf(NotificationListenerDiagnosticsStore.read(context))
+    }
+    var bankNotificationAccessEnabled by remember {
+        mutableStateOf(NotificationListenerDiagnosticsStore.isAccessEnabled(context))
+    }
+    var showBankNotificationQueue by remember { mutableStateOf(false) }
+
+    fun refreshBankImportStatus() {
+        bankQueueItems = notificationQueueRepository.loadAll()
+        bankListenerDiagnostics = NotificationListenerDiagnosticsStore.read(context)
+        bankNotificationAccessEnabled = NotificationListenerDiagnosticsStore.isAccessEnabled(context)
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshBankImportStatus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var activeBackend by remember(store) {
         mutableStateOf(
             BudgetStorageBackendSelection.resolve(
@@ -5100,7 +5131,26 @@ private fun ThunBudgetApp() {
             saveExpenseCollection(expenses.filterNot { it.id==selected.id }); selectedExpense=null
         })
     }
-    if(showSettings) SettingsDialog(income,savingsGoal,categories,periodStart,periodEnd,darkTheme=darkTheme,onThemeChange={ darkTheme=it; store.saveDarkTheme(it) },onRequestReset={showResetConfirmation=true},hasPreviousRestoreBackup=hasPreviousRestoreBackup,hasAutomaticBackup=hasAutomaticBackup,externalBackupFolder=externalBackupFolder,externalBackupLastSuccess=store.externalBackupLastSuccess(),externalBackupLastError=store.externalBackupLastError(),onChooseExternalFolder={ externalBackupFolderLauncher.launch(null) },onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },onClearExternalFolder={
+    if(showSettings) SettingsDialog(
+        income, savingsGoal, categories, periodStart, periodEnd,
+        darkTheme=darkTheme,
+        bankNotificationAccessEnabled=bankNotificationAccessEnabled,
+        bankListenerDiagnostics=bankListenerDiagnostics,
+        pendingBankNotificationCount=bankQueueItems.count { it.status == NotificationQueueStatus.PENDING },
+        onEnableBankNotificationAccess={NotificationListenerDiagnosticsStore.openAccessSettings(context)},
+        onRefreshBankImportStatus={refreshBankImportStatus()},
+        onOpenBankNotificationQueue={refreshBankImportStatus();showBankNotificationQueue=true},
+        onThemeChange={ darkTheme=it; store.saveDarkTheme(it) },
+        onRequestReset={showResetConfirmation=true},
+        hasPreviousRestoreBackup=hasPreviousRestoreBackup,
+        hasAutomaticBackup=hasAutomaticBackup,
+        externalBackupFolder=externalBackupFolder,
+        externalBackupLastSuccess=store.externalBackupLastSuccess(),
+        externalBackupLastError=store.externalBackupLastError(),
+        onChooseExternalFolder={ externalBackupFolderLauncher.launch(null) },
+        onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },
+        onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },
+        onClearExternalFolder={
         externalBackupFolder?.let { raw -> runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         store.setExternalBackupFolder(null)
         externalBackupFolder=null
@@ -5185,6 +5235,30 @@ private fun ThunBudgetApp() {
             onSuccess = { showSettings=false }
         )
     })
+    if (showBankNotificationQueue) {
+        Dialog(
+            onDismissRequest = {
+                showBankNotificationQueue = false
+                refreshBankImportStatus()
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.88f),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                NotificationReviewQueueScreen(
+                    repository = notificationQueueRepository,
+                    onClose = {
+                        showBankNotificationQueue = false
+                        refreshBankImportStatus()
+                    },
+                    onChanged = { refreshBankImportStatus() }
+                )
+            }
+        }
+    }
     if(showResetConfirmation) AppAlertDialog(
                 onDismissRequest={showResetConfirmation=false},
         title={Text("Полностью сбросить данные?")},
@@ -6266,6 +6340,12 @@ private fun AddExpenseDialog(categories:List<BudgetCategory>,initialCategory:Str
 private fun SettingsDialog(
     income:Double,savings:Double,categories:List<BudgetCategory>,start:String,end:String,
     darkTheme:Boolean,
+    bankNotificationAccessEnabled:Boolean,
+    bankListenerDiagnostics:NotificationListenerDiagnostics,
+    pendingBankNotificationCount:Int,
+    onEnableBankNotificationAccess:()->Unit,
+    onRefreshBankImportStatus:()->Unit,
+    onOpenBankNotificationQueue:()->Unit,
     onThemeChange:(Boolean)->Unit,onRequestReset:()->Unit,hasPreviousRestoreBackup:Boolean,hasAutomaticBackup:Boolean,
     externalBackupFolder:String?,externalBackupLastSuccess:String?,externalBackupLastError:String?,
     onChooseExternalFolder:()->Unit,onClearExternalFolder:()->Unit,onExportExcel:()->Unit,onImportExcel:()->Unit,
@@ -6287,6 +6367,7 @@ private fun SettingsDialog(
         "income" to "Доход",
         "period" to "Период",
         "overview" to "Обзор",
+        "bank" to "Импорт",
         "export" to "Excel",
         "backup" to "Копирование",
         "reset" to "Сброс данных"
@@ -6381,6 +6462,62 @@ private fun SettingsDialog(
                             sourceNames=sourceNames+""
                         },modifier=Modifier.fillMaxWidth()) { Text("Добавить категорию") } }
                         item { Text("Сумма долей: ${parsedCategoryPercents.sumOf{it ?: 0.0}}% (не более 100%)",style=MaterialTheme.typography.labelMedium,color=if(parsedCategoryPercents.sumOf{it ?: 0.0}>100.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    "bank" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Text("Импорт банковских операций", fontWeight=FontWeight.Bold)
+                        Text(
+                            when {
+                                !bankNotificationAccessEnabled -> "Специальный доступ Android пока не предоставлен."
+                                bankListenerDiagnostics.listenerConnected -> "Сервис получения уведомлений подключён."
+                                else -> "Доступ предоставлен. Ожидаем подключения сервиса Android."
+                            },
+                            style=MaterialTheme.typography.bodySmall,
+                            color=if(bankNotificationAccessEnabled && bankListenerDiagnostics.listenerConnected)
+                                MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Получено уведомлений Т-Банка: ${bankListenerDiagnostics.notificationsReceived} · В очередь: ${bankListenerDiagnostics.eventsQueued}",
+                            style=MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Не распознано: ${bankListenerDiagnostics.ignoredNotifications} · Повторы: ${bankListenerDiagnostics.duplicateNotifications}",
+                            style=MaterialTheme.typography.bodySmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (bankListenerDiagnostics.lastNotificationAtMillis > 0L) {
+                            Text(
+                                "Последнее уведомление: " + runCatching {
+                                    DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+                                        .withZone(java.time.ZoneId.systemDefault())
+                                        .format(java.time.Instant.ofEpochMilli(bankListenerDiagnostics.lastNotificationAtMillis))
+                                }.getOrDefault("—"),
+                                style=MaterialTheme.typography.bodySmall,
+                                color=MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        bankListenerDiagnostics.lastError?.let {
+                            Text("Последняя ошибка: $it", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.error)
+                        }
+                        OutlinedButton(
+                            onClick=onEnableBankNotificationAccess,
+                            modifier=Modifier.fillMaxWidth()
+                        ) {
+                            Text(if(bankNotificationAccessEnabled) "Открыть настройки доступа Android" else "Предоставить доступ к уведомлениям")
+                        }
+                        OutlinedButton(
+                            onClick=onRefreshBankImportStatus,
+                            modifier=Modifier.fillMaxWidth()
+                        ) { Text("Обновить состояние импорта") }
+                        OutlinedButton(
+                            onClick=onOpenBankNotificationQueue,
+                            enabled=pendingBankNotificationCount > 0 || bankListenerDiagnostics.eventsQueued > 0,
+                            modifier=Modifier.fillMaxWidth()
+                        ) { Text("Очередь проверки ($pendingBankNotificationCount)") }
+                        Text(
+                            "На этом этапе уведомления только распознаются и сохраняются в локальную очередь. Они не изменяют расходы, доходы и аналитику. Подтверждение пока означает только отметку о проверке.",
+                            style=MaterialTheme.typography.bodySmall,
+                            color=MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     "export" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Импорт и экспорт Excel",fontWeight=FontWeight.Bold)
