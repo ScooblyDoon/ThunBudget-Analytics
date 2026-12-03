@@ -61,16 +61,26 @@ class TBankNotificationParserTest {
         assertEquals("Покупки", event.category)
     }
 
-    @Test fun transactionDateUsesNotificationWhenTimestampWhenAvailable() {
-        val eventTimestamp = 1_796_201_990_000L
-        val event = TBankNotificationParser.parse(
-            input("Покупка Магнит 100 ₽").copy(postTimeMillis = eventTimestamp)
-        )!!
+    @Test fun eventTimestampPrefersNotificationWhenAndFallsBackToPostTime() {
+        val notificationWhen = java.time.Instant.parse("2026-12-03T00:30:00Z").toEpochMilli()
+        val postTime = java.time.Instant.parse("2026-12-03T00:31:00Z").toEpochMilli()
+        val resolved = TBankNotificationParser.eventTimestampMillis(notificationWhen, postTime)
 
-        assertEquals(eventTimestamp, event.observedAtMillis)
-        assertEquals("2026-12-03", eventTimestamp.let {
-            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.of("Asia/Krasnoyarsk")).toLocalDate().toString()
-        })
+        assertEquals(notificationWhen, resolved)
+        assertEquals(postTime, TBankNotificationParser.eventTimestampMillis(0L, postTime))
+        assertEquals(postTime, TBankNotificationParser.eventTimestampMillis(-1L, postTime))
+
+        val event = TBankNotificationParser.parse(
+            input("Покупка Магнит 100 ₽").copy(postTimeMillis = resolved)
+        )!!
+        assertEquals(notificationWhen, event.observedAtMillis)
+        assertEquals(
+            "2026-12-03",
+            java.time.Instant.ofEpochMilli(event.observedAtMillis)
+                .atZone(java.time.ZoneId.of("Asia/Krasnoyarsk"))
+                .toLocalDate()
+                .toString()
+        )
     }
 
     @Test fun unknownMerchantExpenseGoesToOther() {

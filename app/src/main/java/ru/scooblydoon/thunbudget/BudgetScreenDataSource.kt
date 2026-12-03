@@ -31,9 +31,9 @@ internal data class BudgetScreenDataSnapshot(
 )
 
 /**
- * The read contract used by the future asynchronous main-screen hydration path.
- * Implementations return the same DTO. Room provides a transactional snapshot;
- * the legacy SharedPreferences adapter preserves the existing read order.
+ * One read contract for the main screen before and after the verified Room cutover.
+ * Both implementations return the same DTO: SharedPreferences preserves legacy
+ * read order, while Room supplies a transactional domain snapshot.
  */
 internal fun interface BudgetScreenDataSource {
     suspend fun load(): BudgetScreenDataSnapshot
@@ -79,9 +79,10 @@ internal class SharedPreferencesBudgetScreenDataSource(
 }
 
 /**
- * Future Room source. The provider enforces the migration marker and settings
- * gate and runs the database read on Dispatchers.IO. It is not selected by the
- * production app until every write caller and the cutover/rollback path are ready.
+ * Room source selected after the verified startup cutover. The provider checks
+ * the migration marker and settings gate and performs the transactional read on
+ * Dispatchers.IO. The main data-source set supplies the same provider to all
+ * production Room write adapters.
  */
 internal class RoomBudgetScreenDataSource(
     private val provider: RoomBudgetRepositoryProvider

@@ -78,6 +78,14 @@ object TBankNotificationParser {
             .joinToString("\n")
             .takeIf { it.isNotBlank() }
 
+    /**
+     * Uses Notification.when as the transaction event time when present.
+     * StatusBarNotification.postTime is the fallback for notifications that
+     * do not carry a reliable event timestamp.
+     */
+    fun eventTimestampMillis(notificationWhenMillis: Long, postTimeMillis: Long): Long =
+        notificationWhenMillis.takeIf { it > 0L } ?: postTimeMillis
+
     fun notificationDeliveryKey(notificationKey: String?, postTimeMillis: Long): String? =
         notificationDeliveryKey(notificationKey, 0L, postTimeMillis)
 
@@ -87,7 +95,7 @@ object TBankNotificationParser {
         postTimeMillis: Long
     ): String? {
         val key = notificationKey?.takeIf { it.isNotBlank() } ?: return null
-        val eventTime = notificationWhenMillis.takeIf { it > 0L } ?: postTimeMillis
+        val eventTime = eventTimestampMillis(notificationWhenMillis, postTimeMillis)
         return "$key@$eventTime"
     }
 

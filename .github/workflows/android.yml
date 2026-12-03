@@ -35,10 +35,16 @@ jobs:
         with:
           gradle-version: "8.13"
       - name: Run unit tests
+        id: unit_tests
+        continue-on-error: true
         run: gradle :app:testDebugUnitTest
       - name: Compile Room SQLite instrumentation tests
+        id: room_compile
+        continue-on-error: true
         run: gradle :app:compileDebugAndroidTestKotlin
       - name: Validate generated Room schema structure
+        id: room_schema
+        continue-on-error: true
         run: |
           SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json"
           test -s "$SCHEMA"
@@ -74,7 +80,9 @@ jobs:
       # One-time recovery path: only a commit explicitly marked for schema refresh may
       # commit the exact generated KSP file. Normal pushes never rewrite schema baselines.
       - name: Commit exact KSP-generated Room schema baseline
-        if: contains(github.event.head_commit.message || '', '[refresh-room-schema]')
+        id: commit_room_schema
+        if: contains(github.event.head_commit.message || '', '[refresh-room-schema]') && steps.room_schema.outcome == 'success'
+        continue-on-error: true
         run: |
           SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json"
           git config user.name "github-actions[bot]"
@@ -87,6 +95,8 @@ jobs:
           git commit -m "room: commit exact KSP-generated schema baseline [skip ci]"
           git push origin "HEAD:${GITHUB_REF_NAME}"
       - name: Verify committed Room schema export
+        id: verify_room_schema
+        continue-on-error: true
         run: |
           SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json"
           python3 - <<'PY'
@@ -115,6 +125,9 @@ jobs:
             echo "ANDROID_I_WANT_MY_TCG=yes" >> "$GITHUB_ENV"
           fi
       - name: Run Room SQLite instrumentation tests on AOSP emulator
+        id: room_instrumentation
+        if: steps.room_compile.outcome == 'success'
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -150,6 +163,47 @@ jobs:
             app/schemas/**
           if-no-files-found: warn
           retention-days: 7
+      # Keep diagnostics independent: a unit-test failure must not hide
+      # Room compile/schema/emulator failures from the same commit.
+      - name: Enforce verification gates before release signing
+        if: always()
+        env:
+          UNIT_TEST_OUTCOME: ${{ steps.unit_tests.outcome }}
+          ROOM_COMPILE_OUTCOME: ${{ steps.room_compile.outcome }}
+          ROOM_SCHEMA_OUTCOME: ${{ steps.room_schema.outcome }}
+          ROOM_SCHEMA_VERIFY_OUTCOME: ${{ steps.verify_room_schema.outcome }}
+          ROOM_INSTRUMENTATION_OUTCOME: ${{ steps.room_instrumentation.outcome }}
+        run: |
+          failed=0
+          require_success() {
+            label="$1"
+            outcome="${2:-missing}"
+            if [ "$outcome" != "success" ]; then
+              echo "::error::$label did not pass (outcome: $outcome)"
+              failed=1
+            fi
+          }
+          require_success "Unit tests" "$UNIT_TEST_OUTCOME"
+          require_success "Room instrumentation compilation" "$ROOM_COMPILE_OUTCOME"
+          require_success "Generated Room schema validation" "$ROOM_SCHEMA_OUTCOME"
+          require_success "Committed Room schema verification" "$ROOM_SCHEMA_VERIFY_OUTCOME"
+          if [ "$ROOM_COMPILE_OUTCOME" = "success" ]; then
+            require_success "Room SQLite instrumentation tests" "$ROOM_INSTRUMENTATION_OUTCOME"
+          else
+            echo "::error::Room SQLite instrumentation tests were not run because compilation failed."
+            failed=1
+          fi
+          {
+            echo "### Verification results"
+            echo "| Gate | Outcome |"
+            echo "|---|---|"
+            echo "| Unit tests | $UNIT_TEST_OUTCOME |"
+            echo "| Room instrumentation compile | $ROOM_COMPILE_OUTCOME |"
+            echo "| Room schema validation | $ROOM_SCHEMA_OUTCOME |"
+            echo "| Room schema export match | $ROOM_SCHEMA_VERIFY_OUTCOME |"
+            echo "| Room emulator tests | $ROOM_INSTRUMENTATION_OUTCOME |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
       # Room instrumentation verifies SQLite migration/repository behavior and the
       # existing light/dark dialog regression tests. All of these tests are included
       # by connectedDebugAndroidTest and their reports/logcat are retained on failure.
