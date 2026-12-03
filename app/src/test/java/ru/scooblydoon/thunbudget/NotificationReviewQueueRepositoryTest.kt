@@ -169,8 +169,8 @@ class NotificationReviewQueueRepositoryTest {
 
         val legacyFields = listOf(
             "old-confirmed", packageName, "old-notification-key", null,
-            "TRANSFER_OUT", "EXPENSE", "1000", "RUB", null, "Другое",
-            "1796200980000", "0.65", "AMBIGUOUS_AMOUNT",
+            "TRANSFER_OUT", "REVIEW", null, "RUB", null, "Другое",
+            "1796200980000", "0.45", "AMBIGUOUS_AMOUNT",
             "Перевод на 10 ₽, счёт RUB. Марк П. Баланс 9 426,47 ₽",
             "CONFIRMED", null, null, null, null, "1796200985000",
             "tbank:$packageName:old-notification-key", "false"
@@ -183,8 +183,24 @@ class NotificationReviewQueueRepositoryTest {
 
         assertEquals("old-confirmed", item.id)
         assertEquals(NotificationQueueStatus.CONFIRMED, item.status)
-        assertEquals(1_000L, item.effectiveAmountKopecks)
+        assertNull(item.effectiveAmountKopecks)
         assertNull(item.effectiveMerchant)
+
+        val reparsed = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = packageName,
+                title = "Т-Банк",
+                text = item.sourcePayload,
+                postTimeMillis = item.observedAtMillis,
+                notificationKey = item.notificationKey
+            )
+        )!!
+        assertTrue(queue.reconcileParsedCandidate(item.id, reparsed))
+        val enriched = queue.loadActionable().single()
+        assertEquals(1_000L, enriched.effectiveAmountKopecks)
+        assertEquals("EXPENSE", enriched.effectiveFlow)
+        assertEquals(NotificationQueueStatus.CONFIRMED, enriched.status)
+
         assertTrue(queue.markImported(item.id, "expense-legacy-1", 1_796_201_990_000L))
         assertEquals(NotificationQueueStatus.IMPORTED, queue.loadAll().single().status)
         assertTrue(queue.loadActionable().isEmpty())

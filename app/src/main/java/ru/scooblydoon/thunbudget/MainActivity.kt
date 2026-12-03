@@ -2510,8 +2510,11 @@ private fun ThunBudgetApp() {
                 (
                     item.effectiveAmountKopecks == null ||
                     item.effectiveFlow == TBankNotificationParser.Flow.REVIEW.name ||
-                    item.effectiveCategory.isNullOrBlank() ||
-                    item.effectiveCategory.equals("Другое", ignoreCase = true)
+                    (
+                        item.effectiveFlow == TBankNotificationParser.Flow.EXPENSE.name &&
+                            (item.effectiveCategory.isNullOrBlank() ||
+                                item.effectiveCategory.equals("Другое", ignoreCase = true))
+                    )
                 )
         }
         if (candidates.isEmpty()) {
