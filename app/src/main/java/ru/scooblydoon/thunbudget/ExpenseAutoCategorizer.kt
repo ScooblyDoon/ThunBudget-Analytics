@@ -3,10 +3,13 @@ package ru.scooblydoon.thunbudget
 enum class CategorySuggestionSource { USER_RULE, BUILT_IN }
 enum class CategorySuggestionConfidence { HIGH }
 
+enum class UserCategoryRuleOrigin { MANUAL, HISTORY }
+
 data class UserCategoryKeywordRule(
     val categoryName: String,
     val keywords: List<String>,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val origin: UserCategoryRuleOrigin = UserCategoryRuleOrigin.MANUAL
 )
 
 data class AutoCategorySuggestion(
@@ -108,7 +111,11 @@ object ExpenseAutoCategorizer {
                     .map { keyword -> rule to keyword }
             }
             .filter { (_, keyword) -> containsPhrase(normalizedDescription, normalize(keyword)) }
-            .maxByOrNull { (_, keyword) -> normalize(keyword).length }
+            .maxWithOrNull(
+                compareBy<Pair<UserCategoryKeywordRule, String>> { (rule, _) ->
+                    if (rule.origin == UserCategoryRuleOrigin.MANUAL) 1 else 0
+                }.thenBy { (_, keyword) -> normalize(keyword).length }
+            )
 
         if (custom != null) {
             return AutoCategorySuggestion(
