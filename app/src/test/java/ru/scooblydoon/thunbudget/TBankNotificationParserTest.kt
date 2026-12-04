@@ -218,6 +218,24 @@ class TBankNotificationParserTest {
         )
     }
 
+    @Test fun parsesSberOutgoingTransferToInoBankAndIgnoresCardBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "− 2 ₽ Ино Банк\n40,81 ₽ ••8551",
+                title = "СберБанк",
+                key = "sber-outgoing-ino-2"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(200L, event.amountKopecks)
+        assertEquals(
+            "bank:ru.sberbankmobile:sber-outgoing-ino-2",
+            event.safeDeduplicationKey
+        )
+    }
+
     @Test fun parsesSberOutgoingTransferToAlfaBankAndIgnoresCardBalance() {
         val event = TBankNotificationParser.parse(
             input(
@@ -592,19 +610,19 @@ class TBankNotificationParserTest {
         assertEquals(500_000L, event.amountKopecks)
     }
 
-    @Test fun notificationDeliveryKeyPrefersStableNotificationWhenTime() {
-        val firstPost = TBankNotificationParser.notificationDeliveryKey(
+    @Test fun notificationDeliveryKeyUsesPostTimeForReusedNotificationSlot() {
+        val firstDelivery = TBankNotificationParser.notificationDeliveryKey(
             "bank|slot", 1_700_000_000_000L, 1_700_000_000_100L
         )
-        val sameNotificationUpdated = TBankNotificationParser.notificationDeliveryKey(
+        val duplicateCallback = TBankNotificationParser.notificationDeliveryKey(
+            "bank|slot", 1_700_000_000_000L, 1_700_000_000_100L
+        )
+        val updatedNotificationSameWhen = TBankNotificationParser.notificationDeliveryKey(
             "bank|slot", 1_700_000_000_000L, 1_700_000_000_500L
         )
-        val laterTransaction = TBankNotificationParser.notificationDeliveryKey(
-            "bank|slot", 1_700_000_001_000L, 1_700_000_001_000L
-        )
 
-        assertEquals(firstPost, sameNotificationUpdated)
-        assertNotEquals(firstPost, laterTransaction)
+        assertEquals(firstDelivery, duplicateCallback)
+        assertNotEquals(firstDelivery, updatedNotificationSameWhen)
     }
 
     @Test fun outgoingTransferToAnotherPersonIsOtherExpense() {

@@ -104,8 +104,13 @@ object TBankNotificationParser {
         postTimeMillis: Long
     ): String? {
         val key = notificationKey?.takeIf { it.isNotBlank() } ?: return null
-        val eventTime = eventTimestampMillis(notificationWhenMillis, postTimeMillis)
-        return "$key@$eventTime"
+        // Notification.when can stay unchanged when a bank reuses and updates
+        // one notification slot. postTime identifies this Android delivery/update.
+        // Keep Notification.when only as a fallback for synthetic/legacy inputs.
+        val deliveryTime = postTimeMillis.takeIf { it > 0L }
+            ?: notificationWhenMillis.takeIf { it > 0L }
+            ?: return null
+        return "$key@$deliveryTime"
     }
 
     fun parse(input: Input): ParsedEvent? {

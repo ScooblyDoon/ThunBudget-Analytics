@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
     (flags and Notification.FLAG_GROUP_SUMMARY) != 0
@@ -84,6 +85,19 @@ private data class ActiveGroupNotificationSnapshot(
     val sourceApplicationLabel: String?
 )
 
+private data class IncomingNotificationSnapshot(
+    val packageName: String,
+    val sourceApplicationLabel: String?,
+    val payload: BankNotificationTextPayload,
+    val postTimeMillis: Long,
+    val notificationWhenMillis: Long,
+    val hasNotificationGroup: Boolean,
+    val activeGroupSiblings: List<ActiveGroupNotificationSnapshot>,
+    val eventTimestampMillis: Long,
+    val deliveryKey: String?,
+    val parserTitle: String?
+)
+
 /**
  * Universal local listener for transaction notifications from any app package.
  * It only creates review candidates and never writes to the income or expense ledger.
@@ -105,6 +119,18 @@ class TBankNotificationListenerService : NotificationListenerService() {
 
     private companion object {
         const val HISTORY_REFRESH_INTERVAL_MILLIS = 60_000L
+        const val ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS = 48L * 60L * 60L * 1_000L
+
+        @Volatile
+        private var connectedListener: TBankNotificationListenerService? = null
+
+        /**
+         * Re-scan notifications still visible in Android's notification shade.
+         * The callback runs on the main thread after every current item has been
+         * processed and committed (or safely rejected) by the local pipeline.
+         */
+        internal fun requestActiveNotificationScan(onCompleted: (() -> Unit)? = null): Boolean =
+            connectedListener?.scanActiveNotifications(onCompleted) ?: false
     }
 
     private val queueRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -113,18 +139,25 @@ class TBankNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connectedListener = this
         NotificationListenerDiagnosticsStore.onConnected(applicationContext)
         serviceScope.launch {
             refreshHistoricalCategoryRulesBestEffort()
         }
+        // Android explicitly allows getActiveNotifications() after this callback.
+        // Re-process recent visible alerts to recover notifications posted while
+        // the listener process was unbound or the application was restarting.
+        scanActiveNotifications()
     }
 
     override fun onListenerDisconnected() {
+        if (connectedListener === this) connectedListener = null
         NotificationListenerDiagnosticsStore.onDisconnected(applicationContext)
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
+        if (connectedListener === this) connectedListener = null
         NotificationListenerDiagnosticsStore.onDisconnected(applicationContext)
         serviceScope.cancel()
         super.onDestroy()
@@ -163,188 +196,226 @@ class TBankNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        // Read Notification extras while the callback is active; pass only immutable
-        // strings and scalar metadata to the IO coroutine.
-        val notification = sbn.notification
-        val payload = BankNotificationTextExtractor.extract(notification)
-        val packageName = sbn.packageName
-        val sourceApplicationLabel = runCatching {
-            packageManager.getApplicationLabel(
-                packageManager.getApplicationInfo(packageName, 0)
-            ).toString()
-        }.getOrNull()
-        val postedAt = sbn.postTime
-        val notificationWhen = notification.`when`
-        val hasNotificationGroup = !sbn.groupKey.isNullOrBlank()
-
-        // Snapshot every sibling (summary and child) before leaving the Android
-        // callback. We only suppress this callback later if an equivalent sibling
-        // has already been committed to the local review queue.
-        val activeGroupSiblings = if (hasNotificationGroup) {
-            runCatching {
-                activeNotifications.orEmpty()
-                    .filter { active ->
-                        active.key != sbn.key &&
-                            active.packageName == packageName &&
-                            active.groupKey == sbn.groupKey
-                    }
-                    .map { active ->
-                        ActiveGroupNotificationSnapshot(
-                            packageName = active.packageName,
-                            payload = BankNotificationTextExtractor.extract(active.notification),
-                            notificationKey = active.key,
-                            notificationWhenMillis = active.notification.`when`,
-                            postTimeMillis = active.postTime,
-                            sourceApplicationLabel = runCatching {
-                                packageManager.getApplicationLabel(
-                                    packageManager.getApplicationInfo(active.packageName, 0)
-                                ).toString()
-                            }.getOrNull()
-                        )
-                    }
-            }.getOrDefault(emptyList())
+        val active = if (!sbn.groupKey.isNullOrBlank()) {
+            runCatching { activeNotifications.orEmpty().toList() }.getOrDefault(emptyList())
         } else {
-            emptyList()
+            listOf(sbn)
         }
+        val snapshot = captureNotificationSnapshot(sbn, active)
+        serviceScope.launch { processNotification(snapshot) }
+    }
 
-        val eventTimestampMillis = TBankNotificationParser.eventTimestampMillis(notificationWhen, postedAt)
-        val deliveryKey = TBankNotificationParser.notificationDeliveryKey(
-            sbn.key, notificationWhen, postedAt
-        )
-        val parserTitle = TBankNotificationParser.combineNotificationTitles(
-            payload.title, payload.bigTitle
-        )
+    private fun scanActiveNotifications(onCompleted: (() -> Unit)? = null): Boolean {
+        val now = System.currentTimeMillis()
+        val cutoff = now - ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS
+        val active = runCatching { activeNotifications.orEmpty().toList() }.getOrNull()
+            ?: return false
+        val recent = active.filter { it.postTime >= cutoff }
+        val snapshots = recent.map { sbn -> captureNotificationSnapshot(sbn, active) }
 
         serviceScope.launch {
             try {
-                NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
-
-                // Track observed app packages locally so the user can choose sources.
-                // Default mode accepts all apps; selected-only mode applies an explicit allowlist.
-                val sourceSettings = BankNotificationSourceSettingsStore(applicationContext)
-                sourceSettings.recordSeenSource(packageName, postedAt)
-                if (!sourceSettings.isSourceEnabled(packageName)) {
-                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                    return@launch
+                snapshots.forEach { processNotification(it) }
+            } finally {
+                withContext(Dispatchers.Main.immediate) {
+                    onCompleted?.invoke()
                 }
+            }
+        }
+        return true
+    }
 
-                if (!payload.hasContent) {
-                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                    return@launch
+    private fun captureNotificationSnapshot(
+        sbn: StatusBarNotification,
+        activeNotificationsSnapshot: List<StatusBarNotification>
+    ): IncomingNotificationSnapshot {
+        val notification = sbn.notification
+        val payload = BankNotificationTextExtractor.extract(notification)
+        val packageName = sbn.packageName
+        val sourceApplicationLabel = applicationLabel(packageName)
+        val postedAt = sbn.postTime
+        val notificationWhen = notification.`when`
+        val hasNotificationGroup = !sbn.groupKey.isNullOrBlank()
+        val siblings = if (hasNotificationGroup) {
+            activeNotificationsSnapshot
+                .filter { active ->
+                    active.key != sbn.key &&
+                        active.packageName == packageName &&
+                        active.groupKey == sbn.groupKey
                 }
-
-                refreshHistoricalCategoryRulesBestEffort()
-
-                val merchantRules = MerchantCategoryRuleStore(applicationContext)
-                val builtInCategories = listOf(
-                    "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
-                    "Покупки", "Здоровье", "Накопления", "Другое"
-                )
-                val learnedRules = merchantRules.load()
-                val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
-                TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(applicationContext))
-
-                val parsed = TBankNotificationParser.parse(
-                    TBankNotificationParser.Input(
-                        packageName = packageName,
-                        title = parserTitle,
-                        text = payload.text,
-                        bigText = payload.bigText,
-                        postTimeMillis = eventTimestampMillis,
-                        notificationKey = deliveryKey,
-                        availableCategories = availableCategoryNames,
-                        userCategoryRules = learnedRules,
-                        sourceApplicationLabel = sourceApplicationLabel
+                .map { active ->
+                    ActiveGroupNotificationSnapshot(
+                        packageName = active.packageName,
+                        payload = BankNotificationTextExtractor.extract(active.notification),
+                        notificationKey = active.key,
+                        notificationWhenMillis = active.notification.`when`,
+                        postTimeMillis = active.postTime,
+                        sourceApplicationLabel = applicationLabel(active.packageName)
                     )
+                }
+        } else {
+            emptyList()
+        }
+        val eventTimestamp = TBankNotificationParser.eventTimestampMillis(notificationWhen, postedAt)
+        val deliveryKey = TBankNotificationParser.notificationDeliveryKey(
+            sbn.key, notificationWhen, postedAt
+        )
+        return IncomingNotificationSnapshot(
+            packageName = packageName,
+            sourceApplicationLabel = sourceApplicationLabel,
+            payload = payload,
+            postTimeMillis = postedAt,
+            notificationWhenMillis = notificationWhen,
+            hasNotificationGroup = hasNotificationGroup,
+            activeGroupSiblings = siblings,
+            eventTimestampMillis = eventTimestamp,
+            deliveryKey = deliveryKey,
+            parserTitle = TBankNotificationParser.combineNotificationTitles(
+                payload.title, payload.bigTitle
+            )
+        )
+    }
+
+    private fun applicationLabel(packageName: String): String? = runCatching {
+        packageManager.getApplicationLabel(
+            packageManager.getApplicationInfo(packageName, 0)
+        ).toString()
+    }.getOrNull()
+
+    private suspend fun processNotification(snapshot: IncomingNotificationSnapshot) {
+        val packageName = snapshot.packageName
+        val payload = snapshot.payload
+        val postedAt = snapshot.postTimeMillis
+        val deliveryKey = snapshot.deliveryKey
+        val parserTitle = snapshot.parserTitle
+        val activeGroupSiblings = snapshot.activeGroupSiblings
+        try {
+            NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
+
+            // Track observed app packages locally so the user can choose sources.
+            // Default mode accepts all apps; selected-only mode applies an explicit allowlist.
+            val sourceSettings = BankNotificationSourceSettingsStore(applicationContext)
+            sourceSettings.recordSeenSource(packageName, postedAt)
+            if (!sourceSettings.isSourceEnabled(packageName)) {
+                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                return
+            }
+
+            if (!payload.hasContent) {
+                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                return
+            }
+
+            refreshHistoricalCategoryRulesBestEffort()
+
+            val merchantRules = MerchantCategoryRuleStore(applicationContext)
+            val builtInCategories = listOf(
+                "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
+                "Покупки", "Здоровье", "Накопления", "Другое"
+            )
+            val learnedRules = merchantRules.load()
+            val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
+            TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(applicationContext))
+
+            val parsed = TBankNotificationParser.parse(
+                TBankNotificationParser.Input(
+                    packageName = packageName,
+                    title = parserTitle,
+                    text = payload.text,
+                    bigText = payload.bigText,
+                    postTimeMillis = snapshot.eventTimestampMillis,
+                    notificationKey = deliveryKey,
+                    availableCategories = availableCategoryNames,
+                    userCategoryRules = learnedRules,
+                    sourceApplicationLabel = snapshot.sourceApplicationLabel
                 )
-                val activeGroupSiblingEvents = activeGroupSiblings.map { sibling ->
-                    val siblingTimestamp = TBankNotificationParser.eventTimestampMillis(
+            )
+            val activeGroupSiblingEvents = activeGroupSiblings.map { sibling ->
+                val siblingTimestamp = TBankNotificationParser.eventTimestampMillis(
+                    sibling.notificationWhenMillis,
+                    sibling.postTimeMillis
+                )
+                val siblingInput = TBankNotificationParser.Input(
+                    packageName = sibling.packageName,
+                    title = TBankNotificationParser.combineNotificationTitles(
+                        sibling.payload.title,
+                        sibling.payload.bigTitle
+                    ),
+                    text = sibling.payload.text,
+                    bigText = sibling.payload.bigText,
+                    postTimeMillis = siblingTimestamp,
+                    notificationKey = TBankNotificationParser.notificationDeliveryKey(
+                        sibling.notificationKey,
                         sibling.notificationWhenMillis,
                         sibling.postTimeMillis
-                    )
-                    val siblingInput = TBankNotificationParser.Input(
-                        packageName = sibling.packageName,
-                        title = TBankNotificationParser.combineNotificationTitles(
-                            sibling.payload.title,
-                            sibling.payload.bigTitle
-                        ),
-                        text = sibling.payload.text,
-                        bigText = sibling.payload.bigText,
-                        postTimeMillis = siblingTimestamp,
-                        notificationKey = TBankNotificationParser.notificationDeliveryKey(
+                    ),
+                    availableCategories = availableCategoryNames,
+                    userCategoryRules = learnedRules,
+                    sourceApplicationLabel = sibling.sourceApplicationLabel
+                )
+                TBankNotificationParser.parse(siblingInput)
+            }
+
+            val redactedPayload = NotificationPayloadRedactor.redact(
+                payload.redactedSourceText()
+            )
+            var wasIgnoredAsGroupedDuplicate = false
+            val enqueueResult = groupedQueueMutex.withLock {
+                val queuedSiblingKeys = queueRepository.loadAll()
+                    .asSequence()
+                    .filter { it.sourcePackage == packageName }
+                    .mapNotNull { it.notificationKey }
+                    .toSet()
+                val currentPayloadIdentity =
+                    normalizeGroupedNotificationPayload(payload.redactedSourceText())
+                val identicalPayloadSiblingKeys = activeGroupSiblings
+                    .filter { sibling ->
+                        normalizeGroupedNotificationPayload(
+                            sibling.payload.redactedSourceText()
+                        ) == currentPayloadIdentity
+                    }
+                    .mapNotNull { sibling ->
+                        TBankNotificationParser.notificationDeliveryKey(
                             sibling.notificationKey,
                             sibling.notificationWhenMillis,
                             sibling.postTimeMillis
-                        ),
-                        availableCategories = availableCategoryNames,
-                        userCategoryRules = learnedRules,
-                        sourceApplicationLabel = sibling.sourceApplicationLabel
-                    )
-                    TBankNotificationParser.parse(siblingInput)
-                }
-
-                val redactedPayload = NotificationPayloadRedactor.redact(
-                    payload.redactedSourceText()
-                )
-                var wasIgnoredAsGroupedDuplicate = false
-                val enqueueResult = groupedQueueMutex.withLock {
-                    val queuedSiblingKeys = queueRepository.loadAll()
-                        .asSequence()
-                        .filter { it.sourcePackage == packageName }
-                        .mapNotNull { it.notificationKey }
-                        .toSet()
-                    val currentPayloadIdentity =
-                        normalizeGroupedNotificationPayload(payload.redactedSourceText())
-                    val identicalPayloadSiblingKeys = activeGroupSiblings
-                        .filter { sibling ->
-                            normalizeGroupedNotificationPayload(
-                                sibling.payload.redactedSourceText()
-                            ) == currentPayloadIdentity
-                        }
-                        .mapNotNull { sibling ->
-                            TBankNotificationParser.notificationDeliveryKey(
-                                sibling.notificationKey,
-                                sibling.notificationWhenMillis,
-                                sibling.postTimeMillis
-                            )
-                        }
-                        .toSet()
-                    if (shouldIgnoreGroupedNotification(
-                            hasNotificationGroup,
-                            parsed,
-                            activeGroupSiblingEvents,
-                            queuedSiblingKeys,
-                            identicalPayloadSiblingKeys
                         )
-                    ) {
-                        wasIgnoredAsGroupedDuplicate = true
-                        null
-                    } else if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
-                        null
-                    } else {
-                        queueRepository.enqueue(parsed, packageName, redactedPayload)
                     }
+                    .toSet()
+                if (shouldIgnoreGroupedNotification(
+                        snapshot.hasNotificationGroup,
+                        parsed,
+                        activeGroupSiblingEvents,
+                        queuedSiblingKeys,
+                        identicalPayloadSiblingKeys
+                    )
+                ) {
+                    wasIgnoredAsGroupedDuplicate = true
+                    null
+                } else if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
+                    null
+                } else {
+                    queueRepository.enqueue(parsed, packageName, redactedPayload)
                 }
-
-                if (wasIgnoredAsGroupedDuplicate || enqueueResult == null) {
-                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                    return@launch
-                }
-                when (enqueueResult) {
-                    NotificationQueueEnqueueResult.INSERTED ->
-                        NotificationListenerDiagnosticsStore.onQueued(applicationContext)
-                    NotificationQueueEnqueueResult.ALREADY_QUEUED,
-                    NotificationQueueEnqueueResult.ALREADY_REVIEWED ->
-                        NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                NotificationListenerDiagnosticsStore.onError(
-                    applicationContext,
-                    error
-                )
             }
+
+            if (wasIgnoredAsGroupedDuplicate || enqueueResult == null) {
+                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                return
+            }
+            when (enqueueResult) {
+                NotificationQueueEnqueueResult.INSERTED ->
+                    NotificationListenerDiagnosticsStore.onQueued(applicationContext)
+                NotificationQueueEnqueueResult.ALREADY_QUEUED,
+                NotificationQueueEnqueueResult.ALREADY_REVIEWED ->
+                    NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            NotificationListenerDiagnosticsStore.onError(
+                applicationContext,
+                error
+            )
         }
-    }
-}
+    }}

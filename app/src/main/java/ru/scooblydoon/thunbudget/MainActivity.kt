@@ -2582,8 +2582,15 @@ private fun ThunBudgetApp() {
         }
     }
 
-    fun reparseLegacyBankNotifications() {
+    fun reparseLegacyBankNotifications(scanActiveNotifications: Boolean = true) {
         if (bankReparsing) return
+        if (scanActiveNotifications) {
+            val scanRequested = TBankNotificationListenerService.requestActiveNotificationScan {
+                refreshBankImportStatus()
+                reparseLegacyBankNotifications(scanActiveNotifications = false)
+            }
+            if (scanRequested) return
+        }
         val candidates = notificationQueueRepository.loadActionable().filter { item ->
             val amountNeedsRecognition =
                 item.effectiveAmountKopecks == null && !item.amountWasCleared &&
