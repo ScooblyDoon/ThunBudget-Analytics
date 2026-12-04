@@ -18,9 +18,29 @@ class TBankNotificationParserTest {
         assertTrue(isTBankGroupSummaryNotification(summaryFlag))
         assertFalse(isTBankGroupSummaryNotification(0))
         assertFalse(isTBankGroupSummaryNotification(android.app.Notification.FLAG_AUTO_CANCEL))
-        assertTrue(shouldIgnoreGroupSummaryNotification(summaryFlag, hasActiveGroupChildren = true))
-        assertFalse(shouldIgnoreGroupSummaryNotification(summaryFlag, hasActiveGroupChildren = false))
+        assertTrue(shouldIgnoreGroupSummaryNotification(summaryFlag, hasParseableActiveGroupChildren = true))
+        assertFalse(shouldIgnoreGroupSummaryNotification(summaryFlag, hasParseableActiveGroupChildren = false))
         assertFalse(shouldIgnoreGroupSummaryNotification(0, hasActiveGroupChildren = true))
+    }
+
+    @Test fun groupSummaryIsSuppressedOnlyWhenChildContainsAParsedAmountAndDirection() {
+        val transaction = TBankNotificationParser.parse(
+            input("− 1 ₽ Т-Банк", title = "Исходящий перевод")
+                .copy(packageName = "ru.sberbankmobile")
+        )
+        val balance = TBankNotificationParser.parse(
+            input("Баланс карты 1 000 ₽", title = "СберБанк")
+                .copy(packageName = "ru.sberbankmobile")
+        )
+        val unrelated = TBankNotificationParser.parse(
+            input("Ваш заказ доставлен", title = "СберБанк")
+                .copy(packageName = "ru.sberbankmobile")
+        )
+
+        assertTrue(isParseableBankNotificationCandidate(transaction))
+        assertFalse(isParseableBankNotificationCandidate(balance))
+        assertFalse(isParseableBankNotificationCandidate(unrelated))
+        assertFalse(isParseableBankNotificationCandidate(null))
     }
 
     @Test fun parsesTransactionFromAnotherBankPackage() {
@@ -48,6 +68,30 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
         assertEquals(1_300L, event.amountKopecks)
         assertEquals("bank:ru.sberbankmobile:sber-sbp-in-13", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesSberOutgoingTransferWhenSignedAmountIsInMessageBody() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "− 1 ₽ Т-Банк\n0,81 ₽ ••8551",
+                title = "СберБанк",
+                key = "sber-outgoing-body-only"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(100L, event.amountKopecks)
+        assertEquals("Другое", event.category)
+    }
+
+    @Test fun sberBareNegativeAmountWithoutCounterpartyDoesNotGuessExpense() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input("− 1 ₽", title = "СберБанк")
+                    .copy(packageName = "ru.sberbankmobile")
+            )
+        )
     }
 
     @Test fun parsesSberNegativeTransferToTBankFromSignedTitleAndSeparateBalanceLine() {

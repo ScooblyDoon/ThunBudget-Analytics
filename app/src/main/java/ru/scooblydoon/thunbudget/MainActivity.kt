@@ -7126,43 +7126,19 @@ private fun SettingsDialog(
                         Text("Импорт банковских операций", fontWeight=FontWeight.Bold)
                         BankNotificationSourcesSettingsSection()
                         Text(
-                            when {
-                                !bankNotificationAccessEnabled -> "Специальный доступ Android пока не предоставлен."
-                                bankListenerDiagnostics.listenerConnected -> "Сервис получения уведомлений подключён."
-                                else -> "Доступ предоставлен. Ожидаем подключения сервиса Android."
-                            },
-                            style=MaterialTheme.typography.bodySmall,
-                            color=if(bankNotificationAccessEnabled && bankListenerDiagnostics.listenerConnected)
-                                MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "Listener: ${bankListenerDiagnostics.notificationsReceived} вызовов · ${bankListenerDiagnostics.uniqueNotifications} новых ключей уведомлений · Добавлено в очередь всего: ${bankListenerDiagnostics.eventsQueued}",
-                            style=MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            "Пропущено: ${bankListenerDiagnostics.ignoredNotifications} · Повторы: ${bankListenerDiagnostics.duplicateNotifications}",
-                            style=MaterialTheme.typography.bodySmall,
-                            color=MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
                             "Ожидают добавления: $pendingBankNotificationCount",
-                            style=MaterialTheme.typography.bodySmall,
-                            color=MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (bankListenerDiagnostics.lastNotificationAtMillis > 0L) {
-                            Text(
-                                "Последнее уведомление: " + runCatching {
-                                    DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
-                                        .withZone(java.time.ZoneId.systemDefault())
-                                        .format(java.time.Instant.ofEpochMilli(bankListenerDiagnostics.lastNotificationAtMillis))
-                                }.getOrDefault("—"),
-                                style=MaterialTheme.typography.bodySmall,
-                                color=MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        bankListenerDiagnostics.lastError?.let {
-                            Text("Последняя ошибка: $it", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.error)
-                        }
+                        Text(
+                            "Последнее уведомление: " + runCatching {
+                                DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+                                    .withZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.Instant.ofEpochMilli(bankListenerDiagnostics.lastNotificationAtMillis))
+                            }.getOrDefault("—"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         OutlinedButton(
                             onClick=onEnableBankNotificationAccess,
                             modifier=Modifier.fillMaxWidth()
@@ -7181,11 +7157,6 @@ private fun SettingsDialog(
                                 "Открыть историю ($pendingBankNotificationCount)"
                                 else "Открыть историю операций")
                         }
-                        Text(
-                            "Проверка, редактирование и добавление банковских операций теперь находятся в разделе «История». До нажатия «Добавить в историю» уведомление не меняет расходы, доходы и аналитику.",
-                            style=MaterialTheme.typography.bodySmall,
-                            color=MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                     "export" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Импорт и экспорт Excel",fontWeight=FontWeight.Bold)
