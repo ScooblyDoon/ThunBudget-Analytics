@@ -67,6 +67,34 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun sberAdapterRecognizesUnknownBankBrandAfterSignedNegativeAmount() {
+        val prepared = SberBankNotificationSourceAdapter.prepare(
+            TBankNotificationParser.Input(
+                packageName = "com.vendor.securebank.wrapper",
+                title = "СберБанк",
+                text = "− 3 ₽ Альфа-Банк\n45,81 ₽ ••8551",
+                postTimeMillis = 1L
+            )
+        )
+
+        assertTrue(prepared.title.orEmpty().contains("Исходящий перевод"))
+    }
+
+    @Test
+    fun sberAdapterDoesNotInferCounterpartyFromBareNegativeAmount() {
+        val prepared = SberBankNotificationSourceAdapter.prepare(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = "СберБанк",
+                text = "− 3 ₽\n45,81 ₽ ••8551",
+                postTimeMillis = 1L
+            )
+        )
+
+        assertFalse(prepared.title.orEmpty().contains("Исходящий перевод"))
+    }
+
+    @Test
     fun sberApplicationLabelSelectsSberAdapterWhenPackageNameIsVendorWrapped() {
         assertSame(
             SberBankNotificationSourceAdapter,

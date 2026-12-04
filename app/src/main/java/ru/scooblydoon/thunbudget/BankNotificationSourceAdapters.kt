@@ -62,9 +62,22 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         val hasSignedNegativeAmount = Regex(
             """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
-        val hasNamedCounterparty = Regex(
-            """(?iu)(?:т[\s‐‑‒–—-]?банк|тинькофф|перевод|получател|кому\s*:)"""
-        ).containsMatchIn(raw)
+        // Sber's counterparty is not always T-Bank/Tinkoff. Some pushes use
+        // a bank brand directly after the signed amount, e.g. "− 3 ₽ Альфа-Банк".
+        // Recognize a bank marker on that same amount line instead of maintaining
+        // a brittle allowlist of every Russian bank brand.
+        val signedAmountCounterparty = Regex(
+            """(?imu)^\s*[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)\s+([^\r\n]{2,64})\s*$"""
+        ).find(raw)?.groupValues?.getOrNull(1)?.trim()
+        val hasBankBrandAfterSignedAmount = signedAmountCounterparty?.let { counterparty ->
+            Regex("""(?iu)(?:\bбанк\b|\bbank\b|\bвтб\b|тинькофф)""")
+                .containsMatchIn(counterparty)
+        } == true
+        val hasNamedCounterparty =
+            hasBankBrandAfterSignedAmount ||
+                Regex(
+                    """(?iu)(?:т[\s‐‑‒–—-]?банк|тинькофф|перевод|получател|кому\s*:)"""
+                ).containsMatchIn(raw)
         val alreadyHasDirection = Regex(
             """(?iu)(?:исходящ[а-яё]*\s+перевод|перевод\s+с\s+карт)"""
         ).containsMatchIn(raw)

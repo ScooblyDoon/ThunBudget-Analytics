@@ -218,6 +218,24 @@ class TBankNotificationParserTest {
         )
     }
 
+    @Test fun parsesSberOutgoingTransferToAlfaBankAndIgnoresCardBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "− 3 ₽ Альфа-Банк\n45,81 ₽ ••8551",
+                title = "СберБанк",
+                key = "sber-outgoing-alfa-3"
+            ).copy(
+                packageName = "com.vendor.securebank.wrapper",
+                sourceApplicationLabel = "СберБанк"
+            )
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(300L, event.amountKopecks)
+        assertEquals("bank:com.vendor.securebank.wrapper:sber-outgoing-alfa-3", event.safeDeduplicationKey)
+    }
+
     @Test fun parsesSberNegativeTransferWithAllCommonUnicodeDashCharacters() {
         listOf("-", "−", "–", "—").forEachIndexed { index, sign ->
             val event = TBankNotificationParser.parse(
