@@ -274,6 +274,19 @@ internal fun BankNotificationHistorySection(
                     dateIso = dateIso
                 )
                 if (saved) {
+                    val selectedCategory = category?.trim().orEmpty()
+                    val categoryWasManuallyChanged = selectedCategory.isNotBlank() && (
+                        item.editedCategory != null ||
+                            !selectedCategory.equals(suggestedCategory.orEmpty(), ignoreCase = true)
+                        )
+                    if (flow == TBankNotificationParser.Flow.EXPENSE.name &&
+                        categoryWasManuallyChanged && merchant.isNotBlank()
+                    ) {
+                        // A manual correction becomes a local merchant rule for future notifications.
+                        runCatching {
+                            MerchantCategoryRuleStore(context).save(merchant, selectedCategory)
+                        }
+                    }
                     editing = null
                     onChanged()
                 }
