@@ -18,7 +18,7 @@ internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
 
 internal fun normalizeGroupedNotificationPayload(value: String): String =
     value.trim().lowercase()
-        .replace(Regex("""\\s+"""), " ")
+        .replace(Regex("""\s+"""), " ")
 
 internal fun shouldIgnoreGroupedNotification(
     hasNotificationGroup: Boolean,

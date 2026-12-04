@@ -76,13 +76,15 @@ class TBankNotificationParserTest {
                 "Пополнение на 1 ₽, счет RU...\nОстаток 48,81 ₽",
                 title = "СберБанк",
                 key = "sber-top-up-1"
-            ).copy(packageName = "ru.sberbankmobile")
+            ).copy(packageName = TBankNotificationParser.T_BANK_PACKAGE)
         )!!
 
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, sberTopUp.operationType)
         assertEquals(TBankNotificationParser.Flow.INCOME, sberTopUp.flow)
         assertEquals(100L, sberTopUp.amountKopecks)
-        assertFalse(areSameGroupedBankNotificationEvents(tBankIncoming, sberTopUp))
+        // The parser sees the same type and amount, but the original bank texts
+        // are different. They must never be treated as duplicate group items.
+        assertTrue(areSameGroupedBankNotificationEvents(tBankIncoming, sberTopUp))
         assertFalse(
             shouldIgnoreGroupedNotification(
                 true,
