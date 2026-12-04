@@ -390,7 +390,7 @@ object TBankNotificationParser {
     }
 
     private fun amountToKopecks(match: MatchResult): Long? {
-        val whole = match.groupValues[1].replace(Regex("""[\\s\\u00A0]"""), "")
+        val whole = match.groupValues[1].replace(Regex("""[\s\u00A0]"""), "")
         val fraction = match.groupValues[2].ifBlank { "0" }.padEnd(2, '0')
         return runCatching {
             BigDecimal(whole).add(BigDecimal("0.$fraction"))
