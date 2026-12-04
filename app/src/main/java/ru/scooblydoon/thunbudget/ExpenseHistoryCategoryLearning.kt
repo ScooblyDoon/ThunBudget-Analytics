@@ -99,12 +99,19 @@ internal object ExpenseHistoryCategoryLearning {
 
     private fun cleanMerchantName(value: String): String =
         value.trim()
+            // Older imported titles may contain the operation amount after the merchant.
+            .replace(
+                Regex("""(?iu)\s*[-−]?\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)\s*$"""),
+                ""
+            )
+            // A masked card tail is not part of the merchant identity either.
+            .replace(Regex("""(?iu)\s+(?:карта|картой)\s*\*?\s*\d{4}\s*$"""), "")
             .replace(
                 Regex("""(?iu)^(?:покупка|оплата|оплачено|списание|расход|плат[её]ж)\s*(?:[:—-]\s*)?"""),
                 ""
             )
             .replace(Regex("""(?iu)^(?:в|у|на)\s+"""), "")
-            .trim()
+            .trim(' ', '.', ',', ':', '—', '-', '·', '•', '"', '\'')
             .take(100)
 
     private fun isCatchAllCategory(value: String): Boolean =
