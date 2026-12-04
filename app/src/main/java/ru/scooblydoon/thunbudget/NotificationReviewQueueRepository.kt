@@ -71,6 +71,7 @@ class NotificationReviewQueueRepository(
         private const val FIELD_COUNT_V2 = 22
         private const val FIELD_COUNT = 24
         private const val MAX_SOURCE_PAYLOAD_CHARS = 2_000
+        private const val SBER_REDELIVERY_WINDOW_MILLIS = 5_000L
     }
 
     @Synchronized
@@ -100,6 +101,39 @@ class NotificationReviewQueueRepository(
             if (existing != null) return if (existing.status == NotificationQueueStatus.PENDING)
                 NotificationQueueEnqueueResult.ALREADY_QUEUED else NotificationQueueEnqueueResult.ALREADY_REVIEWED
         }
+
+        // Sber can re-post the same transfer under a new Android postTime/key.
+        // The Android identity check above must retain postTime so a later
+        // transaction in a reused notification slot is not collapsed. This
+        // second, narrowly scoped fingerprint catches only exact Sber transfer
+        // re-deliveries: same package, operation, direction, amount, counterparty,
+        // full redacted payload and a very short event-time window. Payload equality
+        // also keeps two real payments apart when the displayed balance changes.
+        val semanticMatches = current.filter { existing ->
+            isSameSberTransferRedelivery(
+                existing = existing,
+                event = event,
+                sourcePackage = sourcePackage,
+                sourcePayload = sourcePayload
+            )
+        }
+        if (semanticMatches.isNotEmpty()) {
+            val keeper = semanticMatches.maxWithOrNull(
+                compareBy<NotificationQueueItem> { duplicateStatusPriority(it.status) }
+                    .thenBy { -it.observedAtMillis }
+            )!!
+            val matchingIds = semanticMatches.mapTo(mutableSetOf()) { it.id }
+            val coalesced = current.filterNot { it.id in matchingIds && it.id != keeper.id }
+            if (coalesced.size != current.size) {
+                check(persist(coalesced)) {
+                    "Не удалось удалить повторные карточки одного уведомления Сбера."
+                }
+            }
+            return if (keeper.status == NotificationQueueStatus.PENDING)
+                NotificationQueueEnqueueResult.ALREADY_QUEUED
+            else NotificationQueueEnqueueResult.ALREADY_REVIEWED
+        }
+
         current += NotificationQueueItem(
             id = idFactory(),
             sourcePackage = sourcePackage,
@@ -298,6 +332,45 @@ class NotificationReviewQueueRepository(
             if (existing.id != id) existing else replacement
         }
         return persist(updated)
+    }
+
+    private fun isSameSberTransferRedelivery(
+        existing: NotificationQueueItem,
+        event: TBankNotificationParser.ParsedEvent,
+        sourcePackage: String,
+        sourcePayload: String
+    ): Boolean {
+        if (!SberBankNotificationSourceAdapter.supports(sourcePackage)) return false
+        if (existing.sourcePackage != sourcePackage) return false
+        if (event.operationType !in setOf(
+                TBankNotificationParser.OperationType.TRANSFER_IN,
+                TBankNotificationParser.OperationType.TRANSFER_OUT
+            )
+        ) return false
+        if (existing.operationType != event.operationType.name || existing.flow != event.flow.name) return false
+        if (event.amountKopecks == null || existing.amountKopecks != event.amountKopecks) return false
+        if (!sameCounterparty(existing.merchant, event.merchant)) return false
+        val elapsed = kotlin.math.abs(existing.observedAtMillis - event.observedAtMillis)
+        if (elapsed > SBER_REDELIVERY_WINDOW_MILLIS) return false
+        return normalizeDuplicatePayload(existing.sourcePayload) == normalizeDuplicatePayload(sourcePayload)
+    }
+
+    private fun sameCounterparty(first: String?, second: String?): Boolean =
+        normalizeDuplicatePayload(first.orEmpty()) == normalizeDuplicatePayload(second.orEmpty())
+
+    private fun normalizeDuplicatePayload(value: String): String =
+        normalizeBankNotificationWhitespace(value)
+            .lowercase()
+            .replace(Regex("""\\s+"""), " ")
+            .trim()
+
+    private fun duplicateStatusPriority(status: NotificationQueueStatus): Int = when (status) {
+        NotificationQueueStatus.IMPORTED -> 6
+        NotificationQueueStatus.DISMISSED -> 5
+        NotificationQueueStatus.REJECTED -> 4
+        NotificationQueueStatus.ACKNOWLEDGED -> 3
+        NotificationQueueStatus.CONFIRMED -> 2
+        NotificationQueueStatus.PENDING -> 1
     }
 
     private fun transition(id: String, status: NotificationQueueStatus, at: Long): Boolean {

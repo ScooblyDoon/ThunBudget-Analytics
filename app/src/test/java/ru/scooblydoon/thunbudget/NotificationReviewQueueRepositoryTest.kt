@@ -99,6 +99,97 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(48, queue.loadPending().size)
     }
 
+    private fun sberTransfer(
+        observedAtMillis: Long,
+        notificationKey: String
+    ): TBankNotificationParser.ParsedEvent =
+        TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = "Исходящий перевод\\n\\u2796 2 ₽ Альфа-Банк",
+                text = "📉 30,81 ₽ ••8551",
+                bigText = "📉 30,81 ₽ ••8551",
+                postTimeMillis = observedAtMillis,
+                notificationKey = notificationKey,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )!!
+
+    @Test fun sberSameTransferWithChangedAndroidDeliveryKeyIsDeduplicated() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        val firstPayload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+        val repeatedPayload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(sberTransfer(1_795_000_000_000L, "sber-key@first"), "ru.sberbankmobile", firstPayload)
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            queue.enqueue(sberTransfer(1_795_000_002_000L, "sber-key@updated"), "ru.sberbankmobile", repeatedPayload)
+        )
+        assertEquals(1, queue.loadPending().size)
+    }
+
+    @Test fun sberTransferWithChangedBalanceIsNotCollapsedAsDuplicate() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(
+                sberTransfer(1_795_000_000_000L, "sber-key@first"),
+                "ru.sberbankmobile",
+                "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+            )
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(
+                sberTransfer(1_795_000_002_000L, "sber-key@second"),
+                "ru.sberbankmobile",
+                "➖ 2 ₽ Альфа-Банк\\n📉 28,81 ₽ ••8551"
+            )
+        )
+        assertEquals(2, queue.loadPending().size)
+    }
+
+    @Test fun sberTransferOutsideShortRedeliveryWindowRemainsSeparate() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        val payload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(sberTransfer(1_795_000_000_000L, "sber-key@first"), "ru.sberbankmobile", payload)
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(sberTransfer(1_795_000_006_000L, "sber-key@second"), "ru.sberbankmobile", payload)
+        )
+        assertEquals(2, queue.loadPending().size)
+    }
+
+    @Test fun sameSberTransferReplayCoalescesAlreadyExistingDuplicatesButKeepsReviewedState() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store)
+        val payload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+        val event1 = sberTransfer(1_795_000_000_000L, "sber-key@first")
+        val event2 = sberTransfer(1_795_000_001_000L, "sber-key@second")
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event1, "ru.sberbankmobile", payload))
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event2, "ru.sberbankmobile", payload))
+        assertEquals(2, queue.loadPending().size)
+
+        val first = queue.loadPending().first()
+        assertTrue(queue.confirm(first.id, 1_795_000_003_000L))
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_REVIEWED,
+            queue.enqueue(
+                sberTransfer(1_795_000_002_000L, "sber-key@third"),
+                "ru.sberbankmobile",
+                payload
+            )
+        )
+        assertEquals(1, queue.loadAll().size)
+        assertEquals(NotificationQueueStatus.CONFIRMED, queue.loadAll().single().status)
+    }
+
     @Test fun stableIdentityPreventsDuplicateDelivery() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         val candidate = event("Покупка Магнит 100 ₽", key = "same-key")
