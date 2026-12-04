@@ -117,8 +117,12 @@ object TBankNotificationParser {
         val type = classify(normalized)
         // Other apps are accepted only when the text contains a recognized transaction type.
         // This keeps unrelated notifications out of the review queue while allowing bank packages to vary.
-        if (input.packageName != T_BANK_PACKAGE && type == OperationType.UNKNOWN) return null
         val amount = parseAmountKopecks(raw, type)
+        // Since the listener now observes all app notifications, non-T-Bank sources
+        // must contain both a recognized operation and an explicit monetary amount.
+        if (input.packageName != T_BANK_PACKAGE &&
+            (type == OperationType.UNKNOWN || amount == null)
+        ) return null
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
         val extractedMerchant = extractMerchant(raw, normalized, input.title)
         val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, merchantCatalog)
