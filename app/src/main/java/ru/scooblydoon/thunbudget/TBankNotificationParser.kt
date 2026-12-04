@@ -108,7 +108,7 @@ object TBankNotificationParser {
     }
 
     fun parse(input: Input): ParsedEvent? {
-        val adapter = BankNotificationSourceAdapterRegistry.resolve(source.packageName) ?: return null
+        val adapter = BankNotificationSourceAdapterRegistry.resolve(input.packageName) ?: return null
         val source = adapter.prepare(input)
         if (source.packageName.isBlank()) return null
         val raw = listOfNotNull(source.title, source.text, source.bigText)
