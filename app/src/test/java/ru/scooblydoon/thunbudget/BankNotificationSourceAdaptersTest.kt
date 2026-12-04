@@ -148,7 +148,7 @@ class BankNotificationSourceAdaptersTest {
         assertEquals(200L, event.amountKopecks)
         assertTrue(event.merchant.orEmpty().contains("Т-Банк", ignoreCase = true))
         assertTrue(
-            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\\n$balance")
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\n$balance")
         )
     }
 
@@ -172,7 +172,9 @@ class BankNotificationSourceAdaptersTest {
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(100L, event.amountKopecks)
         assertEquals("Инго Банк", event.merchant)
-        assertTrue(BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(body))
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\n$balance")
+        )
     }
 
     @Test
