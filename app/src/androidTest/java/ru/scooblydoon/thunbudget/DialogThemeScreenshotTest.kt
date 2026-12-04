@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -86,8 +87,27 @@ class DialogThemeScreenshotTest {
         }
 
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dialog-field").assertIsDisplayed()
+        // A Dialog is hosted in a separate platform window. Compose's main-root
+        // idleness can complete before Surface pixels from that window reach the
+        // display. Wait for the actual expected surface to become visible rather
+        // than taking a race-prone first screenshot.
+        composeRule.waitUntil(
+            conditionDescription = "Диалог должен отрисовать ожидаемую поверхность",
+            timeoutMillis = 10_000L
+        ) {
+            val frame = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+                ?: return@waitUntil false
+            try {
+                val expectedNow = countNear(frame, expected)
+                val forbiddenNow = countNear(frame, forbidden)
+                expectedNow > 500 && expectedNow > forbiddenNow + 1_000
+            } finally {
+                frame.recycle()
+            }
+        }
         val bitmap: Bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            ?: throw AssertionError("Не удалось получить скриншот окна")
+            ?: throw AssertionError("Не удалось получить скриншот окна после появления диалога")
         try {
             val expectedPixels = countNear(bitmap, expected)
             val forbiddenPixels = countNear(bitmap, forbidden)
