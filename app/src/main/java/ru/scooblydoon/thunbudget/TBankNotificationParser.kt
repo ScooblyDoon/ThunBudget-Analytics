@@ -199,8 +199,11 @@ object TBankNotificationParser {
             "зачисление карты", "зачисление средств", "пополнена карта",
             "вам перевели", "перевод от", "входящий перевод", "получен перевод"
         ) -> OperationType.TRANSFER_IN
-        // Some banking apps expose direction through an explicit positive
-        // amount and the SBP channel instead of a verbal "зачисление".
+        // Sber notifications can indicate SBP direction by the sign alone:
+        // "+" means incoming funds and "-" / "−" means an outgoing transfer.
+        containsAny(s, "сбп", "система быстрых платежей") &&
+            Regex("""(?iu)(?:^|[\s:])[-−]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)""")
+                .containsMatchIn(s) -> OperationType.TRANSFER_OUT
         containsAny(s, "сбп", "система быстрых платежей") &&
             Regex("""(?iu)(?:^|[\s:])\+\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)""")
                 .containsMatchIn(s) -> OperationType.TRANSFER_IN
@@ -354,15 +357,20 @@ object TBankNotificationParser {
             if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback"))
         }
 
-        // Some providers show an incoming SBP transfer as "+13 ₽" and then
-        // append the card balance as a second amount. Prefer the explicit positive
-        // transaction amount and never mistake the later balance for it.
+        // Sber SBP notifications may show the transaction amount with a sign
+        // and then a separate card-balance amount. Use only the signed transaction
+        // amount; for outgoing transfers the stored amount remains positive.
         if (
-            type == OperationType.TRANSFER_IN &&
+            type in setOf(OperationType.TRANSFER_IN, OperationType.TRANSFER_OUT) &&
             containsAny(raw, "сбп", "система быстрых платежей")
         ) {
-            val signedIncoming = matches.filter { it.value.trimStart().startsWith("+") }
-            if (signedIncoming.size == 1) return amountToKopecks(signedIncoming.single())
+            val expectedSign = if (type == OperationType.TRANSFER_IN) "+" else "-"
+            val signedAmounts = matches.filter { match ->
+                val prefix = match.value.trimStart().firstOrNull()
+                if (expectedSign == "+") prefix == '+'
+                else prefix == '-' || prefix == '−'
+            }
+            if (signedAmounts.size == 1) return amountToKopecks(signedAmounts.single())
         }
 
         // Each candidate is evaluated against the text since the previous amount.
