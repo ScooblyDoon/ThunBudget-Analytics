@@ -5688,9 +5688,23 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         ExpenseEditDialog(selected,categories,onDismiss={selectedExpense=null},onSave={edited->
             prepareLegacyUndoSnapshotIfNeeded()
             saveExpenseCollection(
-                expenses.map { if(it.id==selected.id) edited else it }.sortedByDescending { it.date }
+                expenses.map { if(it.id==selected.id) edited else it }.sortedByDescending { it.date },
+                onSuccess = {
+                    // A category change made in the ordinary expense history is
+                    // an explicit correction too; teach the same local merchant rulebook.
+                    if (
+                        !edited.title.isBlank() &&
+                        !edited.category.equals(selected.category, ignoreCase = true)
+                    ) {
+                        screenDataScope.launch(Dispatchers.IO) {
+                            runCatching {
+                                MerchantCategoryRuleStore(context).save(edited.title, edited.category)
+                            }
+                        }
+                    }
+                    selectedExpense=null
+                }
             )
-            selectedExpense=null
         },onDelete={
             prepareLegacyUndoSnapshotIfNeeded()
             saveExpenseCollection(expenses.filterNot { it.id==selected.id }); selectedExpense=null
