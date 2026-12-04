@@ -277,6 +277,21 @@ object TBankNotificationParser {
         if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление")) {
             return counterparty.take(80)
         }
+
+        // Some Sber interbank pushes put the recipient immediately after
+        // the signed amount: "− 3 ₽ Альфа-Банк". Preserve that bank name
+        // as the visible counterparty instead of leaving a generic transfer title.
+        val signedBankCounterparty = Regex(
+            """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
+        ).find(raw)?.groupValues?.getOrNull(1)?.trim()
+        if (
+            signedBankCounterparty != null &&
+            containsAny(normalized, "исходящий перевод") &&
+            Regex("""(?iu)(?:банк|bank|\bвтб\b|тинькофф)""")
+                .containsMatchIn(signedBankCounterparty)
+        ) {
+            return signedBankCounterparty.take(80)
+        }
         if (containsAny(normalized, "входящий перевод", "исходящий перевод", "поступление", "зачисление", "пополнение на")) {
             return null
         }

@@ -230,6 +230,7 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(200L, event.amountKopecks)
+        assertEquals("Ино Банк", event.merchant)
         assertEquals(
             "bank:ru.sberbankmobile:sber-outgoing-ino-2",
             event.safeDeduplicationKey
@@ -251,6 +252,7 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(300L, event.amountKopecks)
+        assertEquals("Альфа-Банк", event.merchant)
         assertEquals("bank:com.vendor.securebank.wrapper:sber-outgoing-alfa-3", event.safeDeduplicationKey)
     }
 

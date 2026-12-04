@@ -117,9 +117,9 @@ class TBankNotificationListenerService : NotificationListenerService() {
     @Volatile
     private var lastHistoryRefreshElapsedMillis = 0L
 
-    private companion object {
-        const val HISTORY_REFRESH_INTERVAL_MILLIS = 60_000L
-        const val ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS = 48L * 60L * 60L * 1_000L
+    companion object {
+        private const val HISTORY_REFRESH_INTERVAL_MILLIS = 60_000L
+        private const val ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS = 48L * 60L * 60L * 1_000L
 
         @Volatile
         private var connectedListener: TBankNotificationListenerService? = null
