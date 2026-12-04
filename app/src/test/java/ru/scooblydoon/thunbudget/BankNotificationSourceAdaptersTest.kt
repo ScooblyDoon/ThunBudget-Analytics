@@ -129,13 +129,14 @@ class BankNotificationSourceAdaptersTest {
 
     @Test
     fun sberEmojiMinusAndNonBreakingHyphenParseTBankTransferAndIgnoreBalance() {
-        val body = "\u2796 2 ₽ Т\u2011Банк\n📉 33,81 ₽ ••8551"
+        val title = "\u2796 2 ₽ Т\u2011Банк"
+        val balance = "📉 33,81 ₽ ••8551"
         val event = TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
-                title = "СберБанк",
-                text = body,
-                bigText = body,
+                title = title,
+                text = balance,
+                bigText = balance,
                 postTimeMillis = 1L,
                 sourceApplicationLabel = "СберБанк"
             )
@@ -146,18 +147,21 @@ class BankNotificationSourceAdaptersTest {
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(200L, event.amountKopecks)
         assertTrue(event.merchant.orEmpty().contains("Т-Банк", ignoreCase = true))
-        assertTrue(BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(body))
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\\n$balance")
+        )
     }
 
     @Test
     fun sberEmojiMinusParsesIngoTransferAndIgnoresBalance() {
-        val body = "\u2796 1 ₽ Инго Банк\n📉 32,81 ₽ ••8551"
+        val title = "\u2796 1 ₽ Инго Банк"
+        val balance = "📉 32,81 ₽ ••8551"
         val event = TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
-                title = "СберБанк",
-                text = body,
-                bigText = body,
+                title = title,
+                text = balance,
+                bigText = balance,
                 postTimeMillis = 1L,
                 sourceApplicationLabel = "СберБанк"
             )
