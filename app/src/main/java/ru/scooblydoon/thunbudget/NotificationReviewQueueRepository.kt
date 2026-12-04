@@ -396,9 +396,27 @@ class NotificationReviewQueueRepository(
         if (first.operationType != second.operationType || first.flow != second.flow) return false
         if (first.amountKopecks == null || first.amountKopecks != second.amountKopecks) return false
         if (!sameCounterparty(first.merchant, second.merchant)) return false
+        if (!sameUserReviewData(first, second)) return false
         return normalizeDuplicatePayload(first.sourcePayload) ==
             normalizeDuplicatePayload(second.sourcePayload)
     }
+
+    /**
+     * Never delete a row carrying different user edits or a different imported
+     * ledger link. When values differ we cannot prove which copy owns the user's
+     * intended correction, so both rows remain visible for manual resolution.
+     */
+    private fun sameUserReviewData(
+        first: NotificationQueueItem,
+        second: NotificationQueueItem
+    ): Boolean =
+        first.editedAmountKopecks == second.editedAmountKopecks &&
+            first.amountWasCleared == second.amountWasCleared &&
+            first.editedFlow == second.editedFlow &&
+            first.editedMerchant == second.editedMerchant &&
+            first.editedCategory == second.editedCategory &&
+            first.editedDateIso == second.editedDateIso &&
+            first.importedLedgerId == second.importedLedgerId
 
     private fun isSameSberTransferRedelivery(
         existing: NotificationQueueItem,

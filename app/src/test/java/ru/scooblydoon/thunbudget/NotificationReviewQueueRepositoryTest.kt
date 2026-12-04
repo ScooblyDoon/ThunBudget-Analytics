@@ -180,7 +180,7 @@ class NotificationReviewQueueRepositoryTest {
         )
         val confirmedId = firstQueue.loadPending().single().id
         assertTrue(firstQueue.confirm(confirmedId, 1_795_000_003_000L))
-        val firstRow = firstStore.value!!.lineSequence().drop(1).single()
+        val firstRow = firstStore.value!!.lineSequence().filter(String::isNotBlank).drop(1).single()
 
         val secondStore = MemoryStore()
         NotificationReviewQueueRepository(secondStore) { "legacy-sber-two" }
@@ -189,7 +189,7 @@ class NotificationReviewQueueRepositoryTest {
                 "ru.sberbankmobile",
                 payload
             )
-        val secondRow = secondStore.value!!.lineSequence().drop(1).single()
+        val secondRow = secondStore.value!!.lineSequence().filter(String::isNotBlank).drop(1).single()
 
         val legacyStore = MemoryStore().apply {
             value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\n$firstRow\n$secondRow\n"
@@ -201,6 +201,39 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(confirmedId, items.single().id)
         assertEquals(NotificationQueueStatus.CONFIRMED, items.single().status)
         assertTrue(reopenedQueue.loadActionable().single().id == confirmedId)
+    }
+
+    @Test fun loadAllKeepsSberDuplicatesWhenUserEditsDiffer() {
+        val payload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+
+        val editedStore = MemoryStore()
+        val editedQueue = NotificationReviewQueueRepository(editedStore) { "edited-sber" }
+        editedQueue.enqueue(
+            sberTransfer(1_795_000_000_000L, "sber-key@edited"),
+            "ru.sberbankmobile",
+            payload
+        )
+        val editedItem = editedQueue.loadPending().single()
+        assertTrue(editedQueue.editPending(editedItem.id, amountKopecks = 300L))
+        val editedRow = editedStore.value!!.lineSequence()
+            .filter(String::isNotBlank).drop(1).single()
+
+        val plainStore = MemoryStore()
+        NotificationReviewQueueRepository(plainStore) { "plain-sber" }
+            .enqueue(
+                sberTransfer(1_795_000_001_000L, "sber-key@plain"),
+                "ru.sberbankmobile",
+                payload
+            )
+        val plainRow = plainStore.value!!.lineSequence()
+            .filter(String::isNotBlank).drop(1).single()
+
+        val legacyStore = MemoryStore().apply {
+            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\\n$editedRow\\n$plainRow\\n"
+        }
+        val items = NotificationReviewQueueRepository(legacyStore).loadAll()
+        assertEquals(2, items.size)
+        assertEquals(300L, items.first { it.id == editedItem.id }.effectiveAmountKopecks)
     }
 
     @Test fun stableIdentityPreventsDuplicateDelivery() {
