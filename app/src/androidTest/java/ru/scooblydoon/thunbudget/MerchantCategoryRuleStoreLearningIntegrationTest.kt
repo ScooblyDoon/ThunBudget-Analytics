@@ -53,7 +53,62 @@ class MerchantCategoryRuleStoreLearningIntegrationTest {
         }
     }
 
+    @Test
+    fun learnsRepeatedConfirmedExpensesButManualCorrectionOverridesHistory() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        val originalManual = preferences.getString(KEY, null)
+        val originalHistory = preferences.getString(HISTORY_KEY, null)
+
+        try {
+            preferences.edit().remove(KEY).remove(HISTORY_KEY).commit()
+            val store = MerchantCategoryRuleStore(context)
+            val categories = listOf("Продукты", "Кафе и развлечения", "Покупки", "Другое")
+
+            store.refreshFromExpenseHistory(
+                listOf(
+                    Expense(101, "Кофейня Север", "Кафе и развлечения", 320.0, "2026-11-28"),
+                    Expense(102, "Кофейня Север", "Кафе и развлечения", 410.0, "2026-12-01"),
+                    Expense(103, "Киоск Смешанный", "Продукты", 150.0, "2026-12-01"),
+                    Expense(104, "Киоск Смешанный", "Покупки", 180.0, "2026-12-02")
+                )
+            )
+
+            val historySuggestion = ExpenseAutoCategorizer.suggest(
+                description = "Покупка Кофейня Север 500 ₽",
+                availableCategories = categories,
+                userRules = store.load()
+            )
+            assertEquals("Кафе и развлечения", historySuggestion?.categoryName)
+            assertEquals(1, store.load().size)
+
+            store.save("Кофейня Север", "Покупки")
+            val manualSuggestion = ExpenseAutoCategorizer.suggest(
+                description = "Оплата Кофейня Север 550 ₽",
+                availableCategories = categories,
+                userRules = store.load()
+            )
+
+            assertEquals("Покупки", manualSuggestion?.categoryName)
+            assertEquals(1, store.load().size)
+        } finally {
+            restore(preferences, KEY, originalManual)
+            restore(preferences, HISTORY_KEY, originalHistory)
+        }
+    }
+
+    private fun restore(
+        preferences: android.content.SharedPreferences,
+        key: String,
+        value: String?
+    ) {
+        val editor = preferences.edit()
+        if (value == null) editor.remove(key) else editor.putString(key, value)
+        editor.commit()
+    }
+
     private companion object {
         const val KEY = "merchant_category_rules_v1"
+        const val HISTORY_KEY = "merchant_category_history_rules_v1"
     }
 }
