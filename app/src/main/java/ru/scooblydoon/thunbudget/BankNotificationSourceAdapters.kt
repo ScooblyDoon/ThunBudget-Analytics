@@ -1,6 +1,15 @@
 package ru.scooblydoon.thunbudget
 
 /**
+ * Recognize explicit and common Russian bank names when a Sber push places
+ * only the signed amount and counterparty on the first line.
+ */
+internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
+    Regex(
+        """(?iu)(?:банк|bank|\\bвтб\\b|тинькофф|т[\\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\\s*барс|урабр|зенит)"""
+    ).containsMatchIn(normalizeBankNotificationWhitespace(value))
+
+/**
  * Package-specific policy boundary for bank notifications.
  *
  * Adapters normalize the notification payload before the shared transaction
@@ -59,6 +68,7 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         val raw = listOfNotNull(input.title, input.text, input.bigText)
             .filter { it.isNotBlank() }
             .joinToString("\n")
+            .let(::normalizeBankNotificationWhitespace)
         val hasSignedNegativeAmount = Regex(
             """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)

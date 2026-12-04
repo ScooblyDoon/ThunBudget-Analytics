@@ -1,6 +1,8 @@
 package ru.scooblydoon.thunbudget
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,6 +94,37 @@ class BankNotificationSourceAdaptersTest {
         )
 
         assertTrue(prepared.title.orEmpty().contains("Исходящий перевод"))
+    }
+
+    @Test
+    fun sberTransferWithUnicodeSpacesIsParsedAndBalanceAmountIsNotSelected() {
+        val title = "−\\u202F5\\u202F₽ Альфа-Банк"
+        val body = "35,81\\u202F₽ ••8551"
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = title,
+                text = body,
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(500L, event.amountKopecks)
+        assertEquals("Альфа-Банк", event.merchant)
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "$title\\n$body"
+            )
+        )
+        assertFalse(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Остаток на карте 35,81\\u202F₽ ••8551"
+            )
+        )
     }
 
     @Test

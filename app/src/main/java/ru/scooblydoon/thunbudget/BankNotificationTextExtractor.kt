@@ -3,6 +3,17 @@ package ru.scooblydoon.thunbudget
 import android.app.Notification
 import android.os.Bundle
 
+/**
+ * Android and banking apps may use NBSP, narrow NBSP, figure spaces or other
+ * Unicode separators around currency amounts. Normalize them before matching
+ * so the parser treats visually identical notification text consistently.
+ */
+internal fun normalizeBankNotificationWhitespace(value: String): String =
+    value.replace(
+        Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\u200B\\uFEFF]"),
+        " "
+    )
+
 /** Immutable notification text snapshot, including Android MessagingStyle messages. */
 internal data class BankNotificationTextPayload(
     val title: String?,

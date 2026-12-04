@@ -317,16 +317,16 @@ internal object BankNotificationFinancialCandidateDetector {
         "кэшбэк", "кешбэк", "cashback", "purchase", "payment", "transfer",
         "withdrawal", "deposit", "refund"
     )
-    private val bankCues = listOf("банк", "bank", "втб", "тинькофф", "т-банк", "альфа", "сбер", "газпром")
 
     fun isPotentialFinancialMessage(raw: String): Boolean {
-        if (!amountPattern.containsMatchIn(raw)) return false
-        val normalized = normalize(raw)
+        val normalizedRaw = normalizeBankNotificationWhitespace(raw)
+        if (!amountPattern.containsMatchIn(normalizedRaw)) return false
+        val normalized = normalize(normalizedRaw)
         val hasOperationCue = operationCues.any(normalized::contains)
-        val signedLineCounterparty = signedCounterpartyPattern.find(raw)
-            ?.groupValues?.getOrNull(1)?.let(::normalize)
-        val hasSignedBankCounterparty = signedLineCounterparty != null &&
-            bankCues.any(signedLineCounterparty::contains)
+        val signedLineCounterparty = signedCounterpartyPattern.find(normalizedRaw)
+            ?.groupValues?.getOrNull(1)
+        val hasSignedBankCounterparty = signedLineCounterparty
+            ?.let(::containsKnownBankCounterpartyCue) == true
         val balanceOnly = balanceCues.any(normalized::contains) &&
             !hasOperationCue && !hasSignedBankCounterparty
         if (balanceOnly) return false

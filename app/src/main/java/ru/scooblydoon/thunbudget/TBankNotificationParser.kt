@@ -120,8 +120,10 @@ object TBankNotificationParser {
         ) ?: return null
         val source = adapter.prepare(input)
         if (source.packageName.isBlank()) return null
-        val raw = listOfNotNull(source.title, source.text, source.bigText)
-            .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+        val raw = normalizeBankNotificationWhitespace(
+            listOfNotNull(source.title, source.text, source.bigText)
+                .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+        )
         if (raw.isBlank()) return null
 
         val normalized = normalize(raw)
