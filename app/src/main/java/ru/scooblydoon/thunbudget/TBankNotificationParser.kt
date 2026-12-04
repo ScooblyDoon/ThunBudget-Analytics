@@ -161,7 +161,10 @@ object TBankNotificationParser {
         }
         val stableId = input.bankReferenceId?.takeIf { it.isNotBlank() }
             ?: input.notificationKey?.takeIf { it.isNotBlank() }
-        val dedupeKey = stableId?.let { "bank:${input.packageName}:$it" }
+        // Preserve the established T-Bank key namespace so queued notifications
+        // from existing installs keep their duplicate identity across this update.
+        val dedupeNamespace = if (input.packageName == T_BANK_PACKAGE) "tbank" else "bank"
+        val dedupeKey = stableId?.let { "$dedupeNamespace:${input.packageName}:$it" }
         val confidence = when {
             type == OperationType.UNKNOWN -> 0.0
             type in setOf(OperationType.REFUND, OperationType.REVERSAL, OperationType.OWN_ACCOUNT_TRANSFER) -> 0.65
