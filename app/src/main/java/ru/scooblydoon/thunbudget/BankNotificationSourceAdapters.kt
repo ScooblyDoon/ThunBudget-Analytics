@@ -63,7 +63,7 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
             """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
         val hasNamedCounterparty = Regex(
-            """(?iu)(?:т[\s-]?банк|тинькофф|перевод|получател|кому\s*:)"""
+            """(?iu)(?:т[\s‐‑‒–—-]?банк|тинькофф|перевод|получател|кому\s*:)"""
         ).containsMatchIn(raw)
         val alreadyHasDirection = Regex(
             """(?iu)(?:исходящ[а-яё]*\s+перевод|перевод\s+с\s+карт)"""

@@ -115,6 +115,24 @@ class TBankNotificationParserTest {
         assertEquals("bank:ru.sberbankmobile:sber-sbp-in-13", event.safeDeduplicationKey)
     }
 
+    @Test fun parsesSberTransferUsingResolvedApplicationLabelAsSourceIdentity() {
+        val event = TBankNotificationParser.parse(
+            input("— 1 ₽ Т-Банк\n48,81 ₽ ••8551", title = "СберБанк", key = "sber-label-source")
+                .copy(
+                    packageName = "com.vendor.securebank.wrapper",
+                    sourceApplicationLabel = "СберБанк"
+                )
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(100L, event.amountKopecks)
+        assertEquals(
+            "bank:com.vendor.securebank.wrapper:sber-label-source",
+            event.safeDeduplicationKey
+        )
+    }
+
     @Test fun parsesSberNegativeTransferWithAllCommonUnicodeDashCharacters() {
         listOf("-", "−", "–", "—").forEachIndexed { index, sign ->
             val event = TBankNotificationParser.parse(

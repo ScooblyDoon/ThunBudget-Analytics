@@ -26,8 +26,7 @@ internal fun shouldIgnoreGroupedNotification(
         isParseableBankNotificationCandidate(currentEvent) &&
         activeSiblingEvents.any { sibling ->
             areSameGroupedBankNotificationEvents(currentEvent, sibling) &&
-                !sibling?.notificationKey.isNullOrBlank() &&
-                sibling?.notificationKey in alreadyQueuedSiblingNotificationKeys
+                sibling?.notificationKey?.let { it in alreadyQueuedSiblingNotificationKeys } == true
         }
 
 internal fun areSameGroupedBankNotificationEvents(
@@ -54,7 +53,7 @@ internal fun areSameGroupedBankNotificationEvents(
     ) return false
 
     val elapsed = kotlin.math.abs(firstEvent.observedAtMillis - secondEvent.observedAtMillis)
-    return elapsed <= 120_000L
+    return elapsed <= 5_000L
 }
 
 internal fun isParseableBankNotificationCandidate(
