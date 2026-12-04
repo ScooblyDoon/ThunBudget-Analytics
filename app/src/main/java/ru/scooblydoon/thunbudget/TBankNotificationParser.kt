@@ -202,7 +202,7 @@ object TBankNotificationParser {
         // Some banking apps expose direction through an explicit positive
         // amount and the SBP channel instead of a verbal "зачисление".
         containsAny(s, "сбп", "система быстрых платежей") &&
-            Regex("""(?iu)(?:^|[\\s:])\\+\\s*\\d[\\d\\s\\u00A0]*(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:\\.|лей|ля)?|RUB)""")
+            Regex("""(?iu)(?:^|[\s:])\+\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)""")
                 .containsMatchIn(s) -> OperationType.TRANSFER_IN
         // The bank can put the direction in the expanded title and the amount on a separate line.
         // Explicit incoming phrases are handled above; this rule must not infer direction from a bare amount.
@@ -325,7 +325,7 @@ object TBankNotificationParser {
      */
     private fun parseAmountKopecks(raw: String, type: OperationType): Long? {
         val amountPattern =
-            """(?<![\p{L}\d])(?:−|-)?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
+            """(?<![\p{L}\d])(?:\+|−|-)?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         val matches = Regex(amountPattern, RegexOption.IGNORE_CASE).findAll(raw).toList()
         if (matches.isEmpty()) return null
 
