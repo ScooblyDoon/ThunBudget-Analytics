@@ -108,13 +108,16 @@ object TBankNotificationParser {
     }
 
     fun parse(input: Input): ParsedEvent? {
-        if (input.packageName != T_BANK_PACKAGE) return null
+        if (input.packageName.isBlank()) return null
         val raw = listOfNotNull(input.title, input.text, input.bigText)
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
         if (raw.isBlank()) return null
 
         val normalized = normalize(raw)
         val type = classify(normalized)
+        // Other apps are accepted only when the text contains a recognized transaction type.
+        // This keeps unrelated notifications out of the review queue while allowing bank packages to vary.
+        if (input.packageName != T_BANK_PACKAGE && type == OperationType.UNKNOWN) return null
         val amount = parseAmountKopecks(raw, type)
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
         val extractedMerchant = extractMerchant(raw, normalized, input.title)
@@ -154,7 +157,7 @@ object TBankNotificationParser {
         }
         val stableId = input.bankReferenceId?.takeIf { it.isNotBlank() }
             ?: input.notificationKey?.takeIf { it.isNotBlank() }
-        val dedupeKey = stableId?.let { "tbank:${input.packageName}:$it" }
+        val dedupeKey = stableId?.let { "bank:${input.packageName}:$it" }
         val confidence = when {
             type == OperationType.UNKNOWN -> 0.0
             type in setOf(OperationType.REFUND, OperationType.REVERSAL, OperationType.OWN_ACCOUNT_TRANSFER) -> 0.65
