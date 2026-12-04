@@ -19,7 +19,7 @@ class TBankNotificationParserTest {
         assertFalse(isTBankGroupSummaryNotification(0))
         assertFalse(isTBankGroupSummaryNotification(android.app.Notification.FLAG_AUTO_CANCEL))
         val event = TBankNotificationParser.parse(
-            input("− 1 ₽ Т-Банк", title = "Исходящий перевод")
+            input("− 1 ₽ Т-Банк", title = "Исходящий перевод", key = "group-summary-key")
                 .copy(packageName = "ru.sberbankmobile")
         )
         val key = event?.notificationKey.orEmpty()
