@@ -81,7 +81,9 @@ internal class MerchantCategoryRuleStore(context: Context) {
             .take(MAX_HISTORY_RULES)
             .map { StoredRule(it.merchant, it.categoryName) }
             .toList()
-        persistRows(HISTORY_KEY, derived)
+        if (readRows(HISTORY_KEY) != derived) {
+            persistRows(HISTORY_KEY, derived)
+        }
     }
 
     private fun readRows(key: String): List<StoredRule> =
