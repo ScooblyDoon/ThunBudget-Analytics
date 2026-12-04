@@ -31,6 +31,43 @@ class TBankNotificationParserTest {
         assertEquals("bank:ru.vtb.android:notification-42", event.safeDeduplicationKey)
     }
 
+    @Test fun parsesPositiveSignedSbpTransferFromAnotherBankAndIgnoresCardBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "+ 13 ₽ по СБП от отправителя\\n13,81 ₽ •• 8551 \\"Перевод\\\"",
+                title = "Альфа-Банк",
+                key = "alpha-sbp-13"
+            ).copy(packageName = "ru.alfabank.mobile.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(1_300L, event.amountKopecks)
+        assertEquals("bank:ru.alfabank.mobile.android:alpha-sbp-13", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesSberCardTopUpAndIgnoresFollowingBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Пополнение карты *8551 на 500 ₽. Баланс карты 1 013,81 ₽",
+                title = "СберБанк",
+                key = "sber-topup-1"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(50_000L, event.amountKopecks)
+    }
+
+    @Test fun positiveAmountWithoutSbpOrIncomingPhraseDoesNotGuessDirection() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input("+ 13 ₽").copy(packageName = "ru.alfabank.mobile.android")
+            )
+        )
+    }
+
     @Test fun ignoresUnrelatedMessagesFromAnotherApp() {
         assertNull(
             TBankNotificationParser.parse(
