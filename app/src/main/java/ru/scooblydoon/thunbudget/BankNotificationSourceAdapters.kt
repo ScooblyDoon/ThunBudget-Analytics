@@ -37,6 +37,51 @@ internal object TBankNotificationSourceAdapter : BankNotificationSourceAdapter {
 }
 
 /**
+ * Sber's outgoing interbank push may show only a signed amount and counterparty:
+ * "− 4 ₽ Т-Банк" followed by a card-balance line. The generic parser correctly
+ * refuses to infer direction from a bare negative amount, so this adapter adds
+ * an explicit outgoing-transfer marker only when a named bank/payee is present.
+ */
+internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapter {
+    override val deduplicationNamespace: String = "bank"
+
+    override fun supports(packageName: String): Boolean {
+        val normalized = packageName.trim().lowercase()
+        return normalized.contains("sber") || normalized.contains("sbrf")
+    }
+
+    override fun prepare(input: TBankNotificationParser.Input): TBankNotificationParser.Input {
+        val raw = listOfNotNull(input.title, input.text, input.bigText)
+            .filter { it.isNotBlank() }
+            .joinToString("\\n")
+        val hasSignedNegativeAmount = Regex(
+            """(?iu)(?:^|[\\s:])[-−]\\s*\\d[\\d\\s\\u00A0]*(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:\\.|лей|ля)?|RUB)"""
+        ).containsMatchIn(raw)
+        val hasNamedCounterparty = Regex(
+            """(?iu)(?:т[\\s-]?банк|тинькофф|перевод|получател|кому\\s*:)"""
+        ).containsMatchIn(raw)
+        val alreadyHasDirection = Regex(
+            """(?iu)(?:исходящ[а-яё]*\\s+перевод|перевод\\s+с\\s+карт)"""
+        ).containsMatchIn(raw)
+
+        if (!hasSignedNegativeAmount || !hasNamedCounterparty || alreadyHasDirection) {
+            return input
+        }
+
+        val title = listOf("Исходящий перевод", input.title?.trim()?.takeIf(String::isNotBlank))
+            .filterNotNull()
+            .joinToString("\\n")
+        return input.copy(title = title)
+    }
+
+    override fun accepts(
+        operationType: TBankNotificationParser.OperationType,
+        amountKopecks: Long?
+    ): Boolean =
+        operationType != TBankNotificationParser.OperationType.UNKNOWN && amountKopecks != null
+}
+
+/**
  * Conservative fallback for other payment/banking apps.
  * A notification is considered a transaction candidate only when both the
  * operation kind and the transaction amount are explicit in the message.
@@ -61,6 +106,7 @@ internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAda
 internal object BankNotificationSourceAdapterRegistry {
     private val adapters: List<BankNotificationSourceAdapter> = listOf(
         TBankNotificationSourceAdapter,
+        SberBankNotificationSourceAdapter,
         GenericBankNotificationSourceAdapter
     )
 
