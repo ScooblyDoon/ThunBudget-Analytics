@@ -30,25 +30,26 @@ internal fun areSameGroupedBankNotificationEvents(
     first: TBankNotificationParser.ParsedEvent?,
     second: TBankNotificationParser.ParsedEvent?
 ): Boolean {
-    if (!isParseableBankNotificationCandidate(first) ||
-        !isParseableBankNotificationCandidate(second)
-    ) return false
-
-    first!!
-    second!!
+    val firstEvent = first ?: return false
+    val secondEvent = second ?: return false
     if (
-        first.operationType != second.operationType ||
-        first.flow != second.flow ||
-        first.amountKopecks != second.amountKopecks
+        !isParseableBankNotificationCandidate(firstEvent) ||
+        !isParseableBankNotificationCandidate(secondEvent)
     ) return false
 
     if (
-        !first.merchant.isNullOrBlank() &&
-        !second.merchant.isNullOrBlank() &&
-        !first.merchant.equals(second.merchant, ignoreCase = true)
+        firstEvent.operationType != secondEvent.operationType ||
+        firstEvent.flow != secondEvent.flow ||
+        firstEvent.amountKopecks != secondEvent.amountKopecks
     ) return false
 
-    val elapsed = kotlin.math.abs(first.observedAtMillis - second.observedAtMillis)
+    if (
+        !firstEvent.merchant.isNullOrBlank() &&
+        !secondEvent.merchant.isNullOrBlank() &&
+        !firstEvent.merchant.equals(secondEvent.merchant, ignoreCase = true)
+    ) return false
+
+    val elapsed = kotlin.math.abs(firstEvent.observedAtMillis - secondEvent.observedAtMillis)
     return elapsed <= 120_000L
 }
 
