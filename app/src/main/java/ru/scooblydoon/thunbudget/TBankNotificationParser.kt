@@ -210,6 +210,18 @@ object TBankNotificationParser {
         // The bank can put the direction in the expanded title and the amount on a separate line.
         // Explicit incoming phrases are handled above; this rule must not infer direction from a bare amount.
         containsAny(s, "исходящий перевод", "перевод исходящий") -> OperationType.TRANSFER_OUT
+        // Sber card-to-card transfers often identify the outgoing direction
+        // by the source card ("перевод с карты") without "получатель" or "отправлен".
+        containsAny(
+            s,
+            "перевод с карты",
+            "перевод с банковской карты",
+            "перевод со счета",
+            "перевод со счёта",
+            "перевели с карты",
+            "с карты переведено",
+            "вы перевели"
+        ) -> OperationType.TRANSFER_OUT
         containsAny(s, "перевод", "перевели", "перечисление") &&
             containsAny(s, "кому:", "получатель", "перевод на", "отправлен", "списано") -> OperationType.TRANSFER_OUT
         containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment") -> OperationType.PURCHASE
