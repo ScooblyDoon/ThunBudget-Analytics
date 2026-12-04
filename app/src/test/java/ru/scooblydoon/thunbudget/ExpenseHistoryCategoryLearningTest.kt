@@ -10,8 +10,8 @@ class ExpenseHistoryCategoryLearningTest {
     fun learnsRepeatedMerchantOnlyWhenOneCategoryIsConsistent() {
         val rules = ExpenseHistoryCategoryLearning.deriveRules(
             listOf(
-                expense(1, "Покупка: Кофейня Ёлка", "Кафе и развлечения"),
-                expense(2, "Кофейня Елка", "Кафе и развлечения"),
+                expense(1, "Покупка: Кофейня Ёлка 450 ₽", "Кафе и развлечения"),
+                expense(2, "Кофейня Елка 520 руб.", "Кафе и развлечения"),
                 expense(3, "Пекарня на углу", "Продукты"),
                 expense(4, "Пекарня на углу", "Кафе и развлечения")
             )
