@@ -179,15 +179,15 @@ class BankNotificationSourceAdaptersTest {
 
     @Test
     fun sberEmojiPlusParsesIncomingSbpCreditAndSeparatesCardBalance() {
-        val notificationText =
-            "\u2795 70 ₽ по СБП от МАРК МИХАЙЛОВИЧ П.\n" +
-                "100,81 ₽ ••8551 \"Перевод денежных средств\""
+        val title = "\u2795 70 ₽ по СБП от МАРК МИХАЙЛОВИЧ П."
+        val balanceAndDescription = "100,81 ₽ ••8551 \"Перевод денежных средств\""
+        val notificationText = "$title\n$balanceAndDescription"
         val event = TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
-                title = "СберБанк",
-                text = notificationText,
-                bigText = notificationText,
+                title = title,
+                text = balanceAndDescription,
+                bigText = balanceAndDescription,
                 postTimeMillis = 1L,
                 sourceApplicationLabel = "СберБанк"
             )

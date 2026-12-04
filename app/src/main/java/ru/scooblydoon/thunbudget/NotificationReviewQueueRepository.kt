@@ -395,6 +395,9 @@ class NotificationReviewQueueRepository(
         ) return false
         if (first.operationType != second.operationType || first.flow != second.flow) return false
         if (first.amountKopecks == null || first.amountKopecks != second.amountKopecks) return false
+        if (first.currency != second.currency || first.category != second.category) return false
+        if (first.bankReferenceId != second.bankReferenceId) return false
+        if (first.reviewReasons != second.reviewReasons) return false
         if (!sameCounterparty(first.merchant, second.merchant)) return false
         if (!sameUserReviewData(first, second)) return false
         return normalizeDuplicatePayload(first.sourcePayload) ==
