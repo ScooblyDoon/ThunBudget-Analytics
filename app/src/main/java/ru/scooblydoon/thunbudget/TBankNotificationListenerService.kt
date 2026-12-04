@@ -16,6 +16,12 @@ import kotlinx.coroutines.sync.withLock
 internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
     (flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
+internal fun shouldIgnoreGroupSummaryNotification(
+    flags: Int,
+    hasActiveGroupChildren: Boolean
+): Boolean =
+    isTBankGroupSummaryNotification(flags) && hasActiveGroupChildren
+
 /**
  * Universal local listener for transaction notifications from any app package.
  * It only creates review candidates and never writes to the income or expense ledger.
@@ -121,6 +127,21 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val postedAt = sbn.postTime
         val notificationWhen = notification?.`when` ?: 0L
         val isGroupSummary = notification?.let { isTBankGroupSummaryNotification(it.flags) } ?: false
+        // Some banking apps expose a useful transaction only through the group
+        // summary. Prefer child notifications when Android still has them active,
+        // but do not discard a summary that has no active individual child.
+        val hasActiveGroupChildren = if (isGroupSummary) {
+            runCatching {
+                activeNotifications.orEmpty().any { active ->
+                    active.key != sbn.key &&
+                        active.packageName == packageName &&
+                        active.groupKey == sbn.groupKey &&
+                        !isTBankGroupSummaryNotification(active.notification.flags)
+                }
+            }.getOrDefault(false)
+        } else {
+            false
+        }
         val eventTimestampMillis = TBankNotificationParser.eventTimestampMillis(notificationWhen, postedAt)
         val deliveryKey = TBankNotificationParser.notificationDeliveryKey(
             sbn.key, notificationWhen, postedAt
@@ -140,9 +161,14 @@ class TBankNotificationListenerService : NotificationListenerService() {
                     return@launch
                 }
 
-                // A notification group summary aggregates child notifications and is not
-                // itself a bank transaction. Queue only the individual transaction cards.
-                if (isGroupSummary) {
+                // Ignore aggregate summaries only when the corresponding individual
+                // child notifications are still active and will be handled separately.
+                // If Android/Sber exposes only the summary, parse its explicit transaction text.
+                if (shouldIgnoreGroupSummaryNotification(
+                        notification?.flags ?: 0,
+                        hasActiveGroupChildren
+                    )
+                ) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch
                 }
