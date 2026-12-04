@@ -3,11 +3,12 @@ package ru.scooblydoon.thunbudget
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 /**
- * Local exact-merchant corrections learned from the user's manual category choices.
- * This is a lightweight rulebook layered above built-in merchant keywords.
+ * Local merchant rules used by the offline notification categorizer.
+ *
+ * Explicit user corrections and rules learned conservatively from confirmed
+ * expense history are stored separately. Manual corrections always win.
  */
 internal class MerchantCategoryRuleStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -15,63 +16,104 @@ internal class MerchantCategoryRuleStore(context: Context) {
         Context.MODE_PRIVATE
     )
 
+    private data class StoredRule(
+        val merchant: String,
+        val categoryName: String
+    )
+
     @Synchronized
-    fun load(): List<UserCategoryKeywordRule> =
+    fun load(): List<UserCategoryKeywordRule> {
+        val manual = readRows(MANUAL_KEY)
+        val manuallyConfiguredMerchants = manual
+            .mapTo(mutableSetOf()) { ExpenseHistoryCategoryLearning.normalize(it.merchant) }
+        val historical = readRows(HISTORY_KEY).filterNot {
+            ExpenseHistoryCategoryLearning.normalize(it.merchant) in manuallyConfiguredMerchants
+        }
+
+        return (manual + historical).map { row ->
+            UserCategoryKeywordRule(
+                categoryName = row.categoryName,
+                keywords = listOf(row.merchant),
+                enabled = true
+            )
+        }
+    }
+
+    @Synchronized
+    fun availableCategoryNames(defaults: Collection<String>): List<String> =
+        (defaults + load().map { it.categoryName })
+            .distinctBy(ExpenseHistoryCategoryLearning::normalize)
+
+    /**
+     * Persists an explicit correction. It replaces only the manual rule for
+     * this normalized merchant; the historical rule remains as a lower layer.
+     */
+    @Synchronized
+    fun save(merchant: String, categoryName: String) {
+        val normalizedMerchant = ExpenseHistoryCategoryLearning.normalize(merchant)
+        val safeMerchant = merchant.trim().take(100)
+        val safeCategory = categoryName.trim().take(80)
+        require(normalizedMerchant.isNotBlank() && safeCategory.isNotBlank())
+
+        val rows = readRows(MANUAL_KEY)
+            .filterNot {
+                ExpenseHistoryCategoryLearning.normalize(it.merchant) == normalizedMerchant
+            }
+            .toMutableList()
+        rows += StoredRule(safeMerchant, safeCategory)
+        persistRows(MANUAL_KEY, rows.takeLast(MAX_MANUAL_RULES))
+    }
+
+    /**
+     * Rebuilds the derived layer from confirmed ledger entries.
+     * A manual rule for the same merchant is preserved and takes precedence.
+     */
+    @Synchronized
+    fun refreshFromExpenseHistory(expenses: Iterable<Expense>) {
+        val manualMerchants = readRows(MANUAL_KEY)
+            .mapTo(mutableSetOf()) { ExpenseHistoryCategoryLearning.normalize(it.merchant) }
+        val derived = ExpenseHistoryCategoryLearning.deriveRules(expenses)
+            .asSequence()
+            .filterNot {
+                ExpenseHistoryCategoryLearning.normalize(it.merchant) in manualMerchants
+            }
+            .take(MAX_HISTORY_RULES)
+            .map { StoredRule(it.merchant, it.categoryName) }
+            .toList()
+        persistRows(HISTORY_KEY, derived)
+    }
+
+    private fun readRows(key: String): List<StoredRule> =
         runCatching {
-            val root = JSONArray(preferences.getString(KEY, "[]"))
+            val root = JSONArray(preferences.getString(key, "[]"))
             (0 until root.length()).mapNotNull { index ->
                 val row = root.optJSONObject(index) ?: return@mapNotNull null
                 val merchant = row.optString("merchant").trim()
                 val category = row.optString("category").trim()
                 if (merchant.isBlank() || category.isBlank()) null
-                else UserCategoryKeywordRule(
-                    categoryName = category,
-                    keywords = listOf(merchant),
-                    enabled = true
-                )
+                else StoredRule(merchant, category)
             }
         }.getOrDefault(emptyList())
 
-    @Synchronized
-    fun availableCategoryNames(defaults: Collection<String>): List<String> =
-        (defaults + load().map { it.categoryName }).distinctBy { normalize(it) }
-
-    @Synchronized
-    fun save(merchant: String, categoryName: String) {
-        val normalizedMerchant = normalize(merchant)
-        val safeMerchant = merchant.trim().take(100)
-        val safeCategory = categoryName.trim().take(80)
-        require(normalizedMerchant.isNotBlank() && safeCategory.isNotBlank())
-
-        val rows = runCatching {
-            val current = JSONArray(preferences.getString(KEY, "[]"))
-            (0 until current.length()).mapNotNull { current.optJSONObject(it) }
-                .filterNot { normalize(it.optString("merchant")) == normalizedMerchant }
-                .toMutableList()
-        }.getOrDefault(mutableListOf())
-
-        rows += JSONObject()
-            .put("merchant", safeMerchant)
-            .put("category", safeCategory)
-
-        // Keep the rulebook bounded; most recent explicit choices remain at the end.
-        val retained = rows.takeLast(MAX_RULES)
-        val encoded = JSONArray().apply { retained.forEach(::put) }.toString()
-        check(preferences.edit().putString(KEY, encoded).commit()) {
-            "Не удалось сохранить правило категоризации магазина."
+    private fun persistRows(key: String, rows: List<StoredRule>) {
+        val encoded = JSONArray().apply {
+            rows.forEach { row ->
+                put(
+                    JSONObject()
+                        .put("merchant", row.merchant)
+                        .put("category", row.categoryName)
+                )
+            }
+        }.toString()
+        check(preferences.edit().putString(key, encoded).commit()) {
+            "Не удалось сохранить правила категоризации магазинов."
         }
     }
 
-    private fun normalize(value: String): String =
-        value.trim()
-            .lowercase(Locale.ROOT)
-            .replace('ё', 'е')
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .trim()
-            .replace(Regex("\\s+"), " ")
-
     private companion object {
-        const val KEY = "merchant_category_rules_v1"
-        const val MAX_RULES = 300
+        const val MANUAL_KEY = "merchant_category_rules_v1"
+        const val HISTORY_KEY = "merchant_category_history_rules_v1"
+        const val MAX_MANUAL_RULES = 300
+        const val MAX_HISTORY_RULES = 500
     }
 }
