@@ -72,6 +72,45 @@ class TBankNotificationParserTest {
         assertEquals(1_300L, event.amountKopecks)
     }
 
+    @Test fun parsesOutgoingSberCardToCardTransferWithoutSbpLabel() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод с карты *1234 на карту *5678 1 500 ₽. Баланс карты 5 000 ₽",
+                title = "СберБанк",
+                key = "sber-card-transfer-out"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(150_000L, event.amountKopecks)
+        assertEquals("Другое", event.category)
+        assertEquals("bank:ru.sberbankmobile:sber-card-transfer-out", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesSberOutgoingTransferWhenNotificationSaysTransferredFromCard() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "С карты переведено 750 ₽",
+                title = "СберБанк",
+                key = "sber-card-transfer-sent"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(75_000L, event.amountKopecks)
+    }
+
+    @Test fun doesNotAcceptSberTransferTitleWithoutAnAmountFromGenericBankSource() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input("Перевод с карты", title = "СберБанк")
+                    .copy(packageName = "ru.sberbankmobile")
+            )
+        )
+    }
+
     @Test fun parsesSberCardTopUpAndIgnoresFollowingBalance() {
         val event = TBankNotificationParser.parse(
             input(
