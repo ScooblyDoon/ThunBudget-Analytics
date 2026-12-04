@@ -34,7 +34,7 @@ class TBankNotificationParserTest {
     @Test fun parsesPositiveSignedSbpTransferFromAnotherBankAndIgnoresCardBalance() {
         val event = TBankNotificationParser.parse(
             input(
-                "+ 13 ₽ по СБП от отправителя\\n13,81 ₽ •• 8551 \\"Перевод\\\"",
+                "+ 13 ₽ по СБП от отправителя\n13,81 ₽ •• 8551 \"Перевод\"",
                 title = "Альфа-Банк",
                 key = "alpha-sbp-13"
             ).copy(packageName = "ru.alfabank.mobile.android")
