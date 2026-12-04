@@ -108,23 +108,21 @@ object TBankNotificationParser {
     }
 
     fun parse(input: Input): ParsedEvent? {
-        if (input.packageName.isBlank()) return null
-        val raw = listOfNotNull(input.title, input.text, input.bigText)
+        val adapter = BankNotificationSourceAdapterRegistry.resolve(source.packageName) ?: return null
+        val source = adapter.prepare(input)
+        if (source.packageName.isBlank()) return null
+        val raw = listOfNotNull(source.title, source.text, source.bigText)
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
         if (raw.isBlank()) return null
 
         val normalized = normalize(raw)
         val type = classify(normalized)
-        // Other apps are accepted only when the text contains a recognized transaction type.
-        // This keeps unrelated notifications out of the review queue while allowing bank packages to vary.
         val amount = parseAmountKopecks(raw, type)
-        // Since the listener now observes all app notifications, non-T-Bank sources
-        // must contain both a recognized operation and an explicit monetary amount.
-        if (input.packageName != T_BANK_PACKAGE &&
-            (type == OperationType.UNKNOWN || amount == null)
-        ) return null
+        // Vendor adapters decide how much evidence is required before a callback
+        // can enter the review queue. The generic fallback is intentionally strict.
+        if (!adapter.accepts(type, amount)) return null
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
-        val extractedMerchant = extractMerchant(raw, normalized, input.title)
+        val extractedMerchant = extractMerchant(raw, normalized, source.title)
         val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, merchantCatalog)
         val merchant = catalogMatch?.canonicalName ?: extractedMerchant
         val reasons = mutableListOf<ReviewReason>()
@@ -152,19 +150,17 @@ object TBankNotificationParser {
         val category = when {
             flow != Flow.EXPENSE -> null
             type == OperationType.TRANSFER_OUT ->
-                input.availableCategories.firstOrNull { it.equals("Другое", ignoreCase = true) }
-                    ?: input.availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) }
+                source.availableCategories.firstOrNull { it.equals("Другое", ignoreCase = true) }
+                    ?: source.availableCategories.firstOrNull { it.equals("Прочее", ignoreCase = true) }
             else -> resolveExpenseCategory(
-                merchant, normalized, input.availableCategories, input.userCategoryRules,
+                merchant, normalized, source.availableCategories, source.userCategoryRules,
                 catalogMatch?.categoryName
             )
         }
-        val stableId = input.bankReferenceId?.takeIf { it.isNotBlank() }
-            ?: input.notificationKey?.takeIf { it.isNotBlank() }
-        // Preserve the established T-Bank key namespace so queued notifications
-        // from existing installs keep their duplicate identity across this update.
-        val dedupeNamespace = if (input.packageName == T_BANK_PACKAGE) "tbank" else "bank"
-        val dedupeKey = stableId?.let { "$dedupeNamespace:${input.packageName}:$it" }
+        val stableId = source.bankReferenceId?.takeIf { it.isNotBlank() }
+            ?: source.notificationKey?.takeIf { it.isNotBlank() }
+        // Each source adapter owns its namespace to preserve legacy keys and prevent cross-bank collisions.
+        val dedupeKey = stableId?.let { adapter.deduplicationNamespace + ":" + source.packageName + ":" + it }
         val confidence = when {
             type == OperationType.UNKNOWN -> 0.0
             type in setOf(OperationType.REFUND, OperationType.REVERSAL, OperationType.OWN_ACCOUNT_TRANSFER) -> 0.65
@@ -174,8 +170,8 @@ object TBankNotificationParser {
         }
 
         return ParsedEvent(
-            type, flow, amount, currency, merchant, category, input.postTimeMillis,
-            input.notificationKey, input.bankReferenceId, input.maskedAccount,
+            type, flow, amount, currency, merchant, category, source.postTimeMillis,
+            source.notificationKey, source.bankReferenceId, source.maskedAccount,
             reasons.distinct(), confidence, dedupeKey
         )
     }
