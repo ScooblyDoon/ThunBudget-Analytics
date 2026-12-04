@@ -166,40 +166,41 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(2, queue.loadPending().size)
     }
 
-    @Test fun sameSberTransferReplayCoalescesAlreadyExistingDuplicatesButKeepsReviewedState() {
+    @Test fun loadAllCoalescesHistoricalSberDuplicatesAndKeepsReviewedState() {
         val payload = "➖ 2 ₽ Альфа-Банк\n📉 30,81 ₽ ••8551"
 
-        // Seed two historical rows to represent duplicates already persisted by
-        // earlier releases, before semantic redelivery protection was installed.
+        // Seed an already-confirmed copy and a pending duplicate as if both
+        // had been persisted by an older release.
         val firstStore = MemoryStore()
-        NotificationReviewQueueRepository(firstStore) { "legacy-sber-one" }
-            .enqueue(sberTransfer(1_795_000_000_000L, "sber-key@first"), "ru.sberbankmobile", payload)
+        val firstQueue = NotificationReviewQueueRepository(firstStore) { "legacy-sber-one" }
+        firstQueue.enqueue(
+            sberTransfer(1_795_000_000_000L, "sber-key@first"),
+            "ru.sberbankmobile",
+            payload
+        )
+        val confirmedId = firstQueue.loadPending().single().id
+        assertTrue(firstQueue.confirm(confirmedId, 1_795_000_003_000L))
         val firstRow = firstStore.value!!.lineSequence().drop(1).single()
 
         val secondStore = MemoryStore()
         NotificationReviewQueueRepository(secondStore) { "legacy-sber-two" }
-            .enqueue(sberTransfer(1_795_000_001_000L, "sber-key@second"), "ru.sberbankmobile", payload)
-        val secondRow = secondStore.value!!.lineSequence().drop(1).single()
-
-        val store = MemoryStore().apply {
-            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\n$firstRow\n$secondRow\n"
-        }
-        val queue = NotificationReviewQueueRepository(store)
-        assertEquals(2, queue.loadPending().size)
-
-        val older = queue.loadPending().first()
-        assertTrue(queue.confirm(older.id, 1_795_000_003_000L))
-
-        assertEquals(
-            NotificationQueueEnqueueResult.ALREADY_REVIEWED,
-            queue.enqueue(
-                sberTransfer(1_795_000_002_000L, "sber-key@third"),
+            .enqueue(
+                sberTransfer(1_795_000_001_000L, "sber-key@second"),
                 "ru.sberbankmobile",
                 payload
             )
-        )
-        assertEquals(1, queue.loadAll().size)
-        assertEquals(NotificationQueueStatus.CONFIRMED, queue.loadAll().single().status)
+        val secondRow = secondStore.value!!.lineSequence().drop(1).single()
+
+        val legacyStore = MemoryStore().apply {
+            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\n$firstRow\n$secondRow\n"
+        }
+        val reopenedQueue = NotificationReviewQueueRepository(legacyStore)
+
+        val items = reopenedQueue.loadAll()
+        assertEquals(1, items.size)
+        assertEquals(confirmedId, items.single().id)
+        assertEquals(NotificationQueueStatus.CONFIRMED, items.single().status)
+        assertTrue(reopenedQueue.loadActionable().single().id == confirmedId)
     }
 
     @Test fun stableIdentityPreventsDuplicateDelivery() {

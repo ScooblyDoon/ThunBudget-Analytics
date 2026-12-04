@@ -75,9 +75,22 @@ class NotificationReviewQueueRepository(
     }
 
     @Synchronized
-    fun loadAll(): List<NotificationQueueItem> =
-        decode(store.read().orEmpty())
-            .sortedWith(compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id })
+    fun loadAll(): List<NotificationQueueItem> {
+        val decoded = decode(store.read().orEmpty())
+        val coalesced = coalescePersistedSberRedeliveries(decoded)
+        if (coalesced.size != decoded.size) {
+            // Never drop in-memory rows if persistence fails. The next read can
+            // retry the same conservative cleanup.
+            if (!persist(coalesced)) {
+                return decoded.sortedWith(
+                    compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id }
+                )
+            }
+        }
+        return coalesced.sortedWith(
+            compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id }
+        )
+    }
 
     @Synchronized
     fun loadPending(): List<NotificationQueueItem> =
@@ -332,6 +345,59 @@ class NotificationReviewQueueRepository(
             if (existing.id != id) existing else replacement
         }
         return persist(updated)
+    }
+
+    /**
+     * Remove only already-persisted Sber re-deliveries when the review inbox is
+     * read. This also repairs duplicate cards created by earlier releases even
+     * when Android no longer has the original notification active to replay.
+     *
+     * Grouping requires the same source, transfer type/direction, amount,
+     * counterparty and exact redacted payload, with the whole group's time span
+     * inside the short redelivery window. A stronger reviewed/imported state wins.
+     */
+    private fun coalescePersistedSberRedeliveries(
+        items: List<NotificationQueueItem>
+    ): List<NotificationQueueItem> {
+        val groups = mutableListOf<MutableList<NotificationQueueItem>>()
+        items.sortedBy { it.observedAtMillis }.forEach { candidate ->
+            val group = groups.firstOrNull { existingGroup ->
+                val first = existingGroup.first()
+                isSameSberQueueEvent(first, candidate) &&
+                    (maxOf(existingGroup.maxOf { it.observedAtMillis }, candidate.observedAtMillis) -
+                        minOf(existingGroup.minOf { it.observedAtMillis }, candidate.observedAtMillis)) <=
+                    SBER_REDELIVERY_WINDOW_MILLIS
+            }
+            if (group == null) {
+                groups += mutableListOf(candidate)
+            } else {
+                group += candidate
+            }
+        }
+        return groups.map { group ->
+            group.maxWithOrNull(
+                compareBy<NotificationQueueItem> { duplicateStatusPriority(it.status) }
+                    .thenBy { -it.observedAtMillis }
+            )!!
+        }
+    }
+
+    private fun isSameSberQueueEvent(
+        first: NotificationQueueItem,
+        second: NotificationQueueItem
+    ): Boolean {
+        if (!SberBankNotificationSourceAdapter.supports(first.sourcePackage)) return false
+        if (first.sourcePackage != second.sourcePackage) return false
+        if (first.operationType !in setOf(
+                TBankNotificationParser.OperationType.TRANSFER_IN.name,
+                TBankNotificationParser.OperationType.TRANSFER_OUT.name
+            )
+        ) return false
+        if (first.operationType != second.operationType || first.flow != second.flow) return false
+        if (first.amountKopecks == null || first.amountKopecks != second.amountKopecks) return false
+        if (!sameCounterparty(first.merchant, second.merchant)) return false
+        return normalizeDuplicatePayload(first.sourcePayload) ==
+            normalizeDuplicatePayload(second.sourcePayload)
     }
 
     private fun isSameSberTransferRedelivery(
