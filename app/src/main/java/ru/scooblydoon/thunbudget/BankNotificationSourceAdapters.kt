@@ -67,10 +67,10 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         // Recognize a bank marker on that same amount line instead of maintaining
         // a brittle allowlist of every Russian bank brand.
         val signedAmountCounterparty = Regex(
-            """(?imu)^\s*[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)\s+([^\r\n]{2,64})\s*$"""
+            """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
         ).find(raw)?.groupValues?.getOrNull(1)?.trim()
         val hasBankBrandAfterSignedAmount = signedAmountCounterparty?.let { counterparty ->
-            Regex("""(?iu)(?:\bбанк\b|\bbank\b|\bвтб\b|тинькофф)""")
+            Regex("""(?iu)(?:банк|bank|\bвтб\b|тинькофф)""")
                 .containsMatchIn(counterparty)
         } == true
         val hasNamedCounterparty =
