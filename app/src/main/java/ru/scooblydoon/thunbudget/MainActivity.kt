@@ -7131,11 +7131,15 @@ private fun SettingsDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Последнее уведомление: " + runCatching {
-                                DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
-                                    .withZone(java.time.ZoneId.systemDefault())
-                                    .format(java.time.Instant.ofEpochMilli(bankListenerDiagnostics.lastNotificationAtMillis))
-                            }.getOrDefault("—"),
+                            "Последнее уведомление: " + bankListenerDiagnostics.lastNotificationAtMillis
+                                .takeIf { it > 0L }
+                                ?.let { timestamp ->
+                                    runCatching {
+                                        DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+                                            .withZone(java.time.ZoneId.systemDefault())
+                                            .format(java.time.Instant.ofEpochMilli(timestamp))
+                                    }.getOrDefault("—")
+                                }.orEmpty().ifBlank { "—" },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
