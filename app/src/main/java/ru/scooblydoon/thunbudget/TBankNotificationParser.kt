@@ -46,7 +46,8 @@ object TBankNotificationParser {
             "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
             "Покупки", "Здоровье", "Накопления", "Личные расходы", "Другое", "Прочее"
         ),
-        val userCategoryRules: List<UserCategoryKeywordRule> = emptyList()
+        val userCategoryRules: List<UserCategoryKeywordRule> = emptyList(),
+        val sourceApplicationLabel: String? = null
     )
 
     data class ParsedEvent(
@@ -108,7 +109,10 @@ object TBankNotificationParser {
     }
 
     fun parse(input: Input): ParsedEvent? {
-        val adapter = BankNotificationSourceAdapterRegistry.resolve(input.packageName) ?: return null
+        val adapter = BankNotificationSourceAdapterRegistry.resolve(
+            input.packageName,
+            input.sourceApplicationLabel
+        ) ?: return null
         val source = adapter.prepare(input)
         if (source.packageName.isBlank()) return null
         val raw = listOfNotNull(source.title, source.text, source.bigText)
@@ -340,7 +344,7 @@ object TBankNotificationParser {
      */
     private fun parseAmountKopecks(raw: String, type: OperationType): Long? {
         val amountPattern =
-            """(?<![\p{L}\d])(?:\+|−|-)?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
+            """(?<![\p{L}\d])(?:\+|[-−–—])?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         val matches = Regex(amountPattern, RegexOption.IGNORE_CASE).findAll(raw).toList()
         if (matches.isEmpty()) return null
 
@@ -381,7 +385,7 @@ object TBankNotificationParser {
             val signedAmounts = matches.filter { match ->
                 val prefix = match.value.trimStart().firstOrNull()
                 if (expectedSign == "+") prefix == '+'
-                else prefix == '-' || prefix == '−'
+                else prefix in setOf('-', '−', '–', '—')
             }
             if (signedAmounts.size == 1) return amountToKopecks(signedAmounts.single())
         }

@@ -22,9 +22,31 @@ class TBankNotificationParserTest {
             input("− 1 ₽ Т-Банк", title = "Исходящий перевод")
                 .copy(packageName = "ru.sberbankmobile")
         )
-        assertTrue(shouldIgnoreGroupSummaryNotification(summaryFlag, event, listOf(event)))
-        assertFalse(shouldIgnoreGroupSummaryNotification(summaryFlag, event, emptyList()))
-        assertFalse(shouldIgnoreGroupSummaryNotification(0, event, listOf(event)))
+        val key = event?.notificationKey.orEmpty()
+        assertTrue(shouldIgnoreGroupedNotification(true, event, listOf(event), setOf(key)))
+        assertFalse(shouldIgnoreGroupedNotification(true, event, listOf(event), emptySet()))
+        assertFalse(shouldIgnoreGroupedNotification(false, event, listOf(event), setOf(key)))
+    }
+
+    @Test fun groupedSummaryIsOnlySuppressedWhenMatchingSiblingWasAlreadyQueued() {
+        val summary = TBankNotificationParser.parse(
+            input("− 1 ₽ Т-Банк", title = "Исходящий перевод", key = "summary-key")
+                .copy(packageName = "ru.sberbankmobile")
+        )!!
+        val activeChildNotYetQueued = summary.copy(
+            notificationKey = "child-key",
+            safeDeduplicationKey = "bank:ru.sberbankmobile:child-key"
+        )
+        assertFalse(
+            shouldIgnoreGroupedNotification(
+                true, summary, listOf(activeChildNotYetQueued), emptySet()
+            )
+        )
+        assertTrue(
+            shouldIgnoreGroupedNotification(
+                true, summary, listOf(activeChildNotYetQueued), setOf("child-key")
+            )
+        )
     }
 
     @Test fun groupedSummaryIsOnlySuppressedWhenChildIsTheSameTransaction() {
@@ -39,7 +61,7 @@ class TBankNotificationParserTest {
             safeDeduplicationKey = "bank:ru.sberbankmobile:child-key"
         )
         val differentAmount = sameChild.copy(amountKopecks = 200L)
-        val differentTime = sameChild.copy(observedAtMillis = summary.observedAtMillis + 180_001L)
+        val differentTime = sameChild.copy(observedAtMillis = summary.observedAtMillis + 5_001L)
 
         assertTrue(areSameGroupedBankNotificationEvents(summary, sameChild))
         assertFalse(areSameGroupedBankNotificationEvents(summary, differentAmount))
@@ -91,6 +113,19 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
         assertEquals(1_300L, event.amountKopecks)
         assertEquals("bank:ru.sberbankmobile:sber-sbp-in-13", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesSberNegativeTransferWithAllCommonUnicodeDashCharacters() {
+        listOf("-", "−", "–", "—").forEachIndexed { index, sign ->
+            val event = TBankNotificationParser.parse(
+                input("$sign 1 ₽ Т-Банк\n48,81 ₽ ••8551", title = "СберБанк", key = "sber-dash-$index")
+                    .copy(packageName = "ru.sberbankmobile")
+            )!!
+
+            assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+            assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+            assertEquals(100L, event.amountKopecks)
+        }
     }
 
     @Test fun parsesSberOutgoingTransferWhenSignedAmountIsInMessageBody() {

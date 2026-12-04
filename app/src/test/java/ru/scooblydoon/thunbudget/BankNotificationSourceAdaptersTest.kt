@@ -67,6 +67,17 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun sberApplicationLabelSelectsSberAdapterWhenPackageNameIsVendorWrapped() {
+        assertSame(
+            SberBankNotificationSourceAdapter,
+            BankNotificationSourceAdapterRegistry.resolve(
+                "com.vendor.securebank.wrapper",
+                "СберБанк"
+            )
+        )
+    }
+
+    @Test
     fun blankPackageDoesNotResolveToAnAdapter() {
         assertTrue(BankNotificationSourceAdapterRegistry.resolve(" ") == null)
     }

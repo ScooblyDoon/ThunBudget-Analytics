@@ -50,12 +50,17 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         return normalized.contains("sber") || normalized.contains("sbrf")
     }
 
+    fun supportsApplicationLabel(label: String?): Boolean {
+        val normalized = label.orEmpty().lowercase()
+        return normalized.contains("сбер") || normalized.contains("sber")
+    }
+
     override fun prepare(input: TBankNotificationParser.Input): TBankNotificationParser.Input {
         val raw = listOfNotNull(input.title, input.text, input.bigText)
             .filter { it.isNotBlank() }
             .joinToString("\n")
         val hasSignedNegativeAmount = Regex(
-            """(?iu)(?:^|[\s:])[-−]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
+            """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
         val hasNamedCounterparty = Regex(
             """(?iu)(?:т[\s-]?банк|тинькофф|перевод|получател|кому\s*:)"""
@@ -110,6 +115,16 @@ internal object BankNotificationSourceAdapterRegistry {
         GenericBankNotificationSourceAdapter
     )
 
-    fun resolve(packageName: String): BankNotificationSourceAdapter? =
-        adapters.firstOrNull { it.supports(packageName) }
+    fun resolve(
+        packageName: String,
+        sourceApplicationLabel: String? = null
+    ): BankNotificationSourceAdapter? {
+        adapters.firstOrNull { it === TBankNotificationSourceAdapter && it.supports(packageName) }
+            ?.let { return it }
+        if (
+            SberBankNotificationSourceAdapter.supports(packageName) ||
+            SberBankNotificationSourceAdapter.supportsApplicationLabel(sourceApplicationLabel)
+        ) return SberBankNotificationSourceAdapter
+        return GenericBankNotificationSourceAdapter.takeIf { it.supports(packageName) }
+    }
 }

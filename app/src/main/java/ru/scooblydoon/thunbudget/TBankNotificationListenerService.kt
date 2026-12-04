@@ -16,14 +16,18 @@ import kotlinx.coroutines.sync.withLock
 internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
     (flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
-internal fun shouldIgnoreGroupSummaryNotification(
-    flags: Int,
-    summaryEvent: TBankNotificationParser.ParsedEvent?,
-    activeGroupChildEvents: List<TBankNotificationParser.ParsedEvent?>
+internal fun shouldIgnoreGroupedNotification(
+    hasNotificationGroup: Boolean,
+    currentEvent: TBankNotificationParser.ParsedEvent?,
+    activeSiblingEvents: List<TBankNotificationParser.ParsedEvent?>,
+    alreadyQueuedSiblingNotificationKeys: Set<String>
 ): Boolean =
-    isTBankGroupSummaryNotification(flags) &&
-        activeGroupChildEvents.any { child ->
-            areSameGroupedBankNotificationEvents(summaryEvent, child)
+    hasNotificationGroup &&
+        isParseableBankNotificationCandidate(currentEvent) &&
+        activeSiblingEvents.any { sibling ->
+            areSameGroupedBankNotificationEvents(currentEvent, sibling) &&
+                !sibling?.notificationKey.isNullOrBlank() &&
+                sibling?.notificationKey in alreadyQueuedSiblingNotificationKeys
         }
 
 internal fun areSameGroupedBankNotificationEvents(
@@ -69,7 +73,8 @@ private data class ActiveGroupNotificationSnapshot(
     val payload: BankNotificationTextPayload,
     val notificationKey: String,
     val notificationWhenMillis: Long,
-    val postTimeMillis: Long
+    val postTimeMillis: Long,
+    val sourceApplicationLabel: String?
 )
 
 /**
@@ -83,6 +88,7 @@ private data class ActiveGroupNotificationSnapshot(
 class TBankNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val historyRulesMutex = Mutex()
+    private val groupedQueueMutex = Mutex()
 
     @Volatile
     private var historyRulesLoaded = false
@@ -155,20 +161,25 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val notification = sbn.notification
         val payload = BankNotificationTextExtractor.extract(notification)
         val packageName = sbn.packageName
+        val sourceApplicationLabel = runCatching {
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(packageName, 0)
+            ).toString()
+        }.getOrNull()
         val postedAt = sbn.postTime
         val notificationWhen = notification.`when`
-        val isGroupSummary = isTBankGroupSummaryNotification(notification.flags)
+        val hasNotificationGroup = !sbn.groupKey.isNullOrBlank()
 
-        // Snapshot sibling text before leaving the Android callback. A summary is
-        // suppressed only when a sibling can itself be parsed as a transaction.
-        val activeGroupChildren = if (isGroupSummary && !sbn.groupKey.isNullOrBlank()) {
+        // Snapshot every sibling (summary and child) before leaving the Android
+        // callback. We only suppress this callback later if an equivalent sibling
+        // has already been committed to the local review queue.
+        val activeGroupSiblings = if (hasNotificationGroup) {
             runCatching {
                 activeNotifications.orEmpty()
                     .filter { active ->
                         active.key != sbn.key &&
                             active.packageName == packageName &&
-                            active.groupKey == sbn.groupKey &&
-                            !isTBankGroupSummaryNotification(active.notification.flags)
+                            active.groupKey == sbn.groupKey
                     }
                     .map { active ->
                         ActiveGroupNotificationSnapshot(
@@ -176,7 +187,12 @@ class TBankNotificationListenerService : NotificationListenerService() {
                             payload = BankNotificationTextExtractor.extract(active.notification),
                             notificationKey = active.key,
                             notificationWhenMillis = active.notification.`when`,
-                            postTimeMillis = active.postTime
+                            postTimeMillis = active.postTime,
+                            sourceApplicationLabel = runCatching {
+                                packageManager.getApplicationLabel(
+                                    packageManager.getApplicationInfo(active.packageName, 0)
+                                ).toString()
+                            }.getOrNull()
                         )
                     }
             }.getOrDefault(emptyList())
@@ -230,51 +246,67 @@ class TBankNotificationListenerService : NotificationListenerService() {
                         postTimeMillis = eventTimestampMillis,
                         notificationKey = deliveryKey,
                         availableCategories = availableCategoryNames,
-                        userCategoryRules = learnedRules
+                        userCategoryRules = learnedRules,
+                        sourceApplicationLabel = sourceApplicationLabel
                     )
                 )
-                val activeGroupChildEvents = activeGroupChildren.map { child ->
-                    val childTimestamp = TBankNotificationParser.eventTimestampMillis(
-                        child.notificationWhenMillis,
-                        child.postTimeMillis
+                val activeGroupSiblingEvents = activeGroupSiblings.map { sibling ->
+                    val siblingTimestamp = TBankNotificationParser.eventTimestampMillis(
+                        sibling.notificationWhenMillis,
+                        sibling.postTimeMillis
                     )
-                    val childInput = TBankNotificationParser.Input(
-                        packageName = child.packageName,
+                    val siblingInput = TBankNotificationParser.Input(
+                        packageName = sibling.packageName,
                         title = TBankNotificationParser.combineNotificationTitles(
-                            child.payload.title,
-                            child.payload.bigTitle
+                            sibling.payload.title,
+                            sibling.payload.bigTitle
                         ),
-                        text = child.payload.text,
-                        bigText = child.payload.bigText,
-                        postTimeMillis = childTimestamp,
+                        text = sibling.payload.text,
+                        bigText = sibling.payload.bigText,
+                        postTimeMillis = siblingTimestamp,
                         notificationKey = TBankNotificationParser.notificationDeliveryKey(
-                            child.notificationKey,
-                            child.notificationWhenMillis,
-                            child.postTimeMillis
+                            sibling.notificationKey,
+                            sibling.notificationWhenMillis,
+                            sibling.postTimeMillis
                         ),
                         availableCategories = availableCategoryNames,
-                        userCategoryRules = learnedRules
+                        userCategoryRules = learnedRules,
+                        sourceApplicationLabel = sibling.sourceApplicationLabel
                     )
-                    TBankNotificationParser.parse(childInput)
-                }
-                if (shouldIgnoreGroupSummaryNotification(
-                        notification.flags,
-                        parsed,
-                        activeGroupChildEvents
-                    )
-                ) {
-                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                    return@launch
-                }
-                if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
-                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
-                    return@launch
+                    TBankNotificationParser.parse(siblingInput)
                 }
 
                 val redactedPayload = NotificationPayloadRedactor.redact(
                     payload.redactedSourceText()
                 )
-                when (queueRepository.enqueue(parsed, packageName, redactedPayload)) {
+                var wasIgnoredAsGroupedDuplicate = false
+                val enqueueResult = groupedQueueMutex.withLock {
+                    val queuedSiblingKeys = queueRepository.loadAll()
+                        .asSequence()
+                        .filter { it.sourcePackage == packageName }
+                        .mapNotNull { it.notificationKey }
+                        .toSet()
+                    if (shouldIgnoreGroupedNotification(
+                            hasNotificationGroup,
+                            parsed,
+                            activeGroupSiblingEvents,
+                            queuedSiblingKeys
+                        )
+                    ) {
+                        wasIgnoredAsGroupedDuplicate = true
+                        null
+                    } else if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
+                        null
+                    } else {
+                        queueRepository.enqueue(parsed, packageName, redactedPayload)
+                    }
+                }
+
+                if (wasIgnoredAsGroupedDuplicate || enqueueResult == null) {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    return@launch
+                }
+                when (enqueueResult) {
                     NotificationQueueEnqueueResult.INSERTED ->
                         NotificationListenerDiagnosticsStore.onQueued(applicationContext)
                     NotificationQueueEnqueueResult.ALREADY_QUEUED,
