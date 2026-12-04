@@ -61,6 +61,17 @@ class TBankNotificationParserTest {
         assertEquals("Другое", event.category)
     }
 
+    @Test fun parsesUnicodeMinusSignedSberSbpTransfer() {
+        val event = TBankNotificationParser.parse(
+            input("− 13 ₽ по СБП получателю", title = "СберБанк", key = "sber-sbp-unicode-minus")
+                .copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(1_300L, event.amountKopecks)
+    }
+
     @Test fun parsesSberCardTopUpAndIgnoresFollowingBalance() {
         val event = TBankNotificationParser.parse(
             input(
