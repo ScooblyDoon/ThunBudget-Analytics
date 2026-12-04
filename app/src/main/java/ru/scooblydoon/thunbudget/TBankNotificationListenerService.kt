@@ -130,6 +130,16 @@ class TBankNotificationListenerService : NotificationListenerService() {
         serviceScope.launch {
             try {
                 NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
+
+                // Track observed app packages locally so the user can choose sources.
+                // Default mode accepts all apps; selected-only mode applies an explicit allowlist.
+                val sourceSettings = BankNotificationSourceSettingsStore(applicationContext)
+                sourceSettings.recordSeenSource(packageName, postedAt)
+                if (!sourceSettings.isSourceEnabled(packageName)) {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    return@launch
+                }
+
                 // A notification group summary aggregates child notifications and is not
                 // itself a bank transaction. Queue only the individual transaction cards.
                 if (isGroupSummary) {
