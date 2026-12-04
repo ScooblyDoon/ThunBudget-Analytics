@@ -137,6 +137,10 @@ class TBankNotificationListenerService : NotificationListenerService() {
         NotificationReviewQueueRepositoryProvider.get(applicationContext)
     }
 
+    private val captureAuditRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        NotificationCaptureAuditRepositoryProvider.get(applicationContext)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         connectedListener = this
@@ -282,6 +286,36 @@ class TBankNotificationListenerService : NotificationListenerService() {
         ).toString()
     }.getOrNull()
 
+    private fun appendCaptureLog(
+        snapshot: IncomingNotificationSnapshot,
+        outcome: NotificationCaptureOutcome,
+        parsed: TBankNotificationParser.ParsedEvent? = null,
+        details: String? = null
+    ) {
+        val saved = captureAuditRepository.appendEvent(
+            NotificationCaptureLogEntry(
+                id = java.util.UUID.randomUUID().toString(),
+                sourcePackage = snapshot.packageName,
+                sourceLabel = snapshot.sourceApplicationLabel,
+                observedAtMillis = snapshot.eventTimestampMillis,
+                outcome = outcome,
+                notificationKey = snapshot.deliveryKey,
+                operationType = parsed?.operationType?.name,
+                flow = parsed?.flow?.name,
+                amountKopecks = parsed?.amountKopecks,
+                merchant = parsed?.merchant,
+                details = details,
+                messagePreview = snapshot.payload.redactedSourceText()
+            )
+        )
+        if (!saved) {
+            NotificationListenerDiagnosticsStore.onError(
+                applicationContext,
+                IllegalStateException("Не удалось сохранить локальный журнал захвата.")
+            )
+        }
+    }
+
     private suspend fun processNotification(snapshot: IncomingNotificationSnapshot) {
         val packageName = snapshot.packageName
         val payload = snapshot.payload
@@ -289,6 +323,11 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val deliveryKey = snapshot.deliveryKey
         val parserTitle = snapshot.parserTitle
         val activeGroupSiblings = snapshot.activeGroupSiblings
+        val sourceText = payload.redactedSourceText()
+        val looksFinancial = BankNotificationFinancialCandidateDetector
+            .isPotentialFinancialMessage(sourceText)
+        var parsedEvent: TBankNotificationParser.ParsedEvent? = null
+
         try {
             NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
 
@@ -298,6 +337,13 @@ class TBankNotificationListenerService : NotificationListenerService() {
             sourceSettings.recordSeenSource(packageName, postedAt)
             if (!sourceSettings.isSourceEnabled(packageName)) {
                 NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                if (looksFinancial) {
+                    appendCaptureLog(
+                        snapshot,
+                        NotificationCaptureOutcome.IGNORED,
+                        details = "Источник отключён в настройках импорта."
+                    )
+                }
                 return
             }
 
@@ -317,7 +363,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
             val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
             TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(applicationContext))
 
-            val parsed = TBankNotificationParser.parse(
+            parsedEvent = TBankNotificationParser.parse(
                 TBankNotificationParser.Input(
                     packageName = packageName,
                     title = parserTitle,
@@ -330,6 +376,89 @@ class TBankNotificationListenerService : NotificationListenerService() {
                     sourceApplicationLabel = snapshot.sourceApplicationLabel
                 )
             )
+
+            val parsed = parsedEvent
+            if (parsed == null ||
+                parsed.operationType == TBankNotificationParser.OperationType.UNKNOWN
+            ) {
+                if (!looksFinancial) {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    return
+                }
+
+                val reason = when {
+                    parsed == null -> "Парсер не смог определить тип и параметры финансовой операции."
+                    parsed.amountKopecks == null -> "Не удалось однозначно определить сумму операции."
+                    else -> "Не удалось определить тип или направление финансовой операции."
+                }
+                when (
+                    captureAuditRepository.enqueueUnrecognized(
+                        sourcePackage = packageName,
+                        sourceLabel = snapshot.sourceApplicationLabel,
+                        notificationKey = deliveryKey,
+                        observedAtMillis = snapshot.eventTimestampMillis,
+                        payload = sourceText,
+                        reason = reason
+                    )
+                ) {
+                    UnrecognizedNotificationEnqueueResult.INSERTED -> {
+                        appendCaptureLog(
+                            snapshot,
+                            NotificationCaptureOutcome.UNRECOGNIZED,
+                            parsed,
+                            "Сохранено в отдельную очередь проверки: $reason"
+                        )
+                    }
+                    UnrecognizedNotificationEnqueueResult.ALREADY_PRESENT -> {
+                        NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+                        appendCaptureLog(
+                            snapshot,
+                            NotificationCaptureOutcome.DUPLICATE,
+                            parsed,
+                            "Это уведомление уже находится в очереди нераспознанных сообщений."
+                        )
+                    }
+                    UnrecognizedNotificationEnqueueResult.QUEUE_FULL -> {
+                        val error = IllegalStateException(
+                            "Очередь нераспознанных уведомлений заполнена. Сообщение не было удалено автоматически."
+                        )
+                        NotificationListenerDiagnosticsStore.onError(applicationContext, error)
+                        appendCaptureLog(
+                            snapshot,
+                            NotificationCaptureOutcome.ERROR,
+                            parsed,
+                            error.message
+                        )
+                    }
+                    UnrecognizedNotificationEnqueueResult.STORAGE_ERROR -> {
+                        val error = IllegalStateException(
+                            "Не удалось сохранить финансовое уведомление в локальную очередь проверки."
+                        )
+                        NotificationListenerDiagnosticsStore.onError(applicationContext, error)
+                        appendCaptureLog(
+                            snapshot,
+                            NotificationCaptureOutcome.ERROR,
+                            parsed,
+                            error.message
+                        )
+                    }
+                }
+                return
+            }
+
+            if (parsed.flow == TBankNotificationParser.Flow.NONE) {
+                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                if (looksFinancial) {
+                    appendCaptureLog(
+                        snapshot,
+                        NotificationCaptureOutcome.IGNORED,
+                        parsed,
+                        "Информационное уведомление без движения денег."
+                    )
+                }
+                return
+            }
+
             val activeGroupSiblingEvents = activeGroupSiblings.map { sibling ->
                 val siblingTimestamp = TBankNotificationParser.eventTimestampMillis(
                     sibling.notificationWhenMillis,
@@ -356,9 +485,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 TBankNotificationParser.parse(siblingInput)
             }
 
-            val redactedPayload = NotificationPayloadRedactor.redact(
-                payload.redactedSourceText()
-            )
+            val redactedPayload = NotificationPayloadRedactor.redact(sourceText)
             var wasIgnoredAsGroupedDuplicate = false
             val enqueueResult = groupedQueueMutex.withLock {
                 val queuedSiblingKeys = queueRepository.loadAll()
@@ -367,7 +494,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                     .mapNotNull { it.notificationKey }
                     .toSet()
                 val currentPayloadIdentity =
-                    normalizeGroupedNotificationPayload(payload.redactedSourceText())
+                    normalizeGroupedNotificationPayload(sourceText)
                 val identicalPayloadSiblingKeys = activeGroupSiblings
                     .filter { sibling ->
                         normalizeGroupedNotificationPayload(
@@ -392,30 +519,64 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 ) {
                     wasIgnoredAsGroupedDuplicate = true
                     null
-                } else if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
-                    null
                 } else {
                     queueRepository.enqueue(parsed, packageName, redactedPayload)
                 }
             }
 
-            if (wasIgnoredAsGroupedDuplicate || enqueueResult == null) {
-                NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+            if (wasIgnoredAsGroupedDuplicate) {
+                NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+                appendCaptureLog(
+                    snapshot,
+                    NotificationCaptureOutcome.DUPLICATE,
+                    parsed,
+                    "Повторное сообщение в одной группе уведомлений."
+                )
                 return
             }
+
             when (enqueueResult) {
-                NotificationQueueEnqueueResult.INSERTED ->
+                NotificationQueueEnqueueResult.INSERTED -> {
                     NotificationListenerDiagnosticsStore.onQueued(applicationContext)
+                    appendCaptureLog(
+                        snapshot,
+                        NotificationCaptureOutcome.RECOGNIZED,
+                        parsed,
+                        "Распознано и сохранено в очередь подтверждения импорта."
+                    )
+                }
                 NotificationQueueEnqueueResult.ALREADY_QUEUED,
-                NotificationQueueEnqueueResult.ALREADY_REVIEWED ->
+                NotificationQueueEnqueueResult.ALREADY_REVIEWED -> {
                     NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+                    appendCaptureLog(
+                        snapshot,
+                        NotificationCaptureOutcome.DUPLICATE,
+                        parsed,
+                        "Операция с таким устойчивым идентификатором уже обработана."
+                    )
+                }
+                null -> {
+                    NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    appendCaptureLog(
+                        snapshot,
+                        NotificationCaptureOutcome.IGNORED,
+                        parsed,
+                        "Уведомление не прошло критерии финансовой операции."
+                    )
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
-            NotificationListenerDiagnosticsStore.onError(
-                applicationContext,
-                error
-            )
+            NotificationListenerDiagnosticsStore.onError(applicationContext, error)
+            if (looksFinancial || parsedEvent != null) {
+                appendCaptureLog(
+                    snapshot,
+                    NotificationCaptureOutcome.ERROR,
+                    parsedEvent,
+                    error.message ?: error.javaClass.simpleName
+                )
+            }
         }
-    }}
+    }
+}

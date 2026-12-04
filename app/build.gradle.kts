@@ -16,8 +16,8 @@ android {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 75
-        versionName = "1.3.62"
+        versionCode = 76
+        versionName = "1.3.63"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -77,5 +77,7 @@ internal fun BankNotificationSourcesSettingsSection() {
                 }
             }
         }
+
+        NotificationCaptureDiagnosticsSection()
     }
 }
