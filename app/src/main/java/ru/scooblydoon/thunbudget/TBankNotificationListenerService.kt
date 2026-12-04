@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
     (flags and Notification.FLAG_GROUP_SUMMARY) != 0
@@ -23,6 +25,11 @@ internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
  */
 class TBankNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val historyRulesMutex = Mutex()
+
+    @Volatile
+    private var historyRulesLoaded = false
+
     private val queueRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         NotificationReviewQueueRepositoryProvider.get(applicationContext)
     }
@@ -30,6 +37,9 @@ class TBankNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         NotificationListenerDiagnosticsStore.onConnected(applicationContext)
+        serviceScope.launch {
+            refreshHistoricalCategoryRulesBestEffort()
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -41,6 +51,29 @@ class TBankNotificationListenerService : NotificationListenerService() {
         NotificationListenerDiagnosticsStore.onDisconnected(applicationContext)
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Learn once per listener process from the active financial backend.
+     * The same source factory is used by the app UI, so this follows the Room
+     * cutover automatically and never reads a stale inactive ledger.
+     */
+    private suspend fun refreshHistoricalCategoryRulesBestEffort() {
+        if (historyRulesLoaded) return
+        try {
+            historyRulesMutex.withLock {
+                if (historyRulesLoaded) return
+                val snapshot = BudgetScreenDataSourceFactory.create(applicationContext).load()
+                MerchantCategoryRuleStore(applicationContext)
+                    .refreshFromExpenseHistory(snapshot.expenses)
+                historyRulesLoaded = true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // A not-yet-ready financial backend must not block notification capture.
+            // The next notification retries; any previously saved manual rules remain active.
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -90,6 +123,8 @@ class TBankNotificationListenerService : NotificationListenerService() {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch
                 }
+
+                refreshHistoricalCategoryRulesBestEffort()
 
                 val merchantRules = MerchantCategoryRuleStore(applicationContext)
                 val builtInCategories = listOf(
