@@ -18,9 +18,9 @@ internal fun normalizeBankNotificationWhitespace(value: String): String =
             Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\u200B\\uFEFF]"),
             " "
         )
-        .replace('\\u2796', '-')
-        .replace('\\u2010', '-')
-        .replace('\\u2011', '-')
+        .replace('\u2796', '-')
+        .replace('\u2010', '-')
+        .replace('\u2011', '-')
 
 /** Immutable notification text snapshot, including Android MessagingStyle messages. */
 internal data class BankNotificationTextPayload(

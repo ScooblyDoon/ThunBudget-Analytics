@@ -129,7 +129,7 @@ class BankNotificationSourceAdaptersTest {
 
     @Test
     fun sberEmojiMinusAndNonBreakingHyphenParseTBankTransferAndIgnoreBalance() {
-        val body = "\\u2796 2 ₽ Т\\u2011Банк\\n📉 33,81 ₽ ••8551"
+        val body = "\u2796 2 ₽ Т\u2011Банк\n📉 33,81 ₽ ••8551"
         val event = TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
@@ -151,7 +151,7 @@ class BankNotificationSourceAdaptersTest {
 
     @Test
     fun sberEmojiMinusParsesIngoTransferAndIgnoresBalance() {
-        val body = "\\u2796 1 ₽ Инго Банк\\n📉 32,81 ₽ ••8551"
+        val body = "\u2796 1 ₽ Инго Банк\n📉 32,81 ₽ ••8551"
         val event = TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
