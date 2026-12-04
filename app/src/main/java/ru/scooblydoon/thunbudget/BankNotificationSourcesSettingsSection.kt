@@ -98,7 +98,7 @@ internal fun BankNotificationSourcesSettingsSection() {
                     }
                 }
                 Text(
-                    "Обнаружено приложений: \${seenSources.size}. Для выбора другого банка дождись его уведомления и открой настройки снова.",
+                    "Обнаружено приложений: " + seenSources.size + ". Для выбора другого банка дождись его уведомления и открой настройки снова.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
