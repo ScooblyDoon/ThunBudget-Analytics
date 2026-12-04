@@ -330,10 +330,18 @@ internal object BankNotificationFinancialCandidateDetector {
             ?.groupValues?.getOrNull(1)
         val hasSignedBankCounterparty = signedLineCounterparty
             ?.let(::containsKnownBankCounterpartyCue) == true
+        val hasSignedCatalogMerchant = signedLineCounterparty != null &&
+            OfflineMerchantCatalog.findMatch(signedLineCounterparty) != null &&
+            !containsAny(
+                normalized,
+                "сбп", "система быстрых платежей", "перевод", "перевели",
+                "перечисление", "поступление", "зачисление", "получатель",
+                "отправитель", "исходящий", "входящий", "кому:"
+            )
         val balanceOnly = balanceCues.any(normalized::contains) &&
-            !hasOperationCue && !hasSignedBankCounterparty
+            !hasOperationCue && !hasSignedBankCounterparty && !hasSignedCatalogMerchant
         if (balanceOnly) return false
-        return hasOperationCue || hasSignedBankCounterparty
+        return hasOperationCue || hasSignedBankCounterparty || hasSignedCatalogMerchant
     }
 
     private fun normalize(value: String): String =

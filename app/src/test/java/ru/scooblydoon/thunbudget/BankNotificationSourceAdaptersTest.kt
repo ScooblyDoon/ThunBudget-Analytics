@@ -128,6 +128,32 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun sberSignedKnownMerchantIsParsedAsPurchaseAndCardBalanceIsIgnored() {
+        val title = "− 94,99 ₽ Магнит"
+        val balance = "5,82 ₽ ••8551"
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = title,
+                text = balance,
+                bigText = balance,
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(9_499L, event.amountKopecks)
+        assertEquals("Магнит", event.merchant)
+        assertEquals("Продукты", event.category)
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\n$balance")
+        )
+    }
+
+    @Test
     fun sberEmojiMinusAndNonBreakingHyphenParseTBankTransferAndIgnoreBalance() {
         val title = "\u2796 2 ₽ Т\u2011Банк"
         val balance = "📉 33,81 ₽ ••8551"
@@ -173,6 +199,27 @@ class BankNotificationSourceAdaptersTest {
         assertEquals(100L, event.amountKopecks)
         assertEquals("Инго Банк", event.merchant)
         assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\n$balance")
+        )
+    }
+
+    @Test
+    fun sberSignedUnknownPersonIsNotGuessedAsMerchantPurchase() {
+        val title = "− 94,99 ₽ Иван Петров"
+        val balance = "5,82 ₽ ••8551"
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = title,
+                text = balance,
+                bigText = balance,
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertEquals(null, event)
+        assertFalse(
             BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\n$balance")
         )
     }

@@ -157,6 +157,15 @@ class NotificationCaptureAuditRepositoryTest {
     }
 
     @Test
+    fun detectorRecognizesSignedSberMerchantPurchaseWithoutExplicitPurchaseWord() {
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "− 94,99 ₽ Магнит\n5,82 ₽ ••8551"
+            )
+        )
+    }
+
+    @Test
     fun detectorRecognizesExplicitTransactionsButExcludesBalanceOnlyAlerts() {
         assertTrue(
             BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(

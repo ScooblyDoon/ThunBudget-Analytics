@@ -127,8 +127,14 @@ object TBankNotificationParser {
         if (raw.isBlank()) return null
 
         val normalized = normalize(raw)
-        val type = classify(normalized)
-        val amount = parseAmountKopecks(raw, type)
+        val signedSberMerchantPurchase = isSignedSberMerchantPurchase(raw, source)
+        val classifiedType = classify(normalized)
+        val type = if (classifiedType == OperationType.UNKNOWN && signedSberMerchantPurchase) {
+            OperationType.PURCHASE
+        } else {
+            classifiedType
+        }
+        val amount = parseAmountKopecks(raw, type, signedSberMerchantPurchase)
         // Vendor adapters decide how much evidence is required before a callback
         // can enter the review queue. The generic fallback is intentionally strict.
         if (!adapter.accepts(type, amount)) return null
@@ -185,6 +191,47 @@ object TBankNotificationParser {
             source.notificationKey, source.bankReferenceId, source.maskedAccount,
             reasons.distinct(), confidence, dedupeKey
         )
+    }
+
+    private val signedSberMerchantLinePattern = Regex(
+        """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
+    )
+
+    /**
+     * Some Sber purchase pushes contain only a signed debit, merchant and
+     * following card balance (for example "− 94,99 ₽ Магнит"). Infer PURCHASE
+     * only when the payee exactly matches the bundled/installed merchant catalog.
+     * Transfers keep their explicit SBP/transfer cues and bank-name handling;
+     * unknown names are not guessed to be purchases.
+     */
+    private fun isSignedSberMerchantPurchase(
+        raw: String,
+        source: Input
+    ): Boolean {
+        if (
+            !SberBankNotificationSourceAdapter.supports(source.packageName) &&
+            !SberBankNotificationSourceAdapter.supportsApplicationLabel(source.sourceApplicationLabel)
+        ) return false
+
+        val normalized = normalize(raw)
+        if (containsAny(
+                normalized,
+                "сбп", "система быстрых платежей", "перевод", "перевели",
+                "перечисление", "поступление", "зачисление", "получатель",
+                "отправитель", "исходящий", "входящий", "кому:"
+            )
+        ) return false
+
+        val merchantOnSignedLine = signedSberMerchantLinePattern.find(raw)
+            ?.groupValues?.getOrNull(1)
+            ?.trim()
+            ?.takeIf(String::isNotBlank)
+            ?: return false
+
+        return OfflineMerchantCatalog.findMatch(
+            description = merchantOnSignedLine,
+            entries = merchantCatalog
+        ) != null
     }
 
     private fun classify(s: String): OperationType = when {
@@ -363,13 +410,26 @@ object TBankNotificationParser {
      * transaction. Informational labels are evaluated per amount, not by
      * deleting broad regex spans from the whole notification.
      */
-    private fun parseAmountKopecks(raw: String, type: OperationType): Long? {
+    private fun parseAmountKopecks(
+        raw: String,
+        type: OperationType,
+        signedSberMerchantPurchase: Boolean = false
+    ): Long? {
         val amountPattern =
             """(?<![\p{L}\d])(?:\+|[-−–—])?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         val matches = Regex(amountPattern, RegexOption.IGNORE_CASE).findAll(raw).toList()
         if (matches.isEmpty()) return null
 
         if (type == OperationType.BALANCE_NOTICE) return null
+
+        // For a catalog-confirmed Sber merchant purchase, the debit sign is the
+        // transaction marker. The next unsigned currency amount is card balance.
+        if (signedSberMerchantPurchase) {
+            val signedDebits = matches.filter { match ->
+                match.value.trimStart().firstOrNull() in setOf('-', '−', '–', '—')
+            }
+            return signedDebits.singleOrNull()?.let(::amountToKopecks)
+        }
 
         val transactionLabels = buildList {
             addAll(
