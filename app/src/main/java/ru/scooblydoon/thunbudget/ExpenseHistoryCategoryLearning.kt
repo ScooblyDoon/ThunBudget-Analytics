@@ -100,10 +100,10 @@ internal object ExpenseHistoryCategoryLearning {
     private fun cleanMerchantName(value: String): String =
         value.trim()
             .replace(
-                Regex("""(?iu)^(?:покупка|оплата|оплачено|списание|расход|плат[её]ж)\\s*(?:[:—-]\\s*)?"""),
+                Regex("""(?iu)^(?:покупка|оплата|оплачено|списание|расход|плат[её]ж)\s*(?:[:—-]\s*)?"""),
                 ""
             )
-            .replace(Regex("""(?iu)^(?:в|у|на)\\s+"""), "")
+            .replace(Regex("""(?iu)^(?:в|у|на)\s+"""), "")
             .trim()
             .take(100)
 
