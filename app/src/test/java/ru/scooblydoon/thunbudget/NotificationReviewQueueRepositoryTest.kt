@@ -106,7 +106,7 @@ class NotificationReviewQueueRepositoryTest {
         TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
-                title = "Исходящий перевод\\n\\u2796 2 ₽ Альфа-Банк",
+                title = "Исходящий перевод\n\u2796 2 ₽ Альфа-Банк",
                 text = "📉 30,81 ₽ ••8551",
                 bigText = "📉 30,81 ₽ ••8551",
                 postTimeMillis = observedAtMillis,
@@ -117,8 +117,8 @@ class NotificationReviewQueueRepositoryTest {
 
     @Test fun sberSameTransferWithChangedAndroidDeliveryKeyIsDeduplicated() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
-        val firstPayload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
-        val repeatedPayload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+        val firstPayload = "➖ 2 ₽ Альфа-Банк\n📉 30,81 ₽ ••8551"
+        val repeatedPayload = "➖ 2 ₽ Альфа-Банк\n📉 30,81 ₽ ••8551"
 
         assertEquals(
             NotificationQueueEnqueueResult.INSERTED,
@@ -138,7 +138,7 @@ class NotificationReviewQueueRepositoryTest {
             queue.enqueue(
                 sberTransfer(1_795_000_000_000L, "sber-key@first"),
                 "ru.sberbankmobile",
-                "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+                "➖ 2 ₽ Альфа-Банк\n📉 30,81 ₽ ••8551"
             )
         )
         assertEquals(
@@ -146,7 +146,7 @@ class NotificationReviewQueueRepositoryTest {
             queue.enqueue(
                 sberTransfer(1_795_000_002_000L, "sber-key@second"),
                 "ru.sberbankmobile",
-                "➖ 2 ₽ Альфа-Банк\\n📉 28,81 ₽ ••8551"
+                "➖ 2 ₽ Альфа-Банк\n📉 28,81 ₽ ••8551"
             )
         )
         assertEquals(2, queue.loadPending().size)
@@ -154,7 +154,7 @@ class NotificationReviewQueueRepositoryTest {
 
     @Test fun sberTransferOutsideShortRedeliveryWindowRemainsSeparate() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
-        val payload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+        val payload = "➖ 2 ₽ Альфа-Банк\n📉 30,81 ₽ ••8551"
         assertEquals(
             NotificationQueueEnqueueResult.INSERTED,
             queue.enqueue(sberTransfer(1_795_000_000_000L, "sber-key@first"), "ru.sberbankmobile", payload)
@@ -167,17 +167,29 @@ class NotificationReviewQueueRepositoryTest {
     }
 
     @Test fun sameSberTransferReplayCoalescesAlreadyExistingDuplicatesButKeepsReviewedState() {
-        val store = MemoryStore()
+        val payload = "➖ 2 ₽ Альфа-Банк\n📉 30,81 ₽ ••8551"
+
+        // Seed two historical rows to represent duplicates already persisted by
+        // earlier releases, before semantic redelivery protection was installed.
+        val firstStore = MemoryStore()
+        NotificationReviewQueueRepository(firstStore) { "legacy-sber-one" }
+            .enqueue(sberTransfer(1_795_000_000_000L, "sber-key@first"), "ru.sberbankmobile", payload)
+        val firstRow = firstStore.value!!.lineSequence().drop(1).single()
+
+        val secondStore = MemoryStore()
+        NotificationReviewQueueRepository(secondStore) { "legacy-sber-two" }
+            .enqueue(sberTransfer(1_795_000_001_000L, "sber-key@second"), "ru.sberbankmobile", payload)
+        val secondRow = secondStore.value!!.lineSequence().drop(1).single()
+
+        val store = MemoryStore().apply {
+            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\n$firstRow\n$secondRow\n"
+        }
         val queue = NotificationReviewQueueRepository(store)
-        val payload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
-        val event1 = sberTransfer(1_795_000_000_000L, "sber-key@first")
-        val event2 = sberTransfer(1_795_000_001_000L, "sber-key@second")
-        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event1, "ru.sberbankmobile", payload))
-        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(event2, "ru.sberbankmobile", payload))
         assertEquals(2, queue.loadPending().size)
 
-        val first = queue.loadPending().first()
-        assertTrue(queue.confirm(first.id, 1_795_000_003_000L))
+        val older = queue.loadPending().first()
+        assertTrue(queue.confirm(older.id, 1_795_000_003_000L))
+
         assertEquals(
             NotificationQueueEnqueueResult.ALREADY_REVIEWED,
             queue.enqueue(

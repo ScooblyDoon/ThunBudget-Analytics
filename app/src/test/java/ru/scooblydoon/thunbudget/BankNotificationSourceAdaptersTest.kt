@@ -178,6 +178,32 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun sberEmojiPlusParsesIncomingSbpCreditAndSeparatesCardBalance() {
+        val notificationText =
+            "\u2795 70 ₽ по СБП от МАРК МИХАЙЛОВИЧ П.\n" +
+                "100,81 ₽ ••8551 \"Перевод денежных средств\""
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = "СберБанк",
+                text = notificationText,
+                bigText = notificationText,
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(7_000L, event.amountKopecks)
+        assertEquals("МАРК МИХАЙЛОВИЧ П", event.merchant)
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(notificationText)
+        )
+    }
+
+    @Test
     fun sberAdapterDoesNotInferCounterpartyFromBareNegativeAmount() {
         val prepared = SberBankNotificationSourceAdapter.prepare(
             TBankNotificationParser.Input(

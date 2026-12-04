@@ -10,7 +10,8 @@ import android.os.Bundle
  * and parser run their matching rules.
  *
  * In particular, Sber uses U+2796 HEAVY MINUS SIGN (➖) before outgoing
- * amounts and U+2011 NON-BREAKING HYPHEN in names such as "Т‑Банк".
+ * amounts, U+2795 HEAVY PLUS SIGN (➕) before incoming amounts, and U+2011
+ * NON-BREAKING HYPHEN in names such as "Т‑Банк".
  */
 internal fun normalizeBankNotificationWhitespace(value: String): String =
     value
@@ -19,6 +20,9 @@ internal fun normalizeBankNotificationWhitespace(value: String): String =
             " "
         )
         .replace('\u2796', '-')
+        .replace('\u2795', '+')
+        .replace('\uFF0B', '+')
+        .replace('\uFE62', '+')
         .replace('\u2010', '-')
         .replace('\u2011', '-')
 

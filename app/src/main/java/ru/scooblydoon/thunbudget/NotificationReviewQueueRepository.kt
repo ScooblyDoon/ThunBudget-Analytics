@@ -361,7 +361,7 @@ class NotificationReviewQueueRepository(
     private fun normalizeDuplicatePayload(value: String): String =
         normalizeBankNotificationWhitespace(value)
             .lowercase()
-            .replace(Regex("""\\s+"""), " ")
+            .replace(Regex("""\s+"""), " ")
             .trim()
 
     private fun duplicateStatusPriority(status: NotificationQueueStatus): Int = when (status) {
