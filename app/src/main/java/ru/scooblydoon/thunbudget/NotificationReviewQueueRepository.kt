@@ -51,8 +51,8 @@ data class NotificationQueueItem(
     val isActionable: Boolean
         get() = status == NotificationQueueStatus.PENDING || status == NotificationQueueStatus.CONFIRMED
     val stableDeduplicationKey: String?
-        get() = bankReferenceId?.takeIf(String::isNotBlank)?.let { "tbank:$sourcePackage:$it" }
-            ?: notificationKey?.takeIf(String::isNotBlank)?.let { "tbank:$sourcePackage:$it" }
+        get() = bankReferenceId?.takeIf(String::isNotBlank)?.let { "bank:$sourcePackage:$it" }
+            ?: notificationKey?.takeIf(String::isNotBlank)?.let { "bank:$sourcePackage:$it" }
 }
 
 /** Offline-first review queue, isolated from both financial ledgers. */
@@ -68,7 +68,6 @@ class NotificationReviewQueueRepository(
         private const val FIELD_COUNT_V2 = 22
         private const val FIELD_COUNT = 24
         private const val MAX_SOURCE_PAYLOAD_CHARS = 2_000
-        private const val T_BANK_PACKAGE = TBankNotificationParser.T_BANK_PACKAGE
     }
 
     @Synchronized
@@ -90,7 +89,7 @@ class NotificationReviewQueueRepository(
         sourcePackage: String,
         sourcePayload: String
     ): NotificationQueueEnqueueResult {
-        require(sourcePackage == T_BANK_PACKAGE) { "Источник уведомления не входит в список доверенных." }
+        require(sourcePackage.isNotBlank()) { "Не удалось определить приложение-источник уведомления." }
         val current = loadAll().toMutableList()
         val key = event.safeDeduplicationKey
         if (key != null) {
@@ -383,7 +382,7 @@ class NotificationReviewQueueRepository(
                     editedDateIso = if (expectedFields >= 23) values[22] else null,
                     importedLedgerId = if (expectedFields >= 24) values[23] else null
                 )
-                require(item.id.isNotBlank() && item.sourcePackage == T_BANK_PACKAGE)
+                require(item.id.isNotBlank() && item.sourcePackage.isNotBlank())
                 require(item.confidence in 0.0..1.0)
                 item.editedDateIso?.let { LocalDate.parse(it) }
                 item
