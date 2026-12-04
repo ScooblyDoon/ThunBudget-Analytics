@@ -41,6 +41,28 @@ class ExpenseHistoryCategoryLearningTest {
     }
 
     @Test
+    fun manualRuleOverridesMoreSpecificHistoryRule() {
+        val suggestion = ExpenseAutoCategorizer.suggest(
+            description = "Покупка Магнит у дома 450 ₽",
+            availableCategories = listOf("Продукты", "Покупки"),
+            userRules = listOf(
+                UserCategoryKeywordRule(
+                    categoryName = "Покупки",
+                    keywords = listOf("Магнит"),
+                    origin = UserCategoryRuleOrigin.MANUAL
+                ),
+                UserCategoryKeywordRule(
+                    categoryName = "Продукты",
+                    keywords = listOf("Магнит у дома"),
+                    origin = UserCategoryRuleOrigin.HISTORY
+                )
+            )
+        )
+
+        assertEquals("Покупки", suggestion?.categoryName)
+    }
+
+    @Test
     fun ignoresGenericTitlesAndInvalidAmounts() {
         val rules = ExpenseHistoryCategoryLearning.deriveRules(
             listOf(
