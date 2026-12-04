@@ -31,19 +31,34 @@ class TBankNotificationParserTest {
         assertEquals("bank:ru.vtb.android:notification-42", event.safeDeduplicationKey)
     }
 
-    @Test fun parsesPositiveSignedSbpTransferFromAnotherBankAndIgnoresCardBalance() {
+    @Test fun parsesPositiveSignedSberSbpTransferAndIgnoresCardBalance() {
         val event = TBankNotificationParser.parse(
             input(
                 "+ 13 ₽ по СБП от отправителя\n13,81 ₽ •• 8551 \"Перевод\"",
-                title = "Альфа-Банк",
-                key = "alpha-sbp-13"
-            ).copy(packageName = "ru.alfabank.mobile.android")
+                title = "СберБанк",
+                key = "sber-sbp-in-13"
+            ).copy(packageName = "ru.sberbankmobile")
         )!!
 
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
         assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
         assertEquals(1_300L, event.amountKopecks)
-        assertEquals("bank:ru.alfabank.mobile.android:alpha-sbp-13", event.safeDeduplicationKey)
+        assertEquals("bank:ru.sberbankmobile:sber-sbp-in-13", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesNegativeSignedSberSbpTransferAsExpenseAndIgnoresCardBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "- 13 ₽ по СБП получателю\\n1 013,81 ₽ •• 8551",
+                title = "СберБанк",
+                key = "sber-sbp-out-13"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(1_300L, event.amountKopecks)
+        assertEquals("Другое", event.category)
     }
 
     @Test fun parsesSberCardTopUpAndIgnoresFollowingBalance() {
@@ -63,7 +78,7 @@ class TBankNotificationParserTest {
     @Test fun positiveAmountWithoutSbpOrIncomingPhraseDoesNotGuessDirection() {
         assertNull(
             TBankNotificationParser.parse(
-                input("+ 13 ₽").copy(packageName = "ru.alfabank.mobile.android")
+                input("+ 13 ₽").copy(packageName = "ru.sberbankmobile")
             )
         )
     }
