@@ -289,8 +289,7 @@ object TBankNotificationParser {
         if (
             signedBankCounterparty != null &&
             containsAny(normalized, "исходящий перевод") &&
-            Regex("""(?iu)(?:банк|bank|\bвтб\b|тинькофф)""")
-                .containsMatchIn(signedBankCounterparty)
+            containsKnownBankCounterpartyCue(signedBankCounterparty)
         ) {
             return signedBankCounterparty.take(80)
         }

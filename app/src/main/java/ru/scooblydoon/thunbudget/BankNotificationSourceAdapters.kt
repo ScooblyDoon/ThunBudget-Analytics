@@ -6,7 +6,7 @@ package ru.scooblydoon.thunbudget
  */
 internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
     Regex(
-        """(?iu)(?:банк|bank|\\bвтб\\b|тинькофф|т[\\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\\s*барс|урабр|зенит)"""
+        """(?iu)(?:банк|bank|\bвтб\b|тинькофф|т[\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\s*барс|урабр|зенит)"""
     ).containsMatchIn(normalizeBankNotificationWhitespace(value))
 
 /**
@@ -79,10 +79,8 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         val signedAmountCounterparty = Regex(
             """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
         ).find(raw)?.groupValues?.getOrNull(1)?.trim()
-        val hasBankBrandAfterSignedAmount = signedAmountCounterparty?.let { counterparty ->
-            Regex("""(?iu)(?:банк|bank|\bвтб\b|тинькофф)""")
-                .containsMatchIn(counterparty)
-        } == true
+        val hasBankBrandAfterSignedAmount = signedAmountCounterparty
+            ?.let(::containsKnownBankCounterpartyCue) == true
         val hasNamedCounterparty =
             hasBankBrandAfterSignedAmount ||
                 Regex(

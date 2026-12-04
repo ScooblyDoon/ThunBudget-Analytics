@@ -98,8 +98,8 @@ class BankNotificationSourceAdaptersTest {
 
     @Test
     fun sberTransferWithUnicodeSpacesIsParsedAndBalanceAmountIsNotSelected() {
-        val title = "−\\u202F5\\u202F₽ Альфа-Банк"
-        val body = "35,81\\u202F₽ ••8551"
+        val title = "−\u202F5\u202F₽ Альфа"
+        val body = "35,81\u202F₽ ••8551"
         val event = TBankNotificationParser.parse(
             TBankNotificationParser.Input(
                 packageName = "ru.sberbankmobile",
@@ -114,15 +114,15 @@ class BankNotificationSourceAdaptersTest {
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event!!.operationType)
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(500L, event.amountKopecks)
-        assertEquals("Альфа-Банк", event.merchant)
+        assertEquals("Альфа", event.merchant)
         assertTrue(
             BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
-                "$title\\n$body"
+                "$title\n$body"
             )
         )
         assertFalse(
             BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
-                "Остаток на карте 35,81\\u202F₽ ••8551"
+                "Остаток на карте 35,81\u202F₽ ••8551"
             )
         )
     }
