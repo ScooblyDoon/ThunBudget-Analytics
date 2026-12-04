@@ -48,6 +48,25 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun SberPackagesUseSberSpecificAdapterBeforeGenericFallback() {
+        val adapter = BankNotificationSourceAdapterRegistry.resolve("ru.sberbankmobile")
+
+        assertSame(SberBankNotificationSourceAdapter, adapter)
+        assertTrue(
+            adapter!!.accepts(
+                TBankNotificationParser.OperationType.TRANSFER_OUT,
+                400L
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.TRANSFER_OUT,
+                null
+            )
+        )
+    }
+
+    @Test
     fun blankPackageDoesNotResolveToAnAdapter() {
         assertTrue(BankNotificationSourceAdapterRegistry.resolve(" ") == null)
     }
