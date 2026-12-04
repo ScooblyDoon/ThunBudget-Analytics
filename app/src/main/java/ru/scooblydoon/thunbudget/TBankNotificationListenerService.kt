@@ -3,6 +3,7 @@ package ru.scooblydoon.thunbudget
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,13 @@ class TBankNotificationListenerService : NotificationListenerService() {
 
     @Volatile
     private var historyRulesLoaded = false
+
+    @Volatile
+    private var lastHistoryRefreshElapsedMillis = 0L
+
+    private companion object {
+        const val HISTORY_REFRESH_INTERVAL_MILLIS = 60_000L
+    }
 
     private val queueRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         NotificationReviewQueueRepositoryProvider.get(applicationContext)
@@ -59,14 +67,23 @@ class TBankNotificationListenerService : NotificationListenerService() {
      * cutover automatically and never reads a stale inactive ledger.
      */
     private suspend fun refreshHistoricalCategoryRulesBestEffort() {
-        if (historyRulesLoaded) return
+        val now = SystemClock.elapsedRealtime()
+        if (
+            historyRulesLoaded &&
+            now - lastHistoryRefreshElapsedMillis < HISTORY_REFRESH_INTERVAL_MILLIS
+        ) return
         try {
             historyRulesMutex.withLock {
-                if (historyRulesLoaded) return
+                val lockedNow = SystemClock.elapsedRealtime()
+                if (
+                    historyRulesLoaded &&
+                    lockedNow - lastHistoryRefreshElapsedMillis < HISTORY_REFRESH_INTERVAL_MILLIS
+                ) return
                 val snapshot = BudgetScreenDataSourceFactory.create(applicationContext).load()
                 MerchantCategoryRuleStore(applicationContext)
                     .refreshFromExpenseHistory(snapshot.expenses)
                 historyRulesLoaded = true
+                lastHistoryRefreshElapsedMillis = SystemClock.elapsedRealtime()
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
