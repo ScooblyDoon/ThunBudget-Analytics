@@ -31,9 +31,9 @@ class BankNotificationSourceSettingsStoreIntegrationTest {
             assertTrue(store.isSourceEnabled("ru.sberbankmobile"))
 
             store.recordSeenSource("ru.sberbankmobile", 100L)
-            store.recordSeenSource("ru.alfabank.mobile.android", 200L)
+            store.recordSeenSource("com.other.bank", 200L)
             assertEquals(
-                listOf("ru.alfabank.mobile.android", "ru.sberbankmobile"),
+                listOf("com.other.bank", "ru.sberbankmobile"),
                 store.seenSources().map { it.packageName }
             )
 
@@ -41,10 +41,10 @@ class BankNotificationSourceSettingsStoreIntegrationTest {
             assertFalse(store.isSourceEnabled("ru.sberbankmobile"))
             store.setSelected("ru.sberbankmobile", true)
             assertTrue(store.isSourceEnabled("ru.sberbankmobile"))
-            assertFalse(store.isSourceEnabled("ru.alfabank.mobile.android"))
+            assertFalse(store.isSourceEnabled("com.other.bank"))
 
             store.setMode(BankNotificationSourceMode.ALL_APPLICATIONS)
-            assertTrue(store.isSourceEnabled("ru.alfabank.mobile.android"))
+            assertTrue(store.isSourceEnabled("com.other.bank"))
         } finally {
             restore(preferences, modeKey, originalMode)
             restore(preferences, seenKey, originalSeen)
