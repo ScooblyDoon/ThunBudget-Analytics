@@ -1,5 +1,6 @@
 package ru.scooblydoon.thunbudget
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,9 +55,15 @@ internal fun BankNotificationHistorySection(
     var deleting by remember { mutableStateOf<NotificationQueueItem?>(null) }
     val context = LocalContext.current
     val userRules = remember(context, items) { MerchantCategoryRuleStore(context).load() }
+    val sourceLabelsByPackage = remember(context, items) {
+        items.map { it.sourcePackage }.distinct().associateWith { packageName ->
+            notificationSourceDisplayName(context, packageName)
+        }
+    }
     val anyImportInProgress = importingIds.isNotEmpty()
     val actionable = items.filter { it.isActionable }
         .sortedByDescending { it.observedAtMillis }
+    val activeSourceLabels = actionable.mapNotNull { sourceLabelsByPackage[it.sourcePackage] }.distinct()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +87,11 @@ internal fun BankNotificationHistorySection(
         if (expanded) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Т-Банк · локальный импорт",
+                    if (activeSourceLabels.isEmpty()) {
+                        "Локальный импорт из банковских приложений"
+                    } else {
+                        "Источники: ${activeSourceLabels.joinToString(" · ")}"
+                    },
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -149,6 +160,11 @@ internal fun BankNotificationHistorySection(
                                     flow.toNotificationLabel()
                                 },
                                 style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                "Источник: ${sourceLabelsByPackage[item.sourcePackage] ?: item.sourcePackage}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 "Дата операции: ${formatIsoDate(item.effectiveDateIso)}",
@@ -467,3 +483,29 @@ private fun formatObservedTime(value: Long): String = runCatching {
     DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
         .withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(value))
 }.getOrDefault("—")
+
+
+/**
+ * NotificationQueueItem.sourcePackage is captured by Android's notification
+ * listener. Resolve the real source application's label so the shared inbox
+ * does not misleadingly present every bank as T-Bank.
+ */
+internal fun notificationSourceDisplayName(context: Context, packageName: String): String {
+    if (packageName == TBankNotificationParser.T_BANK_PACKAGE) return "Т-Банк"
+
+    val installedAppLabel = runCatching {
+        val applicationInfo = context.packageManager.getApplicationInfo(packageName, 0)
+        context.packageManager.getApplicationLabel(applicationInfo).toString().trim()
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    if (installedAppLabel != null) return installedAppLabel
+
+    val normalizedPackage = packageName.lowercase(Locale.ROOT)
+    return when {
+        "sber" in normalizedPackage || "sbrf" in normalizedPackage -> "СберБанк"
+        "vtb" in normalizedPackage -> "ВТБ"
+        "alfabank" in normalizedPackage || "alpha" in normalizedPackage -> "Альфа-Банк"
+        "gazprombank" in normalizedPackage -> "Газпромбанк"
+        else -> packageName
+    }
+}
