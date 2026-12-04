@@ -53,15 +53,15 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
     override fun prepare(input: TBankNotificationParser.Input): TBankNotificationParser.Input {
         val raw = listOfNotNull(input.title, input.text, input.bigText)
             .filter { it.isNotBlank() }
-            .joinToString("\\n")
+            .joinToString("\n")
         val hasSignedNegativeAmount = Regex(
-            """(?iu)(?:^|[\\s:])[-−]\\s*\\d[\\d\\s\\u00A0]*(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:\\.|лей|ля)?|RUB)"""
+            """(?iu)(?:^|[\s:])[-−]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
         val hasNamedCounterparty = Regex(
-            """(?iu)(?:т[\\s-]?банк|тинькофф|перевод|получател|кому\\s*:)"""
+            """(?iu)(?:т[\s-]?банк|тинькофф|перевод|получател|кому\s*:)"""
         ).containsMatchIn(raw)
         val alreadyHasDirection = Regex(
-            """(?iu)(?:исходящ[а-яё]*\\s+перевод|перевод\\s+с\\s+карт)"""
+            """(?iu)(?:исходящ[а-яё]*\s+перевод|перевод\s+с\s+карт)"""
         ).containsMatchIn(raw)
 
         if (!hasSignedNegativeAmount || !hasNamedCounterparty || alreadyHasDirection) {
@@ -70,7 +70,7 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
 
         val title = listOf("Исходящий перевод", input.title?.trim()?.takeIf(String::isNotBlank))
             .filterNotNull()
-            .joinToString("\\n")
+            .joinToString("\n")
         return input.copy(title = title)
     }
 
