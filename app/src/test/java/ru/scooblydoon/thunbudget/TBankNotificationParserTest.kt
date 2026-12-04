@@ -50,6 +50,25 @@ class TBankNotificationParserTest {
         assertEquals("bank:ru.sberbankmobile:sber-sbp-in-13", event.safeDeduplicationKey)
     }
 
+    @Test fun parsesSberNegativeTransferToTBankFromSignedTitleAndSeparateBalanceLine() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "0,81 ₽ ••8551",
+                title = "− 4 ₽ Т-Банк",
+                key = "sber-outgoing-tbank-4"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(400L, event.amountKopecks)
+        assertEquals("Другое", event.category)
+        assertEquals(
+            "bank:ru.sberbankmobile:sber-outgoing-tbank-4",
+            event.safeDeduplicationKey
+        )
+    }
+
     @Test fun parsesNegativeSignedSberSbpTransferAsExpenseAndIgnoresCardBalance() {
         val event = TBankNotificationParser.parse(
             input(
