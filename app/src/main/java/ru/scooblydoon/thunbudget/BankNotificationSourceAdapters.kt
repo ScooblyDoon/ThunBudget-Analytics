@@ -10,6 +10,20 @@ internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
     ).containsMatchIn(normalizeBankNotificationWhitespace(value))
 
 /**
+ * Limits verbose capture diagnostics to recognizable bank apps and financial
+ * candidates. The package name is checked as well as the localized app label,
+ * because Android OEMs and banking releases may use different labels.
+ */
+internal fun isLikelyBankNotificationSource(packageName: String, applicationLabel: String?): Boolean {
+    val source = (packageName + " " + applicationLabel.orEmpty()).lowercase()
+    val markers = listOf(
+        "sber", "sbrf", "сбер", "tinkoff", "тинькофф", "t-bank", "т-банк",
+        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "bank", "банк"
+    )
+    return markers.any(source::contains)
+}
+
+/**
  * Package-specific policy boundary for bank notifications.
  *
  * Adapters normalize the notification payload before the shared transaction

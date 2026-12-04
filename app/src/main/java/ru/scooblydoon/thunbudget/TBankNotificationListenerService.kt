@@ -95,7 +95,8 @@ private data class IncomingNotificationSnapshot(
     val activeGroupSiblings: List<ActiveGroupNotificationSnapshot>,
     val eventTimestampMillis: Long,
     val deliveryKey: String?,
-    val parserTitle: String?
+    val parserTitle: String?,
+    val diagnosticFieldSummary: String
 )
 
 /**
@@ -276,7 +277,8 @@ class TBankNotificationListenerService : NotificationListenerService() {
             deliveryKey = deliveryKey,
             parserTitle = TBankNotificationParser.combineNotificationTitles(
                 payload.title, payload.bigTitle
-            )
+            ),
+            diagnosticFieldSummary = buildNotificationFieldSummary(sbn, payload)
         )
     }
 
@@ -285,6 +287,35 @@ class TBankNotificationListenerService : NotificationListenerService() {
             packageManager.getApplicationInfo(packageName, 0)
         ).toString()
     }.getOrNull()
+
+    private fun buildNotificationFieldSummary(
+        sbn: StatusBarNotification,
+        payload: BankNotificationTextPayload
+    ): String {
+        val notification = sbn.notification
+        val extras = notification.extras
+        val extraKeys = runCatching {
+            extras?.keySet()?.sorted()?.take(40)?.joinToString(",").orEmpty()
+        }.getOrDefault("<unavailable>")
+        val template = runCatching {
+            extras?.getString(Notification.EXTRA_TEMPLATE)
+        }.getOrNull()?.take(120)
+        fun fieldLength(value: String?): Int = value?.length ?: 0
+
+        return buildString {
+            append("fields(title=").append(fieldLength(payload.title))
+            append(", bigTitle=").append(fieldLength(payload.bigTitle))
+            append(", text=").append(fieldLength(payload.text))
+            append(", bigText=").append(fieldLength(payload.bigText)).append(")")
+            append("; extrasKeys=").append(extraKeys)
+            append("; template=").append(template ?: "—")
+            append("; category=").append(notification.category ?: "—")
+            append("; flags=").append(notification.flags)
+            append("; group=").append(!sbn.groupKey.isNullOrBlank())
+            append("; groupSummary=").append(isTBankGroupSummaryNotification(notification.flags))
+            append("; notificationKeyPresent=").append(!sbn.key.isNullOrBlank())
+        }
+    }
 
     private fun appendCaptureLog(
         snapshot: IncomingNotificationSnapshot,
@@ -326,10 +357,19 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val sourceText = payload.redactedSourceText()
         val looksFinancial = BankNotificationFinancialCandidateDetector
             .isPotentialFinancialMessage(sourceText)
+        val shouldAudit = isLikelyBankNotificationSource(packageName, snapshot.sourceApplicationLabel) ||
+            looksFinancial
         var parsedEvent: TBankNotificationParser.ParsedEvent? = null
 
         try {
             NotificationListenerDiagnosticsStore.onNotificationReceived(applicationContext, deliveryKey)
+            if (shouldAudit) {
+                appendCaptureLog(
+                    snapshot,
+                    NotificationCaptureOutcome.RECEIVED,
+                    details = "Android доставил уведомление службе. " + snapshot.diagnosticFieldSummary
+                )
+            }
 
             // Track observed app packages locally so the user can choose sources.
             // Default mode accepts all apps; selected-only mode applies an explicit allowlist.
@@ -341,7 +381,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                     appendCaptureLog(
                         snapshot,
                         NotificationCaptureOutcome.IGNORED,
-                        details = "Источник отключён в настройках импорта."
+                        details = "Источник отключён в настройках импорта. " + snapshot.diagnosticFieldSummary
                     )
                 }
                 return
@@ -349,6 +389,14 @@ class TBankNotificationListenerService : NotificationListenerService() {
 
             if (!payload.hasContent) {
                 NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                if (shouldAudit) {
+                    appendCaptureLog(
+                        snapshot,
+                        NotificationCaptureOutcome.IGNORED,
+                        details = "Уведомление получено, но стандартные текстовые поля Android пусты. " +
+                            snapshot.diagnosticFieldSummary
+                    )
+                }
                 return
             }
 
@@ -383,6 +431,15 @@ class TBankNotificationListenerService : NotificationListenerService() {
             ) {
                 if (!looksFinancial) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
+                    if (shouldAudit) {
+                        appendCaptureLog(
+                            snapshot,
+                            NotificationCaptureOutcome.IGNORED,
+                            parsed,
+                            "Парсер не определил операцию, а предварительный детектор не распознал финансовый шаблон. " +
+                                snapshot.diagnosticFieldSummary
+                        )
+                    }
                     return
                 }
 
@@ -453,7 +510,7 @@ class TBankNotificationListenerService : NotificationListenerService() {
                         snapshot,
                         NotificationCaptureOutcome.IGNORED,
                         parsed,
-                        "Информационное уведомление без движения денег."
+                        "Информационное уведомление без движения денег. " + snapshot.diagnosticFieldSummary
                     )
                 }
                 return
@@ -569,12 +626,12 @@ class TBankNotificationListenerService : NotificationListenerService() {
             throw cancelled
         } catch (error: Throwable) {
             NotificationListenerDiagnosticsStore.onError(applicationContext, error)
-            if (looksFinancial || parsedEvent != null) {
+            if (shouldAudit || parsedEvent != null) {
                 appendCaptureLog(
                     snapshot,
                     NotificationCaptureOutcome.ERROR,
                     parsedEvent,
-                    error.message ?: error.javaClass.simpleName
+                    (error.message ?: error.javaClass.simpleName) + ". " + snapshot.diagnosticFieldSummary
                 )
             }
         }

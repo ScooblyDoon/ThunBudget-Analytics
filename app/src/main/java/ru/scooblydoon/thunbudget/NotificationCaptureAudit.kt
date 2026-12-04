@@ -4,10 +4,13 @@ import android.content.Context
 import java.text.Normalizer
 import java.util.Base64
 import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 internal enum class NotificationCaptureOutcome {
-    RECOGNIZED, DUPLICATE, UNRECOGNIZED, IGNORED, ERROR
+    RECEIVED, RECOGNIZED, DUPLICATE, UNRECOGNIZED, IGNORED, ERROR
 }
 
 internal data class NotificationCaptureLogEntry(
@@ -338,4 +341,81 @@ internal object BankNotificationFinancialCandidateDetector {
             value.lowercase(Locale("ru", "RU")).replace('ё', 'е'),
             Normalizer.Form.NFKC
         ).replace(Regex("""\s+"""), " ").trim()
+}
+
+
+/**
+ * Locally generated, redacted diagnostics for a user-requested support report.
+ * Nothing is uploaded or transmitted; the caller copies this only after an
+ * explicit tap. Notification content is passed through the same redactor used
+ * by the capture journal before being included.
+ */
+internal object NotificationCaptureDiagnosticReport {
+    fun build(context: Context): String {
+        val safeContext = context.applicationContext
+        val listener = NotificationListenerDiagnosticsStore.read(safeContext)
+        val sources = BankNotificationSourceSettingsStore(safeContext)
+        val repository = NotificationCaptureAuditRepositoryProvider.get(safeContext)
+        val events = repository.loadRecent(30).asReversed()
+        val pending = repository.loadPendingUnrecognized().take(10)
+        val formatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss")
+            .withZone(ZoneId.systemDefault())
+
+        return buildString {
+            appendLine("ThunBudget — локальный отчёт диагностики банковских уведомлений")
+            appendLine("Сформирован: " + formatter.format(Instant.now()))
+            appendLine("Доступ Android: " + NotificationListenerDiagnosticsStore.isAccessEnabled(safeContext))
+            appendLine("Служба подключена: " + listener.listenerConnected)
+            appendLine("Режим источников: " + sources.mode().name)
+            appendLine("Последнее получение: " + listener.lastNotificationAtMillis.takeIf { it > 0L }
+                ?.let { formatter.format(Instant.ofEpochMilli(it)) }.orEmpty().ifBlank { "—" })
+            appendLine("Всего callback: " + listener.notificationsReceived)
+            appendLine("Уникальных уведомлений: " + listener.uniqueNotifications)
+            appendLine("Добавлено в очередь: " + listener.eventsQueued)
+            appendLine("Пропущено: " + listener.ignoredNotifications)
+            appendLine("Дубликатов: " + listener.duplicateNotifications)
+            appendLine("Последняя ошибка: " + (listener.lastError ?: "—"))
+            appendLine()
+            appendLine("Недавно замеченные приложения:")
+            sources.seenSources().take(12).forEach { source ->
+                appendLine(
+                    "- " + source.packageName + " | " +
+                        source.lastSeenAtMillis.takeIf { it > 0L }
+                            ?.let { formatter.format(Instant.ofEpochMilli(it)) }.orEmpty().ifBlank { "—" }
+                )
+            }
+            appendLine()
+            appendLine("Последние события конвейера (старые → новые):")
+            if (events.isEmpty()) appendLine("Событий захвата пока нет.")
+            events.forEach { event ->
+                appendLine(
+                    "[" + formatter.format(Instant.ofEpochMilli(event.observedAtMillis)) + "] " +
+                        event.outcome.name + " | " +
+                        (event.sourceLabel ?: event.sourcePackage) + " | " + event.sourcePackage
+                )
+                event.details?.takeIf { it.isNotBlank() }?.let {
+                    appendLine("  Детали: " + NotificationPayloadRedactor.redact(it).take(600))
+                }
+                event.amountKopecks?.let {
+                    appendLine("  Сумма: " + java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString())
+                }
+                event.merchant?.takeIf { it.isNotBlank() }?.let {
+                    appendLine("  Получатель/описание: " + NotificationPayloadRedactor.redact(it).take(100))
+                }
+                event.messagePreview.takeIf { it.isNotBlank() }?.let {
+                    appendLine("  Текст: " + NotificationPayloadRedactor.redact(it).take(600))
+                }
+            }
+            appendLine()
+            appendLine("Нераспознанные финансовые уведомления в очереди: " + repository.loadPendingUnrecognized().size)
+            pending.forEach { item ->
+                appendLine(
+                    "- " + formatter.format(Instant.ofEpochMilli(item.observedAtMillis)) +
+                        " | " + (item.sourceLabel ?: item.sourcePackage) + " | " + item.sourcePackage
+                )
+                appendLine("  Причина: " + NotificationPayloadRedactor.redact(item.reason))
+                appendLine("  Текст: " + NotificationPayloadRedactor.redact(item.payloadPreview).take(600))
+            }
+        }.take(18_000)
+    }
 }

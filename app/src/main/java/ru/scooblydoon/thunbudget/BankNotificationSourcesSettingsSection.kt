@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +58,26 @@ internal fun BankNotificationSourcesSettingsSection() {
                 }
             )
             Text("Только выбранные приложения", fontWeight = FontWeight.Medium)
+        }
+
+        // One-tap, on-device report is intentionally separate from the removed
+        // diagnostics panel. It copies only after the user explicitly requests it.
+        OutlinedButton(
+            onClick = {
+                val copied = runCatching {
+                    val report = NotificationCaptureDiagnosticReport.build(context)
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("ThunBudget diagnostics", report))
+                }.isSuccess
+                Toast.makeText(
+                    context,
+                    if (copied) "Технический отчёт скопирован. Вставь его в чат." else "Не удалось скопировать отчёт.",
+                    Toast.LENGTH_LONG
+                ).show()
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Скопировать тех. отчёт")
         }
 
         if (mode == BankNotificationSourceMode.SELECTED_APPLICATIONS) {

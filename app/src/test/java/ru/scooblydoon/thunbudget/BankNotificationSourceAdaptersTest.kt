@@ -153,6 +153,13 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun sberAndAlfaSourcesAreRecognizedForBoundedCaptureDiagnostics() {
+        assertTrue(isLikelyBankNotificationSource("ru.sberbankmobile", "СберБанк"))
+        assertTrue(isLikelyBankNotificationSource("com.vendor.wrapper", "Альфа-Банк"))
+        assertFalse(isLikelyBankNotificationSource("com.android.systemui", "System UI"))
+    }
+
+    @Test
     fun blankPackageDoesNotResolveToAnAdapter() {
         assertTrue(BankNotificationSourceAdapterRegistry.resolve(" ") == null)
     }
