@@ -7124,6 +7124,7 @@ private fun SettingsDialog(
                     }
                     "bank" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Импорт банковских операций", fontWeight=FontWeight.Bold)
+                        BankNotificationSourcesSettingsSection()
                         Text(
                             when {
                                 !bankNotificationAccessEnabled -> "Специальный доступ Android пока не предоставлен."
