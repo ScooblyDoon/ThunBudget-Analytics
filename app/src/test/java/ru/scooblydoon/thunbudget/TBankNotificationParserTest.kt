@@ -19,8 +19,24 @@ class TBankNotificationParserTest {
         assertFalse(isTBankGroupSummaryNotification(android.app.Notification.FLAG_AUTO_CANCEL))
     }
 
-    @Test fun ignoresOtherPackages() {
-        assertNull(TBankNotificationParser.parse(input("Покупка 100 ₽").copy(packageName = "com.other.app")))
+    @Test fun parsesTransactionFromAnotherBankPackage() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка Магнит 100 ₽", title = "ВТБ", key = "notification-42")
+                .copy(packageName = "ru.vtb.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(10_000L, event.amountKopecks)
+        assertEquals("bank:ru.vtb.android:notification-42", event.safeDeduplicationKey)
+    }
+
+    @Test fun ignoresUnrelatedMessagesFromAnotherApp() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input("Ваш заказ будет доставлен завтра").copy(packageName = "com.example.shopping")
+            )
+        )
     }
 
     @Test fun parsesPurchaseAndMapsSupermarket() {
