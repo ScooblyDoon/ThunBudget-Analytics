@@ -16,17 +16,25 @@ import kotlinx.coroutines.sync.withLock
 internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
     (flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
+internal fun normalizeGroupedNotificationPayload(value: String): String =
+    value.trim().lowercase()
+        .replace(Regex("""\\s+"""), " ")
+
 internal fun shouldIgnoreGroupedNotification(
     hasNotificationGroup: Boolean,
     currentEvent: TBankNotificationParser.ParsedEvent?,
     activeSiblingEvents: List<TBankNotificationParser.ParsedEvent?>,
-    alreadyQueuedSiblingNotificationKeys: Set<String>
+    alreadyQueuedSiblingNotificationKeys: Set<String>,
+    identicalPayloadSiblingNotificationKeys: Set<String>
 ): Boolean =
     hasNotificationGroup &&
         isParseableBankNotificationCandidate(currentEvent) &&
         activeSiblingEvents.any { sibling ->
             areSameGroupedBankNotificationEvents(currentEvent, sibling) &&
-                sibling?.notificationKey?.let { it in alreadyQueuedSiblingNotificationKeys } == true
+                sibling?.notificationKey?.let {
+                    it in alreadyQueuedSiblingNotificationKeys &&
+                        it in identicalPayloadSiblingNotificationKeys
+                } == true
         }
 
 internal fun areSameGroupedBankNotificationEvents(
@@ -285,11 +293,28 @@ class TBankNotificationListenerService : NotificationListenerService() {
                         .filter { it.sourcePackage == packageName }
                         .mapNotNull { it.notificationKey }
                         .toSet()
+                    val currentPayloadIdentity =
+                        normalizeGroupedNotificationPayload(payload.redactedSourceText())
+                    val identicalPayloadSiblingKeys = activeGroupSiblings
+                        .filter { sibling ->
+                            normalizeGroupedNotificationPayload(
+                                sibling.payload.redactedSourceText()
+                            ) == currentPayloadIdentity
+                        }
+                        .mapNotNull { sibling ->
+                            TBankNotificationParser.notificationDeliveryKey(
+                                sibling.notificationKey,
+                                sibling.notificationWhenMillis,
+                                sibling.postTimeMillis
+                            )
+                        }
+                        .toSet()
                     if (shouldIgnoreGroupedNotification(
                             hasNotificationGroup,
                             parsed,
                             activeGroupSiblingEvents,
-                            queuedSiblingKeys
+                            queuedSiblingKeys,
+                            identicalPayloadSiblingKeys
                         )
                     ) {
                         wasIgnoredAsGroupedDuplicate = true

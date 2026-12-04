@@ -23,9 +23,26 @@ class TBankNotificationParserTest {
                 .copy(packageName = "ru.sberbankmobile")
         )
         val key = event?.notificationKey.orEmpty()
-        assertTrue(shouldIgnoreGroupedNotification(true, event, listOf(event), setOf(key)))
-        assertFalse(shouldIgnoreGroupedNotification(true, event, listOf(event), emptySet()))
-        assertFalse(shouldIgnoreGroupedNotification(false, event, listOf(event), setOf(key)))
+        assertTrue(
+            shouldIgnoreGroupedNotification(
+                true, event, listOf(event), setOf(key), setOf(key)
+            )
+        )
+        assertFalse(
+            shouldIgnoreGroupedNotification(
+                true, event, listOf(event), emptySet(), setOf(key)
+            )
+        )
+        assertFalse(
+            shouldIgnoreGroupedNotification(
+                true, event, listOf(event), setOf(key), emptySet()
+            )
+        )
+        assertFalse(
+            shouldIgnoreGroupedNotification(
+                false, event, listOf(event), setOf(key), setOf(key)
+            )
+        )
     }
 
     @Test fun groupedSummaryIsOnlySuppressedWhenMatchingSiblingWasAlreadyQueued() {
@@ -39,13 +56,50 @@ class TBankNotificationParserTest {
         )
         assertFalse(
             shouldIgnoreGroupedNotification(
-                true, summary, listOf(activeChildNotYetQueued), emptySet()
+                true, summary, listOf(activeChildNotYetQueued), emptySet(), setOf("child-key")
             )
         )
         assertTrue(
             shouldIgnoreGroupedNotification(
-                true, summary, listOf(activeChildNotYetQueued), setOf("child-key")
+                true, summary, listOf(activeChildNotYetQueued), setOf("child-key"), setOf("child-key")
             )
+        )
+    }
+
+    @Test fun groupedSberTopUpIsNotSuppressedByDifferentSameAmountTBankIncomingTransfer() {
+        val tBankIncoming = TBankNotificationParser.parse(
+            input("+ 1 ₽ по СБП от отправителя", title = "Т-Банк", key = "tbank-in-1")
+                .copy(packageName = TBankNotificationParser.T_BANK_PACKAGE)
+        )!!
+        val sberTopUp = TBankNotificationParser.parse(
+            input(
+                "Пополнение на 1 ₽, счет RU...\nОстаток 48,81 ₽",
+                title = "СберБанк",
+                key = "sber-top-up-1"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, sberTopUp.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, sberTopUp.flow)
+        assertEquals(100L, sberTopUp.amountKopecks)
+        assertFalse(areSameGroupedBankNotificationEvents(tBankIncoming, sberTopUp))
+        assertFalse(
+            shouldIgnoreGroupedNotification(
+                true,
+                sberTopUp,
+                listOf(tBankIncoming),
+                setOf(tBankIncoming.notificationKey.orEmpty()),
+                emptySet()
+            )
+        )
+    }
+
+    @Test fun groupedNotificationDedupRequiresIdenticalOriginalTextNotJustSameAmount() {
+        val topUpPayload = "СберБанк\nПополнение на 1 ₽, счет RU...\nОстаток 48,81 ₽"
+        val sbpPayload = "Т-Банк\n+ 1 ₽ по СБП от отправителя\n1,81 ₽ ••8551"
+        assertNotEquals(
+            normalizeGroupedNotificationPayload(topUpPayload),
+            normalizeGroupedNotificationPayload(sbpPayload)
         )
     }
 
@@ -98,6 +152,35 @@ class TBankNotificationParserTest {
         assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
         assertEquals(10_000L, event.amountKopecks)
         assertEquals("bank:ru.vtb.android:notification-42", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesSberTopUpNotificationAndDoesNotUseFollowingAccountBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Пополнение на 1 ₽, счет RU...\nОстаток 48,81 ₽",
+                title = "СберБанк",
+                key = "sber-top-up-ru-account"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(100L, event.amountKopecks)
+        assertEquals("bank:ru.sberbankmobile:sber-top-up-ru-account", event.safeDeduplicationKey)
+    }
+
+    @Test fun parsesSberTopUpWhenBankAccountNotificationUsesTBankSourcePackage() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Пополнение на 1 ₽, счет RU...",
+                title = "СберБанк",
+                key = "sber-top-up-tbank-source"
+            ).copy(packageName = TBankNotificationParser.T_BANK_PACKAGE)
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(100L, event.amountKopecks)
     }
 
     @Test fun parsesPositiveSignedSberSbpTransferAndIgnoresCardBalance() {
