@@ -355,6 +355,11 @@ internal object BankNotificationFinancialCandidateDetector {
             value.lowercase(Locale("ru", "RU")).replace('ё', 'е'),
             Normalizer.Form.NFKC
         ).replace(Regex("""\s+"""), " ").trim()
+
+    // Keep detector keyword matching local to this object. The parser's
+    // containsAny helper is private to TBankNotificationParser and is not visible here.
+    private fun containsAny(value: String, vararg needles: String): Boolean =
+        needles.any { needle -> value.contains(needle) }
 }
 
 
