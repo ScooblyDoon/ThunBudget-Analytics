@@ -69,6 +69,18 @@ internal fun BankNotificationSourcesSettingsSection() {
             }
         }
 
+        if (mode == BankNotificationSourceMode.ALL_APPLICATIONS && seenSources.isNotEmpty()) {
+            val recentLabels = seenSources.take(8)
+                .map { notificationSourceDisplayName(context, it.packageName) }
+                .distinct()
+            Text(
+                "Уведомления уже поступали от: " + recentLabels.joinToString(" · "),
+                modifier = Modifier.padding(start = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         if (mode == BankNotificationSourceMode.SELECTED_APPLICATIONS) {
             if (seenSources.isEmpty()) {
                 Text(
