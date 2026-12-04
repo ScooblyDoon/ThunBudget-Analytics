@@ -51,8 +51,11 @@ data class NotificationQueueItem(
     val isActionable: Boolean
         get() = status == NotificationQueueStatus.PENDING || status == NotificationQueueStatus.CONFIRMED
     val stableDeduplicationKey: String?
-        get() = bankReferenceId?.takeIf(String::isNotBlank)?.let { "bank:$sourcePackage:$it" }
-            ?: notificationKey?.takeIf(String::isNotBlank)?.let { "bank:$sourcePackage:$it" }
+        get() {
+            val namespace = if (sourcePackage == TBankNotificationParser.T_BANK_PACKAGE) "tbank" else "bank"
+            return bankReferenceId?.takeIf(String::isNotBlank)?.let { "$namespace:$sourcePackage:$it" }
+                ?: notificationKey?.takeIf(String::isNotBlank)?.let { "$namespace:$sourcePackage:$it" }
+        }
 }
 
 /** Offline-first review queue, isolated from both financial ledgers. */
