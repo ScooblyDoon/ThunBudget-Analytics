@@ -9,6 +9,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +30,10 @@ internal fun BankNotificationSourcesSettingsSection() {
     var seenSources by remember(context) { mutableStateOf(store.seenSources()) }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Источники банковских уведомлений", fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Источники банковских уведомлений", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { seenSources = store.seenSources() }) { Text("Обновить список") }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             RadioButton(
                 selected = mode == BankNotificationSourceMode.ALL_APPLICATIONS,
