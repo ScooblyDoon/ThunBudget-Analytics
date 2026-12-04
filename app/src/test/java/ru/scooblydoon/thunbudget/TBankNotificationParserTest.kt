@@ -14,9 +14,13 @@ class TBankNotificationParserTest {
         )
 
     @Test fun groupSummaryNotificationsAreIdentifiedForFiltering() {
-        assertTrue(isTBankGroupSummaryNotification(android.app.Notification.FLAG_GROUP_SUMMARY))
+        val summaryFlag = android.app.Notification.FLAG_GROUP_SUMMARY
+        assertTrue(isTBankGroupSummaryNotification(summaryFlag))
         assertFalse(isTBankGroupSummaryNotification(0))
         assertFalse(isTBankGroupSummaryNotification(android.app.Notification.FLAG_AUTO_CANCEL))
+        assertTrue(shouldIgnoreGroupSummaryNotification(summaryFlag, hasActiveGroupChildren = true))
+        assertFalse(shouldIgnoreGroupSummaryNotification(summaryFlag, hasActiveGroupChildren = false))
+        assertFalse(shouldIgnoreGroupSummaryNotification(0, hasActiveGroupChildren = true))
     }
 
     @Test fun parsesTransactionFromAnotherBankPackage() {
