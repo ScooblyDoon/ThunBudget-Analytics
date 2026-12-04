@@ -381,13 +381,25 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(NotificationQueueStatus.CONFIRMED, updated.status)
     }
 
-    @Test fun nonTrustedPackageIsRejected() {
+    @Test fun recognizedTransactionFromAnotherPackageCanBeQueued() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
-        try {
-            queue.enqueue(event("Покупка Магнит 100 ₽"), "com.other.app", "payload")
-            fail("Expected untrusted source to be rejected")
-        } catch (_: IllegalArgumentException) { }
-        assertTrue(queue.loadAll().isEmpty())
+        val packageName = "com.other.bank"
+        val otherBankEvent = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = packageName,
+                title = "Другой банк",
+                text = "Покупка Магнит 100 ₽",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = "notification-123"
+            )
+        )!!
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(otherBankEvent, packageName, "payload")
+        )
+        assertEquals(packageName, queue.loadAll().single().sourcePackage)
+        assertEquals("bank:$packageName:notification-123", queue.loadAll().single().stableDeduplicationKey)
     }
 
     @Test fun malformedRowDoesNotEraseOtherValidRows() {
