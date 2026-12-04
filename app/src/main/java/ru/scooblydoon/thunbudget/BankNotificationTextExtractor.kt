@@ -4,15 +4,23 @@ import android.app.Notification
 import android.os.Bundle
 
 /**
- * Android and banking apps may use NBSP, narrow NBSP, figure spaces or other
- * Unicode separators around currency amounts. Normalize them before matching
- * so the parser treats visually identical notification text consistently.
+ * Android and banking apps may use NBSP, narrow NBSP, figure spaces and
+ * typographic punctuation that looks like ordinary spaces, minus signs or
+ * hyphens. Normalize those characters before the source adapters, detector
+ * and parser run their matching rules.
+ *
+ * In particular, Sber uses U+2796 HEAVY MINUS SIGN (➖) before outgoing
+ * amounts and U+2011 NON-BREAKING HYPHEN in names such as "Т‑Банк".
  */
 internal fun normalizeBankNotificationWhitespace(value: String): String =
-    value.replace(
-        Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\u200B\\uFEFF]"),
-        " "
-    )
+    value
+        .replace(
+            Regex("[\\u00A0\\u1680\\u2000-\\u200A\\u202F\\u205F\\u3000\\u200B\\uFEFF]"),
+            " "
+        )
+        .replace('\\u2796', '-')
+        .replace('\\u2010', '-')
+        .replace('\\u2011', '-')
 
 /** Immutable notification text snapshot, including Android MessagingStyle messages. */
 internal data class BankNotificationTextPayload(
