@@ -49,7 +49,7 @@ class TBankNotificationParserTest {
     @Test fun parsesNegativeSignedSberSbpTransferAsExpenseAndIgnoresCardBalance() {
         val event = TBankNotificationParser.parse(
             input(
-                "- 13 ₽ по СБП получателю\\n1 013,81 ₽ •• 8551",
+                "- 13 ₽ по СБП получателю\n1 013,81 ₽ •• 8551",
                 title = "СберБанк",
                 key = "sber-sbp-out-13"
             ).copy(packageName = "ru.sberbankmobile")
