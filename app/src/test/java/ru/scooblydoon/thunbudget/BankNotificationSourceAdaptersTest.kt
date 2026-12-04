@@ -219,7 +219,9 @@ class BankNotificationSourceAdaptersTest {
         )
 
         assertEquals(null, event)
-        assertFalse(
+        // Do not guess whether this is a purchase or person-to-person transfer,
+        // but do retain it so it can be reviewed as an unrecognized financial push.
+        assertTrue(
             BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage("$title\n$balance")
         )
     }

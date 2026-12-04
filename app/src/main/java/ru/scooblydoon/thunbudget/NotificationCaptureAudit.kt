@@ -330,6 +330,8 @@ internal object BankNotificationFinancialCandidateDetector {
             ?.groupValues?.getOrNull(1)
         val hasSignedBankCounterparty = signedLineCounterparty
             ?.let(::containsKnownBankCounterpartyCue) == true
+        val hasSignedDescriptiveCounterparty =
+            signedLineCounterparty?.any(Char::isLetter) == true
         val hasSignedCatalogMerchant = signedLineCounterparty != null &&
             OfflineMerchantCatalog.findMatch(signedLineCounterparty) != null &&
             !containsAny(
@@ -339,9 +341,13 @@ internal object BankNotificationFinancialCandidateDetector {
                 "отправитель", "исходящий", "входящий", "кому:"
             )
         val balanceOnly = balanceCues.any(normalized::contains) &&
-            !hasOperationCue && !hasSignedBankCounterparty && !hasSignedCatalogMerchant
+            !hasOperationCue && !hasSignedBankCounterparty && !hasSignedCatalogMerchant &&
+            !hasSignedDescriptiveCounterparty
         if (balanceOnly) return false
-        return hasOperationCue || hasSignedBankCounterparty || hasSignedCatalogMerchant
+        // Unknown signed payees are retained as unrecognized candidates for manual
+        // review. They are never automatically classified as a purchase or transfer.
+        return hasOperationCue || hasSignedBankCounterparty ||
+            hasSignedCatalogMerchant || hasSignedDescriptiveCounterparty
     }
 
     private fun normalize(value: String): String =
