@@ -34,7 +34,8 @@ internal class MerchantCategoryRuleStore(context: Context) {
             UserCategoryKeywordRule(
                 categoryName = row.categoryName,
                 keywords = listOf(row.merchant),
-                enabled = true
+                enabled = true,
+                origin = if (row in manual) UserCategoryRuleOrigin.MANUAL else UserCategoryRuleOrigin.HISTORY
             )
         }
     }
