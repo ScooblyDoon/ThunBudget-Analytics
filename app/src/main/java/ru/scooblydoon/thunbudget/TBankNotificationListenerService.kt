@@ -14,8 +14,8 @@ internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
     (flags and Notification.FLAG_GROUP_SUMMARY) != 0
 
 /**
- * Diagnostic-only listener. It only creates local review candidates and never
- * writes to the income or expense ledger.
+ * Universal local listener for transaction notifications from any app package.
+ * It only creates review candidates and never writes to the income or expense ledger.
  *
  * NotificationListenerService callbacks run on the app main thread from Android N.
  * All parsing and synchronous SharedPreferences persistence are therefore moved
@@ -44,8 +44,6 @@ class TBankNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.packageName != TBankNotificationParser.T_BANK_PACKAGE) return
-
         // Read Notification extras while the callback is active; pass only immutable
         // strings and scalar metadata to the IO coroutine.
         val notification = sbn.notification
