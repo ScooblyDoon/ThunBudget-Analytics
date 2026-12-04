@@ -39,6 +39,14 @@ class TBankNotificationParserTest {
         )
     }
 
+    @Test fun ignoresOtherAppMessagesWithoutAnExplicitAmount() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input("Покупка в Магните").copy(packageName = "ru.vtb.android")
+            )
+        )
+    }
+
     @Test fun parsesPurchaseAndMapsSupermarket() {
         val event = TBankNotificationParser.parse(input("Покупка Магнит 1 250,50 ₽"))!!
         assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
