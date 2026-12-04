@@ -217,7 +217,7 @@ class TBankNotificationParserTest {
     }
 
     @Test fun cardTopUpIsIncomeCandidate() {
-        val event = TBankNotificationParser.parse(input("Пополнение на 1 ₽, счет RUB…", title = "Альфа-Банк"))!!
+        val event = TBankNotificationParser.parse(input("Пополнение на 1 ₽, счет RUB…", title = "СберБанк"))!!
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
         assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
         assertEquals(100L, event.amountKopecks)
@@ -275,7 +275,7 @@ class TBankNotificationParserTest {
 
     @Test fun incomingTopUpUsesAmountAndIgnoresFollowingBalance() {
         val event = TBankNotificationParser.parse(
-            input("Пополнение на 10 ₽, счет RUB. Баланс 9 426,47 ₽", title = "Альфа-Банк")
+            input("Пополнение на 10 ₽, счет RUB. Баланс 9 426,47 ₽", title = "СберБанк")
         )!!
 
         assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
