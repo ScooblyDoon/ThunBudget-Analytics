@@ -229,7 +229,7 @@ class NotificationReviewQueueRepositoryTest {
             .filter(String::isNotBlank).drop(1).single()
 
         val legacyStore = MemoryStore().apply {
-            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\\n$editedRow\\n$plainRow\\n"
+            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\n$editedRow\n$plainRow\n"
         }
         val items = NotificationReviewQueueRepository(legacyStore).loadAll()
         assertEquals(2, items.size)
