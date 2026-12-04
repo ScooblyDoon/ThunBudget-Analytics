@@ -18,9 +18,32 @@ class TBankNotificationParserTest {
         assertTrue(isTBankGroupSummaryNotification(summaryFlag))
         assertFalse(isTBankGroupSummaryNotification(0))
         assertFalse(isTBankGroupSummaryNotification(android.app.Notification.FLAG_AUTO_CANCEL))
-        assertTrue(shouldIgnoreGroupSummaryNotification(summaryFlag, hasParseableActiveGroupChildren = true))
-        assertFalse(shouldIgnoreGroupSummaryNotification(summaryFlag, hasParseableActiveGroupChildren = false))
-        assertFalse(shouldIgnoreGroupSummaryNotification(0, hasActiveGroupChildren = true))
+        val event = TBankNotificationParser.parse(
+            input("− 1 ₽ Т-Банк", title = "Исходящий перевод")
+                .copy(packageName = "ru.sberbankmobile")
+        )
+        assertTrue(shouldIgnoreGroupSummaryNotification(summaryFlag, event, listOf(event)))
+        assertFalse(shouldIgnoreGroupSummaryNotification(summaryFlag, event, emptyList()))
+        assertFalse(shouldIgnoreGroupSummaryNotification(0, event, listOf(event)))
+    }
+
+    @Test fun groupedSummaryIsOnlySuppressedWhenChildIsTheSameTransaction() {
+        val summary = TBankNotificationParser.parse(
+            input(
+                "− 1 ₽ Т-Банк\n0,81 ₽ ••8551",
+                title = "СберБанк"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+        val sameChild = summary.copy(
+            notificationKey = "child-key",
+            safeDeduplicationKey = "bank:ru.sberbankmobile:child-key"
+        )
+        val differentAmount = sameChild.copy(amountKopecks = 200L)
+        val differentTime = sameChild.copy(observedAtMillis = summary.observedAtMillis + 180_001L)
+
+        assertTrue(areSameGroupedBankNotificationEvents(summary, sameChild))
+        assertFalse(areSameGroupedBankNotificationEvents(summary, differentAmount))
+        assertFalse(areSameGroupedBankNotificationEvents(summary, differentTime))
     }
 
     @Test fun groupSummaryIsSuppressedOnlyWhenChildContainsAParsedAmountAndDirection() {

@@ -18,9 +18,39 @@ internal fun isTBankGroupSummaryNotification(flags: Int): Boolean =
 
 internal fun shouldIgnoreGroupSummaryNotification(
     flags: Int,
-    hasParseableActiveGroupChildren: Boolean
+    summaryEvent: TBankNotificationParser.ParsedEvent?,
+    activeGroupChildEvents: List<TBankNotificationParser.ParsedEvent?>
 ): Boolean =
-    isTBankGroupSummaryNotification(flags) && hasParseableActiveGroupChildren
+    isTBankGroupSummaryNotification(flags) &&
+        activeGroupChildEvents.any { child ->
+            areSameGroupedBankNotificationEvents(summaryEvent, child)
+        }
+
+internal fun areSameGroupedBankNotificationEvents(
+    first: TBankNotificationParser.ParsedEvent?,
+    second: TBankNotificationParser.ParsedEvent?
+): Boolean {
+    if (!isParseableBankNotificationCandidate(first) ||
+        !isParseableBankNotificationCandidate(second)
+    ) return false
+
+    first!!
+    second!!
+    if (
+        first.operationType != second.operationType ||
+        first.flow != second.flow ||
+        first.amountKopecks != second.amountKopecks
+    ) return false
+
+    if (
+        !first.merchant.isNullOrBlank() &&
+        !second.merchant.isNullOrBlank() &&
+        !first.merchant.equals(second.merchant, ignoreCase = true)
+    ) return false
+
+    val elapsed = kotlin.math.abs(first.observedAtMillis - second.observedAtMillis)
+    return elapsed <= 120_000L
+}
 
 internal fun isParseableBankNotificationCandidate(
     event: TBankNotificationParser.ParsedEvent?
@@ -190,7 +220,19 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
                 TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(applicationContext))
 
-                val hasParseableActiveGroupChildren = activeGroupChildren.any { child ->
+                val parsed = TBankNotificationParser.parse(
+                    TBankNotificationParser.Input(
+                        packageName = packageName,
+                        title = parserTitle,
+                        text = payload.text,
+                        bigText = payload.bigText,
+                        postTimeMillis = eventTimestampMillis,
+                        notificationKey = deliveryKey,
+                        availableCategories = availableCategoryNames,
+                        userCategoryRules = learnedRules
+                    )
+                )
+                val activeGroupChildEvents = activeGroupChildren.map { child ->
                     val childTimestamp = TBankNotificationParser.eventTimestampMillis(
                         child.notificationWhenMillis,
                         child.postTimeMillis
@@ -212,29 +254,17 @@ class TBankNotificationListenerService : NotificationListenerService() {
                         availableCategories = availableCategoryNames,
                         userCategoryRules = learnedRules
                     )
-                    isParseableBankNotificationCandidate(TBankNotificationParser.parse(childInput))
+                    TBankNotificationParser.parse(childInput)
                 }
                 if (shouldIgnoreGroupSummaryNotification(
                         notification.flags,
-                        hasParseableActiveGroupChildren
+                        parsed,
+                        activeGroupChildEvents
                     )
                 ) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch
                 }
-
-                val parsed = TBankNotificationParser.parse(
-                    TBankNotificationParser.Input(
-                        packageName = packageName,
-                        title = parserTitle,
-                        text = payload.text,
-                        bigText = payload.bigText,
-                        postTimeMillis = eventTimestampMillis,
-                        notificationKey = deliveryKey,
-                        availableCategories = availableCategoryNames,
-                        userCategoryRules = learnedRules
-                    )
-                )
                 if (parsed == null || parsed.flow == TBankNotificationParser.Flow.NONE) {
                     NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                     return@launch
