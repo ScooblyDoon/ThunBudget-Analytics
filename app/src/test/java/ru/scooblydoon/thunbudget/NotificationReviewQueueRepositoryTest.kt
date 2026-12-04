@@ -33,6 +33,26 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(listOf("one", "two"), queue.loadPending().map { it.sourcePayload })
     }
 
+    @Test fun acceptsMultipleBankSourcesAndScopesDuplicateIdentityByPackage() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        val tBankEvent = event("Покупка Магнит 100 ₽", key = "same-bank-reference")
+        val otherPackage = "ru.vtb.android"
+        val otherBankEvent = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = otherPackage,
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = "same-bank-reference"
+            )
+        )!!
+
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(tBankEvent, packageName, "tbank"))
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(otherBankEvent, otherPackage, "vtb"))
+        assertEquals(2, queue.loadPending().size)
+        assertEquals(setOf(packageName, otherPackage), queue.loadPending().map { it.sourcePackage }.toSet())
+    }
+
     @Test fun oversizedSourcePayloadIsCappedWithoutChangingParsedOperation() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         val longPayload = "Покупка Магнит 100 ₽ " + "x".repeat(5_000)
