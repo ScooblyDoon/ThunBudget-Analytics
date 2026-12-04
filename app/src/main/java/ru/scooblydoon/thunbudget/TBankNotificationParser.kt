@@ -192,7 +192,18 @@ object TBankNotificationParser {
                 "поступление", "зачисление", "пополнение", "внесение наличных",
                 "вам перевели", "входящий перевод", "получен перевод"
             ) -> OperationType.BALANCE_NOTICE
-        containsAny(s, "поступление", "зачисление", "пополнение на", "пополнение счета", "пополнение счёта", "вам перевели", "перевод от", "входящий перевод", "получен перевод") -> OperationType.TRANSFER_IN
+        containsAny(
+            s,
+            "поступление", "зачисление", "пополнение на", "пополнение счета",
+            "пополнение счёта", "пополнение карты", "зачисление на карту",
+            "зачисление карты", "зачисление средств", "пополнена карта",
+            "вам перевели", "перевод от", "входящий перевод", "получен перевод"
+        ) -> OperationType.TRANSFER_IN
+        // Some banking apps expose direction through an explicit positive
+        // amount and the SBP channel instead of a verbal "зачисление".
+        containsAny(s, "сбп", "система быстрых платежей") &&
+            Regex("""(?iu)(?:^|[\\s:])\\+\\s*\\d[\\d\\s\\u00A0]*(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:\\.|лей|ля)?|RUB)""")
+                .containsMatchIn(s) -> OperationType.TRANSFER_IN
         // The bank can put the direction in the expanded title and the amount on a separate line.
         // Explicit incoming phrases are handled above; this rule must not infer direction from a bare amount.
         containsAny(s, "исходящий перевод", "перевод исходящий") -> OperationType.TRANSFER_OUT
@@ -343,6 +354,17 @@ object TBankNotificationParser {
             if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback"))
         }
 
+        // Some providers show an incoming SBP transfer as "+13 ₽" and then
+        // append the card balance as a second amount. Prefer the explicit positive
+        // transaction amount and never mistake the later balance for it.
+        if (
+            type == OperationType.TRANSFER_IN &&
+            containsAny(raw, "сбп", "система быстрых платежей")
+        ) {
+            val signedIncoming = matches.filter { it.value.trimStart().startsWith("+") }
+            if (signedIncoming.size == 1) return amountToKopecks(signedIncoming.single())
+        }
+
         // Each candidate is evaluated against the text since the previous amount.
         // This distinguishes a transaction amount from later balance/fee/cashback
         // values for every operation type, not just purchases.
@@ -356,7 +378,11 @@ object TBankNotificationParser {
 
         if (candidates.size != 1) return null
         val match = candidates.single()
-        val whole = match.groupValues[1].replace(Regex("""[\s\u00A0]"""), "")
+        return amountToKopecks(match)
+    }
+
+    private fun amountToKopecks(match: MatchResult): Long? {
+        val whole = match.groupValues[1].replace(Regex("""[\\s\\u00A0]"""), "")
         val fraction = match.groupValues[2].ifBlank { "0" }.padEnd(2, '0')
         return runCatching {
             BigDecimal(whole).add(BigDecimal("0.$fraction"))
