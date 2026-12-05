@@ -286,13 +286,8 @@ internal object BankStatementTransactionParser {
         debitAmount: String,
         creditAmount: String
     ): Pair<ParsedMoney, DirectionResult>? {
-        if (signedAmount.isNotBlank()) {
-            val parsed = parseMoney(signedAmount) ?: return null
-            if (parsed.minorUnits <= 0L) return null
-            return parsed to DirectionResult(
-                if (parsed.isNegative) BankStatementDirection.EXPENSE else BankStatementDirection.INCOME
-            )
-        }
+        val signed = signedAmount.takeIf(String::isNotBlank)?.let(::parseMoney)
+        if (signedAmount.isNotBlank() && signed == null) return null
 
         val debit = debitAmount.takeIf(String::isNotBlank)?.let(::parseMoney)
         val credit = creditAmount.takeIf(String::isNotBlank)?.let(::parseMoney)
@@ -302,9 +297,9 @@ internal object BankStatementTransactionParser {
         val debitValue = debit?.minorUnits?.takeIf { it > 0L }
         val creditValue = credit?.minorUnits?.takeIf { it > 0L }
         if (debitValue != null && creditValue != null) {
-            // Preserve both reported values separately. Their sum is not a
-            // meaningful transaction amount and can overflow Long; the row
-            // remains review-only until the user resolves the conflict.
+            // Separate debit and credit columns are authoritative when both
+            // are populated: this row is ambiguous even if a generic Amount
+            // column is also present. Never collapse the two values into one.
             return ParsedMoney(
                 minorUnits = debitValue,
                 isNegative = false,
@@ -315,17 +310,39 @@ internal object BankStatementTransactionParser {
             )
         }
         if (debitValue != null) {
+            val explicitPlus = signedAmount.trim().startsWith("+")
+            val conflictsWithSignedAmount = signed != null &&
+                (signed.minorUnits != debitValue || explicitPlus)
+            if (conflictsWithSignedAmount) {
+                return ParsedMoney(debitValue, false) to DirectionResult(
+                    BankStatementDirection.REVIEW,
+                    listOf("SIGNED_AMOUNT_CONFLICTS_WITH_DEBIT_CREDIT")
+                )
+            }
             val signConflict = debit?.isNegative == true
-            return debit to DirectionResult(
+            return requireNotNull(debit) to DirectionResult(
                 BankStatementDirection.EXPENSE,
                 if (signConflict) listOf("DEBIT_COLUMN_HAS_NEGATIVE_SIGN") else emptyList()
             )
         }
         if (creditValue != null) {
+            val conflictsWithSignedAmount = signed != null &&
+                (signed.minorUnits != creditValue || signed.isNegative)
+            if (conflictsWithSignedAmount) {
+                return ParsedMoney(creditValue, false) to DirectionResult(
+                    BankStatementDirection.REVIEW,
+                    listOf("SIGNED_AMOUNT_CONFLICTS_WITH_DEBIT_CREDIT")
+                )
+            }
             val signConflict = credit?.isNegative == true
-            return credit to DirectionResult(
+            return requireNotNull(credit) to DirectionResult(
                 BankStatementDirection.INCOME,
                 if (signConflict) listOf("CREDIT_COLUMN_HAS_NEGATIVE_SIGN") else emptyList()
+            )
+        }
+        if (signed != null) {
+            return signed to DirectionResult(
+                if (signed.isNegative) BankStatementDirection.EXPENSE else BankStatementDirection.INCOME
             )
         }
         return null

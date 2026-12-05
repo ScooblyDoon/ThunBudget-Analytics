@@ -56,6 +56,30 @@ class BankStatementTransactionParserTest {
     }
 
     @Test
+    fun separateDebitAndCreditColumnsAreNotOverriddenByGenericAmountColumn() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount;Debit;Credit
+2026-12-05;Магнит;100.00;100.00;
+2026-12-05;Зачисление;−50.00;;50.00
+2026-12-05;Неоднозначно;20.00;10.00;10.00"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories
+        ).rows
+
+        assertEquals(BankStatementDirection.EXPENSE, rows[0].direction)
+        assertEquals(BankStatementRowStatus.READY, rows[0].status)
+        assertEquals(BankStatementDirection.REVIEW, rows[1].direction)
+        assertTrue("SIGNED_AMOUNT_CONFLICTS_WITH_DEBIT_CREDIT" in rows[1].reviewReasons)
+        assertEquals(BankStatementDirection.REVIEW, rows[2].direction)
+        assertEquals(1_000L, rows[2].amountMinorUnits)
+        assertEquals(1_000L, rows[2].secondaryAmountMinorUnits)
+        assertTrue("BOTH_DEBIT_AND_CREDIT_PRESENT" in rows[2].reviewReasons)
+    }
+
+    @Test
     fun keepsHugeDebitAndCreditValuesSeparateWithoutOverflow() {
         val table = BankStatementCsvReader.parse(
             """Date;Description;Debit;Credit
