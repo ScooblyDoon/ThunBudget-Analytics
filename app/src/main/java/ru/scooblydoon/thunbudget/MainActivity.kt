@@ -1821,9 +1821,9 @@ private fun ThunBudgetApp() {
         BudgetMainDataSourceSetFactory.create(context, store, backendOverride = activeBackend)
     }
     val screenDataSource = mainDataSources.screen
-    val bankStatementImportWriteDataSource = remember(context, mainDataSources.roomProvider) {
+    val bankStatementImportWriteDataSource = remember(mainDataSources.roomProvider) {
         mainDataSources.roomProvider?.let { provider ->
-            RoomBankStatementImportWriteDataSource(context, provider)
+            RoomBankStatementImportWriteDataSource(provider)
         }
     }
     val budgetBackupDataSource = mainDataSources.backup

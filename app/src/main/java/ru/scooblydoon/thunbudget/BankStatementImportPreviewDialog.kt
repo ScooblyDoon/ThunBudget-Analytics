@@ -57,11 +57,14 @@ internal fun BankStatementImportPreviewDialog(
         }
     }
     val preview = parsed.getOrNull()?.let { result ->
+        val classifiedReadyRows = BankStatementDuplicateDetector.classify(
+            result.rows.filter { it.status == BankStatementRowStatus.READY },
+            existingOperations
+        ).associateBy { it.rowNumber }
         result.copy(
-            rows = BankStatementDuplicateDetector.classify(
-                result.rows,
-                existingOperations
-            )
+            rows = result.rows.map { row ->
+                classifiedReadyRows[row.rowNumber] ?: row
+            }
         )
     }
     val rows = preview?.rows.orEmpty()

@@ -1,6 +1,5 @@
 package ru.scooblydoon.thunbudget
 
-import android.content.Context
 import java.time.LocalDate
 
 internal data class BankStatementImportWriteResult(
@@ -20,10 +19,8 @@ internal data class BankStatementImportWriteResult(
  * transaction; no existing ledger row or budget category is replaced.
  */
 internal class RoomBankStatementImportWriteDataSource(
-    context: Context,
     private val provider: RoomBudgetRepositoryProvider
 ) {
-    private val undoWriter = RoomActionUndoWriter(context.applicationContext)
 
     suspend fun import(
         parsedRows: List<BankStatementParsedRow>,
@@ -170,11 +167,6 @@ internal class RoomBankStatementImportWriteDataSource(
                 )
             }
         }
-
-        // Capture the exact pre-import Room state for the one-shot Undo action.
-        // If this durable snapshot cannot be created, the financial transaction
-        // is not attempted.
-        undoWriter.save(repository.readSnapshot())
 
         val updated = repository.updateDomainSnapshot { current ->
             check(current == before) {
