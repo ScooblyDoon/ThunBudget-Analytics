@@ -38,6 +38,7 @@ internal fun BankStatementImportPreviewDialog(
     table: BankStatementCsvTable,
     categories: List<BudgetCategory>,
     existingOperations: List<BankStatementExistingOperation>,
+    userRules: List<UserCategoryKeywordRule> = emptyList(),
     onDismiss: () -> Unit,
     onImport: (List<BankStatementParsedRow>) -> Unit
 ) {
@@ -46,12 +47,13 @@ internal fun BankStatementImportPreviewDialog(
     }
     var assumeRubWhenMissing by remember(table) { mutableStateOf(false) }
 
-    val parsed = remember(table, mapping, categories, assumeRubWhenMissing) {
+    val parsed = remember(table, mapping, categories, userRules, assumeRubWhenMissing) {
         runCatching {
             BankStatementTransactionParser.parse(
                 table = table,
                 mapping = mapping,
                 availableCategories = categories.map { it.name },
+                userRules = userRules,
                 assumeRubWhenMissing = assumeRubWhenMissing
             )
         }
@@ -344,5 +346,7 @@ private fun statementReasonLabel(reason: String): String = when {
     reason == "POSSIBLE_TRANSFER_REQUIRES_DIRECTION_REVIEW" -> "возможен перевод между счетами"
     reason == "DEBIT_COLUMN_HAS_NEGATIVE_SIGN" -> "указан отрицательный знак в столбце списания"
     reason == "CREDIT_COLUMN_HAS_NEGATIVE_SIGN" -> "указан отрицательный знак в столбце зачисления"
+    reason == "TRANSACTION_TYPE_DIRECTION_AMBIGUOUS" -> "тип операции содержит противоречивое направление"
+    reason == "TRANSACTION_TYPE_CONFLICTS_WITH_AMOUNT_DIRECTION" -> "тип операции противоречит знаку или столбцу суммы"
     else -> reason
 }

@@ -183,11 +183,50 @@ internal object BankStatementTransactionParser {
 
         val typeText = cell(mapping.transactionType)
         val fullDescription = listOf(description, typeText).filter(String::isNotBlank).joinToString(" ")
-        val direction = if (containsTransferCue(fullDescription)) {
-            reasons += "POSSIBLE_TRANSFER_REQUIRES_DIRECTION_REVIEW"
-            BankStatementDirection.REVIEW
-        } else {
-            amountResult.second.direction
+        val normalizedTypeText = OfflineMerchantCatalog.normalize(typeText)
+        val typeSaysExpense = listOf(
+            "расход", "списание", "покупка", "оплата", "платеж", "снятие",
+            "debit", "withdrawal", "purchase", "card payment"
+        ).any { normalizedTypeText.contains(OfflineMerchantCatalog.normalize(it)) }
+        val typeSaysIncome = listOf(
+            "доход", "зачисление", "поступление", "пополнение", "возврат",
+            "зарплата", "входящий", "кэшбэк", "кешбэк",
+            "income", "deposit", "refund", "salary", "incoming", "cashback"
+        ).any { normalizedTypeText.contains(OfflineMerchantCatalog.normalize(it)) }
+        val explicitTypeDirection = when {
+            typeSaysExpense && !typeSaysIncome -> BankStatementDirection.EXPENSE
+            typeSaysIncome && !typeSaysExpense -> BankStatementDirection.INCOME
+            else -> null
+        }
+        val signedAmountRaw = cell(mapping.signedAmount)
+        val hasExplicitAmountSign = signedAmountRaw.trim().let { raw ->
+            raw.startsWith("-") || raw.startsWith("+") ||
+                raw.startsWith("−") || raw.startsWith("–") || raw.startsWith("—") ||
+                (raw.startsWith("(") && raw.endsWith(")"))
+        }
+        val hasSeparateDebitOrCreditValue =
+            cell(mapping.debitAmount).isNotBlank() || cell(mapping.creditAmount).isNotBlank()
+        val typeIsAmbiguous = typeSaysExpense && typeSaysIncome
+        val typeConflictsWithAmount =
+            explicitTypeDirection != null &&
+                amountResult.second.direction != explicitTypeDirection
+        val direction = when {
+            containsTransferCue(fullDescription) -> {
+                reasons += "POSSIBLE_TRANSFER_REQUIRES_DIRECTION_REVIEW"
+                BankStatementDirection.REVIEW
+            }
+            amountResult.second.direction == BankStatementDirection.REVIEW ->
+                BankStatementDirection.REVIEW
+            typeIsAmbiguous -> {
+                reasons += "TRANSACTION_TYPE_DIRECTION_AMBIGUOUS"
+                BankStatementDirection.REVIEW
+            }
+            typeConflictsWithAmount && (hasExplicitAmountSign || hasSeparateDebitOrCreditValue) -> {
+                reasons += "TRANSACTION_TYPE_CONFLICTS_WITH_AMOUNT_DIRECTION"
+                BankStatementDirection.REVIEW
+            }
+            typeConflictsWithAmount -> requireNotNull(explicitTypeDirection)
+            else -> amountResult.second.direction
         }
 
         val category = if (direction == BankStatementDirection.EXPENSE) {

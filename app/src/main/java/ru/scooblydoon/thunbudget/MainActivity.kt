@@ -1746,6 +1746,7 @@ private fun ThunBudgetApp() {
     var periodIncomes by remember { mutableStateOf(emptyList<PeriodIncome>()) }
     var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
     var bankStatementImportTable by remember { mutableStateOf<BankStatementCsvTable?>(null) }
+    var bankStatementCategoryRules by remember { mutableStateOf(emptyList<UserCategoryKeywordRule>()) }
     val bankStatementExistingOperations = remember(expenses, incomeEntries) {
         buildList {
             expenses.forEach { expense ->
@@ -3732,6 +3733,7 @@ private fun ThunBudgetApp() {
                         } ?: error("Не удалось открыть выбранный CSV-файл.")
                     }
                 }.onSuccess { table ->
+                    bankStatementCategoryRules = MerchantCategoryRuleStore(context).load()
                     bankStatementImportTable = table
                     showSettings = false
                 }.onFailure { error ->
@@ -5889,6 +5891,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             table = table,
             categories = categories,
             existingOperations = bankStatementExistingOperations,
+            userRules = bankStatementCategoryRules,
             onDismiss = { bankStatementImportTable = null },
             onImport = { rows ->
                 screenDataScope.launch {

@@ -72,6 +72,29 @@ class BankStatementTransactionParserTest {
     }
 
     @Test
+    fun transactionTypeResolvesUnsignedAbsoluteAmountsButConflictsWithExplicitSignRequireReview() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount;Type;Currency
+2026-12-05;Магнит;100.00;Расход;RUB
+2026-12-05;Зачисление от работодателя;100.00;Доход;RUB
+2026-12-05;Магнит;+100.00;Расход;RUB"""
+        )
+        val parsed = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories
+        ).rows
+
+        assertEquals(BankStatementDirection.EXPENSE, parsed[0].direction)
+        assertEquals(BankStatementRowStatus.READY, parsed[0].status)
+        assertEquals(BankStatementDirection.INCOME, parsed[1].direction)
+        assertEquals(BankStatementRowStatus.READY, parsed[1].status)
+        assertEquals(BankStatementDirection.REVIEW, parsed[2].direction)
+        assertEquals(BankStatementRowStatus.NEEDS_REVIEW, parsed[2].status)
+        assertTrue("TRANSACTION_TYPE_CONFLICTS_WITH_AMOUNT_DIRECTION" in parsed[2].reviewReasons)
+    }
+
+    @Test
     fun marksTransfersForManualReviewInsteadOfAssumingCashFlowDirection() {
         val table = BankStatementCsvReader.parse(
             """Дата;Описание;Сумма
