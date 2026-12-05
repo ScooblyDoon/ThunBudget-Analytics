@@ -1,0 +1,264 @@
+package ru.scooblydoon.thunbudget
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BankStatementTransactionParserTest {
+    private val categories = listOf(
+        "Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения",
+        "Покупки", "Здоровье", "Накопления", "Прочее"
+    )
+
+    @Test
+    fun parsesSignedDebitAndCreditIntoPositiveKopecksWithSeparateDirection() {
+        val table = BankStatementCsvReader.parse(
+            """Дата операции;Описание операции;Сумма операции;Валюта
+05.12.2026;Магнит;−1 250,50;RUB
+05.12.2026;Зарплата;+85 000,00;RUB"""
+        )
+        val mapping = BankStatementColumnDetector.detect(table.headers)
+        val result = BankStatementTransactionParser.parse(table, mapping, categories)
+
+        assertEquals(2, result.readyCount)
+        assertEquals(12_505_0L, result.rows[0].amountMinorUnits)
+        assertEquals(BankStatementDirection.EXPENSE, result.rows[0].direction)
+        assertEquals("Продукты", result.rows[0].categorySuggestion)
+        assertEquals(BankStatementDirection.INCOME, result.rows[1].direction)
+        assertEquals(8_500_000L, result.rows[1].amountMinorUnits)
+        assertTrue(result.rows[1].canBeImported)
+    }
+
+    @Test
+    fun parsesDebitAndCreditColumnsAndFlagsRowsWhereBothAreFilled() {
+        val table = BankStatementCsvReader.parse(
+            """Дата;Описание;Списание;Зачисление;Валюта
+05.12.2026;Покупка;125,50;;RUB
+05.12.2026;Возврат;;125,50;RUB
+05.12.2026;Неоднозначная операция;10,00;10,00;RUB"""
+        )
+        val result = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories
+        )
+
+        assertEquals(BankStatementDirection.EXPENSE, result.rows[0].direction)
+        assertEquals(BankStatementDirection.INCOME, result.rows[1].direction)
+        assertEquals(BankStatementDirection.REVIEW, result.rows[2].direction)
+        assertEquals(BankStatementRowStatus.NEEDS_REVIEW, result.rows[2].status)
+        assertTrue("BOTH_DEBIT_AND_CREDIT_PRESENT" in result.rows[2].reviewReasons)
+    }
+
+    @Test
+    fun marksTransfersForManualReviewInsteadOfAssumingCashFlowDirection() {
+        val table = BankStatementCsvReader.parse(
+            """Дата;Описание;Сумма
+05.12.2026;Перевод между своими счетами;−5 000,00"""
+        )
+        val result = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories
+        )
+
+        assertEquals(BankStatementDirection.REVIEW, result.rows.single().direction)
+        assertEquals(BankStatementRowStatus.NEEDS_REVIEW, result.rows.single().status)
+        assertTrue(
+            "POSSIBLE_TRANSFER_REQUIRES_DIRECTION_REVIEW" in result.rows.single().reviewReasons
+        )
+    }
+
+    @Test
+    fun flagsMissingCurrencyAndRejectsUnsupportedCurrency() {
+        val missing = BankStatementCsvReader.parse(
+            """Дата;Описание;Сумма
+05.12.2026;Магнит;100,00"""
+        )
+        val missingResult = BankStatementTransactionParser.parse(
+            missing, BankStatementColumnDetector.detect(missing.headers), categories
+        ).rows.single()
+        assertEquals(BankStatementRowStatus.NEEDS_REVIEW, missingResult.status)
+        assertTrue("CURRENCY_ASSUMED_RUB" in missingResult.reviewReasons)
+
+        val usd = BankStatementCsvReader.parse(
+            """Date;Description;Amount;Currency
+2026-12-05;Coffee;10.00;USD"""
+        )
+        val usdRow = BankStatementTransactionParser.parse(
+            usd, BankStatementColumnDetector.detect(usd.headers), categories
+        ).rows.single()
+        assertEquals(BankStatementRowStatus.INVALID, usdRow.status)
+        assertTrue(usdRow.reviewReasons.single().startsWith("UNSUPPORTED_CURRENCY"))
+    }
+
+    @Test
+    fun supportsIsoAndExcelSerialDatesAndRejectsInvalidDates() {
+        val iso = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;-10.00"""
+        )
+        assertEquals(
+            "2026-12-05",
+            BankStatementTransactionParser.parse(
+                iso, BankStatementColumnDetector.detect(iso.headers), categories
+            ).rows.single().dateIso
+        )
+
+        val serial = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+46361;Магнит;-10.00"""
+        )
+        assertEquals(
+            "2026-12-09",
+            BankStatementTransactionParser.parse(
+                serial, BankStatementColumnDetector.detect(serial.headers), categories
+            ).rows.single().dateIso
+        )
+
+        val invalid = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+31.02.2026;Магнит;-10.00"""
+        )
+        assertEquals(
+            BankStatementRowStatus.INVALID,
+            BankStatementTransactionParser.parse(
+                invalid, BankStatementColumnDetector.detect(invalid.headers), categories
+            ).rows.single().status
+        )
+    }
+
+    @Test
+    fun doesNotGuessAmbiguousMoneySeparatorsOrLoseMinorUnits() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Exact;0.10
+2026-12-05;Ambiguous;1,234"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows
+        assertEquals(10L, rows[0].amountMinorUnits)
+        assertEquals(BankStatementRowStatus.INVALID, rows[1].status)
+    }
+
+    @Test
+    fun userRuleOverridesMerchantAndBuiltInCategory() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;−100.00"""
+        )
+        val result = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories,
+            userRules = listOf(
+                UserCategoryKeywordRule(
+                    categoryName = "Покупки",
+                    keywords = listOf("магнит"),
+                    origin = UserCategoryRuleOrigin.MANUAL
+                )
+            )
+        ).rows.single()
+
+        assertEquals("Покупки", result.categorySuggestion)
+        assertEquals(BankStatementCategorySource.USER_RULE, result.categorySource)
+    }
+
+    @Test
+    fun bankCategoryIsPreferredOnlyWhenItExactlyMatchesAnExistingBudgetCategory() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount;Category
+2026-12-05;Магнит;−100.00;Продукты"""
+        )
+        val row = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows.single()
+        assertEquals("Продукты", row.categorySuggestion)
+        assertEquals(BankStatementCategorySource.BANK_STATEMENT, row.categorySource)
+    }
+
+    @Test
+    fun unknownExpenseCategoryStaysInReviewInsteadOfCreatingANewCategory() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Неизвестный получатель;−100.00"""
+        )
+        val row = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories = listOf("Продукты", "Транспорт", "Прочее"),
+            merchantEntries = emptyList()
+        ).rows.single()
+        assertEquals(BankStatementRowStatus.NEEDS_REVIEW, row.status)
+        assertNull(row.categorySuggestion)
+        assertFalse(row.canBeImported)
+    }
+
+    @Test
+    fun duplicateKeyExcludesCategoryAndRepeatFileRowsAreIdempotent() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;−100.00
+2026-12-05;Магнит;−100.00"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows
+        val existing = listOf(
+            BankStatementExistingOperation(
+                dateIso = "2026-12-05",
+                description = "Магнит",
+                amountMinorUnits = 10_000L,
+                direction = BankStatementDirection.EXPENSE
+            )
+        )
+        val classified = BankStatementDuplicateDetector.classify(rows, existing)
+        assertTrue(classified.all { it.duplicateStatus == BankStatementDuplicateStatus.EXISTING })
+        assertTrue(classified.all { it.duplicateReason == "EXACT_MATCH_IN_LEDGER" })
+    }
+
+    @Test
+    fun sameDateAmountAndDirectionWithDifferentDescriptionIsAmbiguousNotExisting() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;−100.00"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows
+        val existing = listOf(
+            BankStatementExistingOperation(
+                dateIso = "2026-12-05",
+                description = "Покупка в магазине",
+                amountMinorUnits = 10_000L,
+                direction = BankStatementDirection.EXPENSE
+            )
+        )
+        val result = BankStatementDuplicateDetector.classify(rows, existing).single()
+        assertEquals(BankStatementDuplicateStatus.AMBIGUOUS, result.duplicateStatus)
+    }
+
+    @Test
+    fun sameDateAndDescriptionButDifferentAmountIsNew() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;−101.00"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows
+        val existing = listOf(
+            BankStatementExistingOperation(
+                dateIso = "2026-12-05",
+                description = "Магнит",
+                amountMinorUnits = 10_000L,
+                direction = BankStatementDirection.EXPENSE
+            )
+        )
+        val result = BankStatementDuplicateDetector.classify(rows, existing).single()
+        assertEquals(BankStatementDuplicateStatus.NEW, result.duplicateStatus)
+    }
+}
