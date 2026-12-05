@@ -49,7 +49,26 @@ class BankStatementTransactionParserTest {
         assertEquals(BankStatementDirection.INCOME, result.rows[1].direction)
         assertEquals(BankStatementDirection.REVIEW, result.rows[2].direction)
         assertEquals(BankStatementRowStatus.NEEDS_REVIEW, result.rows[2].status)
+        assertEquals(1_000L, result.rows[2].amountMinorUnits)
+        assertEquals(1_000L, result.rows[2].secondaryAmountMinorUnits)
         assertTrue("BOTH_DEBIT_AND_CREDIT_PRESENT" in result.rows[2].reviewReasons)
+        assertFalse(result.rows[2].canBeImported)
+    }
+
+    @Test
+    fun keepsHugeDebitAndCreditValuesSeparateWithoutOverflow() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Debit;Credit
+2026-12-05;Ambiguous maximum;92233720368547758.07;92233720368547758.07"""
+        )
+        val row = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows.single()
+
+        assertEquals(BankStatementRowStatus.NEEDS_REVIEW, row.status)
+        assertEquals(Long.MAX_VALUE, row.amountMinorUnits)
+        assertEquals(Long.MAX_VALUE, row.secondaryAmountMinorUnits)
+        assertFalse(row.canBeImported)
     }
 
     @Test

@@ -40,6 +40,8 @@ internal data class BankStatementParsedRow(
     val description: String,
     /** Positive integer kopecks. Direction is stored separately. */
     val amountMinorUnits: Long?,
+    /** Second populated amount column when debit and credit conflict; review only. */
+    val secondaryAmountMinorUnits: Long? = null,
     val direction: BankStatementDirection,
     val currencyCode: String?,
     val categorySuggestion: String?,
@@ -82,7 +84,8 @@ internal data class BankStatementExistingOperation(
 internal object BankStatementTransactionParser {
     private data class ParsedMoney(
         val minorUnits: Long,
-        val isNegative: Boolean
+        val isNegative: Boolean,
+        val secondaryMinorUnits: Long? = null
     )
 
     private data class DirectionResult(
@@ -215,6 +218,7 @@ internal object BankStatementTransactionParser {
             dateIso = date,
             description = description,
             amountMinorUnits = amountResult.first.minorUnits,
+            secondaryAmountMinorUnits = amountResult.first.secondaryMinorUnits,
             direction = direction,
             currencyCode = currency ?: "RUB",
             categorySuggestion = categorySuggestion,
@@ -245,7 +249,14 @@ internal object BankStatementTransactionParser {
         val debitValue = debit?.minorUnits?.takeIf { it > 0L }
         val creditValue = credit?.minorUnits?.takeIf { it > 0L }
         if (debitValue != null && creditValue != null) {
-            return (debitValue + creditValue) to DirectionResult(
+            // Preserve both reported values separately. Their sum is not a
+            // meaningful transaction amount and can overflow Long; the row
+            // remains review-only until the user resolves the conflict.
+            return ParsedMoney(
+                minorUnits = debitValue,
+                isNegative = false,
+                secondaryMinorUnits = creditValue
+            ) to DirectionResult(
                 BankStatementDirection.REVIEW,
                 listOf("BOTH_DEBIT_AND_CREDIT_PRESENT")
             )
