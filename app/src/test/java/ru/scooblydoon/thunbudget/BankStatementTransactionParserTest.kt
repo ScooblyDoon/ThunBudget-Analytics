@@ -58,10 +58,10 @@ class BankStatementTransactionParserTest {
     @Test
     fun separateDebitAndCreditColumnsAreNotOverriddenByGenericAmountColumn() {
         val table = BankStatementCsvReader.parse(
-            """Date;Description;Amount;Debit;Credit
-2026-12-05;Магнит;100.00;100.00;
-2026-12-05;Зачисление;−50.00;;50.00
-2026-12-05;Неоднозначно;20.00;10.00;10.00"""
+            """Date;Description;Amount;Debit;Credit;Currency
+2026-12-05;Магнит;100.00;100.00;;RUB
+2026-12-05;Зачисление;−50.00;;50.00;RUB
+2026-12-05;Неоднозначно;20.00;10.00;10.00;RUB"""
         )
         val rows = BankStatementTransactionParser.parse(
             table,
