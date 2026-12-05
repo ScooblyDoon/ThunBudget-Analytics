@@ -208,7 +208,7 @@ class BankStatementTransactionParserTest {
         val row = BankStatementTransactionParser.parse(
             table,
             BankStatementColumnDetector.detect(table.headers),
-            categories = listOf("Продукты", "Транспорт", "Прочее"),
+            availableCategories = listOf("Продукты", "Транспорт", "Прочее"),
             merchantEntries = emptyList()
         ).rows.single()
         assertEquals(BankStatementRowStatus.NEEDS_REVIEW, row.status)
