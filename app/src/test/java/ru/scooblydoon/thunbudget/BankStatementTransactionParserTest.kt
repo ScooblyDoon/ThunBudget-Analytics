@@ -102,6 +102,15 @@ class BankStatementTransactionParserTest {
         assertEquals(BankStatementRowStatus.NEEDS_REVIEW, missingResult.status)
         assertTrue("CURRENCY_ASSUMED_RUB" in missingResult.reviewReasons)
 
+        val explicitlyAssumedRub = BankStatementTransactionParser.parse(
+            missing,
+            BankStatementColumnDetector.detect(missing.headers),
+            categories,
+            assumeRubWhenMissing = true
+        ).rows.single()
+        assertEquals(BankStatementRowStatus.READY, explicitlyAssumedRub.status)
+        assertFalse("CURRENCY_ASSUMED_RUB" in explicitlyAssumedRub.reviewReasons)
+
         val usd = BankStatementCsvReader.parse(
             """Date;Description;Amount;Currency
 2026-12-05;Coffee;10.00;USD"""

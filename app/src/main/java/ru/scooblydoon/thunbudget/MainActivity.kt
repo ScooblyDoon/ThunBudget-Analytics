@@ -1745,6 +1745,31 @@ private fun ThunBudgetApp() {
     var recurringPayments by remember { mutableStateOf(emptyList<RecurringPayment>()) }
     var periodIncomes by remember { mutableStateOf(emptyList<PeriodIncome>()) }
     var incomeEntries by remember { mutableStateOf(emptyList<IncomeEntry>()) }
+    var bankStatementImportTable by remember { mutableStateOf<BankStatementCsvTable?>(null) }
+    val bankStatementExistingOperations = remember(expenses, incomeEntries) {
+        buildList {
+            expenses.forEach { expense ->
+                add(
+                    BankStatementExistingOperation(
+                        dateIso = expense.date,
+                        description = expense.title,
+                        amountMinorUnits = Money.fromLegacyRubles(expense.amount).minorUnits,
+                        direction = BankStatementDirection.EXPENSE
+                    )
+                )
+            }
+            incomeEntries.filterNot { it.isLegacyAggregate || it.isCarryover }.forEach { entry ->
+                add(
+                    BankStatementExistingOperation(
+                        dateIso = entry.date,
+                        description = entry.title,
+                        amountMinorUnits = Money.fromLegacyRubles(entry.amount).minorUnits,
+                        direction = BankStatementDirection.INCOME
+                    )
+                )
+            }
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val storagePreferences = remember(context) {
         context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
@@ -1796,6 +1821,11 @@ private fun ThunBudgetApp() {
         BudgetMainDataSourceSetFactory.create(context, store, backendOverride = activeBackend)
     }
     val screenDataSource = mainDataSources.screen
+    val bankStatementImportWriteDataSource = remember(context, mainDataSources.roomProvider) {
+        mainDataSources.roomProvider?.let { provider ->
+            RoomBankStatementImportWriteDataSource(context, provider)
+        }
+    }
     val budgetBackupDataSource = mainDataSources.backup
     val automaticBackupDataSource = mainDataSources.automaticBackup
     val budgetResetDataSource = mainDataSources.reset
@@ -3688,6 +3718,30 @@ private fun ThunBudgetApp() {
                 )
                 "Excel-отчёт успешно сохранён."
             }.getOrElse { "Не удалось сохранить Excel-отчёт: ${it.message ?: "ошибка формирования файла"}" }
+        }
+    }
+    val bankStatementCsvImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            screenDataScope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            BankStatementCsvReader.read(stream)
+                        } ?: error("Не удалось открыть выбранный CSV-файл.")
+                    }
+                }.onSuccess { table ->
+                    bankStatementImportTable = table
+                    showSettings = false
+                }.onFailure { error ->
+                    Toast.makeText(
+                        context,
+                        "Не удалось прочитать банковскую выписку: ${error.message ?: "проверь формат файла"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
         }
     }
     val excelImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -5740,6 +5794,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         onChooseExternalFolder={ externalBackupFolderLauncher.launch(null) },
         onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },
         onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },
+        onImportBankStatement={
+            bankStatementCsvImportLauncher.launch(
+                arrayOf("text/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream")
+            )
+        },
         onClearExternalFolder={
         externalBackupFolder?.let { raw -> runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(raw), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         store.setExternalBackupFolder(null)
@@ -5825,6 +5884,47 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             onSuccess = { showSettings=false }
         )
     })
+    bankStatementImportTable?.let { table ->
+        BankStatementImportPreviewDialog(
+            table = table,
+            categories = categories,
+            existingOperations = bankStatementExistingOperations,
+            onDismiss = { bankStatementImportTable = null },
+            onImport = { rows ->
+                screenDataScope.launch {
+                    runCatching {
+                        val writer = requireNotNull(bankStatementImportWriteDataSource) {
+                            "Импорт выписок доступен после завершения миграции финансовой базы Room."
+                        }
+                        financialWriteMutex.withLock {
+                            writer.import(
+                                parsedRows = rows,
+                                firstPeriodStartDay = firstPeriodStartDay,
+                                firstPeriodEndDay = firstPeriodEndDay
+                            )
+                        }
+                    }.onSuccess { result ->
+                        applyScreenDataSnapshot(result.snapshot)
+                        canUndo = actionUndoDataSource.hasUndo()
+                        BudgetWidgetProvider.refreshAll(context.applicationContext)
+                        bankStatementImportTable = null
+                        Toast.makeText(
+                            context,
+                            "Импортировано: ${result.importedExpenses} расходов и ${result.importedIncomeEntries} доходов. Повторов пропущено: ${result.duplicatesSkipped}. Строк на проверку: ${result.reviewRowsSkipped}.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        Toast.makeText(
+                            context,
+                            error.message ?: "Не удалось импортировать банковскую выписку.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        )
+    }
     if(showResetConfirmation) AppAlertDialog(
                 onDismissRequest={showResetConfirmation=false},
         title={Text("Полностью сбросить данные?")},
@@ -7012,6 +7112,7 @@ private fun SettingsDialog(
     onEnableBankNotificationAccess:()->Unit,
     onRefreshBankImportStatus:()->Unit,
     onOpenBankNotificationQueue:()->Unit,
+    onImportBankStatement:()->Unit,
     onThemeChange:(Boolean)->Unit,onRequestReset:()->Unit,hasPreviousRestoreBackup:Boolean,hasAutomaticBackup:Boolean,
     externalBackupFolder:String?,externalBackupLastSuccess:String?,externalBackupLastError:String?,
     onChooseExternalFolder:()->Unit,onClearExternalFolder:()->Unit,onExportExcel:()->Unit,onImportExcel:()->Unit,
@@ -7160,6 +7261,15 @@ private fun SettingsDialog(
                             onClick=onRefreshBankImportStatus,
                             modifier=Modifier.fillMaxWidth()
                         ) { Text("Обновить состояние импорта") }
+                        OutlinedButton(
+                            onClick=onImportBankStatement,
+                            modifier=Modifier.fillMaxWidth()
+                        ) { Text("Импортировать банковскую выписку (.csv)") }
+                        Text(
+                            "CSV-выписка будет проверена до записи. Сомнительные операции и повторы автоматически не добавляются.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         OutlinedButton(
                             onClick=onOpenBankNotificationQueue,
                             modifier=Modifier.fillMaxWidth()

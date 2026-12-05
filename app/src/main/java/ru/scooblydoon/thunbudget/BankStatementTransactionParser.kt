@@ -111,7 +111,8 @@ internal object BankStatementTransactionParser {
         mapping: BankStatementColumnMapping,
         availableCategories: Collection<String>,
         userRules: List<UserCategoryKeywordRule> = emptyList(),
-        merchantEntries: List<OfflineMerchantCatalog.Entry> = OfflineMerchantCatalog.bundledEntries
+        merchantEntries: List<OfflineMerchantCatalog.Entry> = OfflineMerchantCatalog.bundledEntries,
+        assumeRubWhenMissing: Boolean = false
     ): BankStatementParseResult {
         require(mapping.hasRequiredFields) {
             "Не сопоставлены обязательные столбцы: дата, описание и сумма/списание/зачисление."
@@ -132,7 +133,8 @@ internal object BankStatementTransactionParser {
                 mapping = mapping,
                 availableCategories = availableCategories,
                 userRules = userRules,
-                merchantEntries = merchantEntries
+                merchantEntries = merchantEntries,
+                assumeRubWhenMissing = assumeRubWhenMissing
             )
         }
         return BankStatementParseResult(parsed, ignoredEmptyRows)
@@ -144,7 +146,8 @@ internal object BankStatementTransactionParser {
         mapping: BankStatementColumnMapping,
         availableCategories: Collection<String>,
         userRules: List<UserCategoryKeywordRule>,
-        merchantEntries: List<OfflineMerchantCatalog.Entry>
+        merchantEntries: List<OfflineMerchantCatalog.Entry>,
+        assumeRubWhenMissing: Boolean
     ): BankStatementParsedRow {
         fun cell(index: Int?): String = index?.let { cells.getOrNull(it).orEmpty().trim() }.orEmpty()
 
@@ -175,7 +178,7 @@ internal object BankStatementTransactionParser {
         ) ?: return invalid(rowNumber, date, description, "INVALID_OR_MISSING_AMOUNT")
 
         val reasons = mutableListOf<String>()
-        if (currencyRaw.isBlank()) reasons += "CURRENCY_ASSUMED_RUB"
+        if (currencyRaw.isBlank() && !assumeRubWhenMissing) reasons += "CURRENCY_ASSUMED_RUB"
         reasons += amountResult.second.reasons
 
         val typeText = cell(mapping.transactionType)
