@@ -55,7 +55,7 @@ object BankStatementColumnDetector {
             debitAmount = find("списание", "расход", "дебет", "debit", "withdrawal"),
             creditAmount = find("зачисление", "поступление", "доход", "кредит", "credit", "deposit"),
             category = find("категория операции", "категория", "category", "mcc category"),
-            transactionType = find("тип операции", "тип транзакции", "transaction type", "operation type", "direction"),
+            transactionType = find("тип операции", "тип транзакции", "transaction type", "operation type", "direction", "type"),
             currency = find("валюта операции", "валюта счета", "валюта", "currency")
         )
     }
