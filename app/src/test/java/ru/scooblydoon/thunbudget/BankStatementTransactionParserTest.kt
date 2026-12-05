@@ -95,6 +95,25 @@ class BankStatementTransactionParserTest {
     }
 
     @Test
+    fun onlyExplicitOneOffIncomeTypesAreMarkedAdditional() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount;Type;Currency
+2026-12-05;Заработная плата;1000.00;Доход;RUB
+2026-12-05;Кэшбэк по карте;50.00;Кэшбэк;RUB"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories
+        ).rows
+
+        assertEquals(BankStatementRowStatus.READY, rows[0].status)
+        assertEquals(false, rows[0].isAdditionalIncome)
+        assertEquals(BankStatementRowStatus.READY, rows[1].status)
+        assertEquals(true, rows[1].isAdditionalIncome)
+    }
+
+    @Test
     fun marksTransfersForManualReviewInsteadOfAssumingCashFlowDirection() {
         val table = BankStatementCsvReader.parse(
             """Дата;Описание;Сумма

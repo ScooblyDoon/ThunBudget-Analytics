@@ -158,7 +158,7 @@ internal class RoomBankStatementImportWriteDataSource(
                         date = date,
                         periodStart = reportingPeriod.start.toString(),
                         periodEnd = reportingPeriod.end.toString(),
-                        isAdditional = true
+                        isAdditional = row.isAdditionalIncome
                     )
                 }
 

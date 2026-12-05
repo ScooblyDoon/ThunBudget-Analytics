@@ -46,6 +46,8 @@ internal data class BankStatementParsedRow(
     val currencyCode: String?,
     val categorySuggestion: String?,
     val categorySource: BankStatementCategorySource?,
+    /** Dated one-off receipts never train the recurring-income forecast. */
+    val isAdditionalIncome: Boolean = false,
     val status: BankStatementRowStatus,
     val reviewReasons: List<String> = emptyList(),
     val duplicateStatus: BankStatementDuplicateStatus? = null,
@@ -207,6 +209,14 @@ internal object BankStatementTransactionParser {
         val hasSeparateDebitOrCreditValue =
             cell(mapping.debitAmount).isNotBlank() || cell(mapping.creditAmount).isNotBlank()
         val typeIsAmbiguous = typeSaysExpense && typeSaysIncome
+        val isAdditionalIncome = listOf(
+            "кэшбэк", "кешбэк", "возврат", "проценты", "бонус", "компенсация",
+            "возмещение", "cashback", "refund", "interest", "bonus", "reimbursement"
+        ).any { cue ->
+            normalizedTypeText.contains(OfflineMerchantCatalog.normalize(cue)) ||
+                OfflineMerchantCatalog.normalize(fullDescription)
+                    .contains(OfflineMerchantCatalog.normalize(cue))
+        }
         val typeConflictsWithAmount =
             explicitTypeDirection != null &&
                 amountResult.second.direction != explicitTypeDirection
@@ -265,6 +275,7 @@ internal object BankStatementTransactionParser {
             currencyCode = currency ?: "RUB",
             categorySuggestion = categorySuggestion,
             categorySource = categorySource,
+            isAdditionalIncome = direction == BankStatementDirection.INCOME && isAdditionalIncome,
             status = status,
             reviewReasons = reasons.distinct()
         )
