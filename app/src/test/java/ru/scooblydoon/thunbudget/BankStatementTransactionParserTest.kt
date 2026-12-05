@@ -112,7 +112,7 @@ class BankStatementTransactionParserTest {
 46361;Магнит;-10.00"""
         )
         assertEquals(
-            "2026-12-09",
+            "2026-12-05",
             BankStatementTransactionParser.parse(
                 serial, BankStatementColumnDetector.detect(serial.headers), categories
             ).rows.single().dateIso
