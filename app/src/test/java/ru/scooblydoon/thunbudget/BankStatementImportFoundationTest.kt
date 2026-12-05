@@ -81,6 +81,9 @@ class BankStatementImportFoundationTest {
     @Test
     fun marksIncompleteColumnMappingForManualReview() {
         val mapping = BankStatementColumnDetector.detect(listOf("Дата", "Описание", "Получатель"))
+        assertEquals(0, mapping.date)
+        assertEquals(1, mapping.description)
+        assertNull(mapping.signedAmount)
         assertFalse(mapping.hasRequiredFields)
     }
 

@@ -44,7 +44,7 @@ object BankStatementColumnDetector {
         return BankStatementColumnMapping(
             date = find(
                 "дата операции", "дата платежа", "дата проводки", "дата транзакции",
-                "operation date", "transaction date", "posting date", "date"
+                "operation date", "transaction date", "posting date", "date", "дата"
             ),
             description = find(
                 "описание операции", "назначение платежа", "детали операции",
