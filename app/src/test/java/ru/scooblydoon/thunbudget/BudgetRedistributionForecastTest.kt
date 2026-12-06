@@ -193,6 +193,47 @@ class BudgetRedistributionForecastTest {
     }
 
     @Test
+    fun housingWithCurrentActualAndDatedFutureBillCanDonateOnlyItsUncommittedBalance() {
+        val periodStart = LocalDate.parse("2026-11-24")
+        val periodEnd = LocalDate.parse("2026-12-08")
+        val asOf = LocalDate.parse("2026-12-06")
+        val expenses = listOf(
+            Expense(1, "Коммунальный платёж", "Жильё и ЖКХ", 789.0, "2026-12-06"),
+            Expense(2, "Будущий счёт", "Жильё и ЖКХ", 1_000.0, "2026-12-07")
+        )
+        val forecast = BudgetForecastCalculator.calculate(
+            categories = listOf("Жильё и ЖКХ"),
+            expenses = listOf(
+                ForecastExpense("Жильё и ЖКХ", 789.0, asOf)
+            ),
+            asOf = asOf,
+            firstStartDay = 9,
+            firstEndDay = 23,
+            monthsToAnalyze = 6,
+            nextPeriodDays = 2,
+            forecastStartDate = asOf.plusDays(1),
+            forecastEndDate = periodEnd
+        )
+        val input = BudgetRedistributionForecastAssembler.buildInputs(
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            today = asOf,
+            categories = listOf(category("Жильё и ЖКХ", protected = null)),
+            expenses = expenses,
+            recurringPayments = emptyList(),
+            forecasts = forecast.categories,
+            plannedAmounts = mapOf("Жильё и ЖКХ" to 3_276.0),
+            includeStatisticalForecast = false
+        ).single()
+
+        assertTrue("Current-period evidence should qualify after more than half the period elapsed", input.hasEvidence)
+        assertEquals(789.0, input.actualToDate, 0.001)
+        assertEquals(1_000.0, input.knownFutureExpenses, 0.001)
+        assertEquals(3_276.0 - 789.0 - 1_000.0, input.plannedAmount - input.actualToDate - input.knownFutureExpenses + 0.0, 0.001)
+        assertEquals(false, input.protectedFromRedistribution)
+    }
+
+    @Test
     fun scheduledBillIsIncludedAsAnUnpaidCommitmentForItsCurrentPeriod() {
         val payment = RecurringPayment(
             id = "rent", title = "Аренда", amount = 1_500.0,
