@@ -7382,7 +7382,7 @@ private fun SettingsDialog(
                                         }
                                     )
                                     Text(
-                                        "Приоритетная категория",
+                                        "Сохранять минимальный остаток",
                                         style = MaterialTheme.typography.bodySmall,
                                         modifier = Modifier.weight(1f)
                                     )
@@ -7405,6 +7405,11 @@ private fun SettingsDialog(
                                         },
                                         valueRange = 0f..95f,
                                         steps = 94
+                                    )
+                                    Text(
+                                        "Влияет только на передачу средств: категория по-прежнему может получать компенсацию.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -7451,7 +7456,7 @@ private fun SettingsDialog(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        if (alwaysProtected) "Накопления всегда защищены" else "Не использовать как источник средств",
+                                        if (alwaysProtected) "Накопления всегда защищены" else "Не передавать остаток другим категориям",
                                         modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
