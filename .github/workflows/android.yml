@@ -74,7 +74,9 @@ jobs:
               ("budget_redistribution_transfers", "amountMinorUnits"),
               ("budget_settings", "baseIncomeMinorUnits"),
               ("categories", "sortOrder"),
-              ("manual_category_allocations", "sortOrder"),\n    ("categories", "priorityCategory"),\n    ("manual_category_allocations", "priorityCategory"),
+              ("manual_category_allocations", "sortOrder"),
+              ("categories", "priorityCategory"),
+              ("manual_category_allocations", "priorityCategory"),
           ):
               columns = {item["columnName"]: item for item in entities[table]["fields"]}
               assert columns[field]["affinity"] == "INTEGER", (table, field, columns[field])
