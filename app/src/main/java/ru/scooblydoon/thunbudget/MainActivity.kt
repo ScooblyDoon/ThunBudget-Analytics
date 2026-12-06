@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -2101,6 +2102,7 @@ private fun ThunBudgetApp() {
     var showCarryoverConfirmation by remember { mutableStateOf(false) }
     var carryoverAmount by remember { mutableDoubleStateOf(0.0) }
     var showCategoryManager by remember { mutableStateOf(false) }
+    var showOverviewSharePlanDialog by remember { mutableStateOf(false) }
     var showDynamicAllocationDialog by remember { mutableStateOf(false) }
     var showExpenseForecast by rememberSaveable { mutableStateOf(false) }
     var analyticsIncomeMode by rememberUiInt(context, "analytics_income_source_mode_v2", 0)
@@ -3102,6 +3104,19 @@ private fun ThunBudgetApp() {
     val totalSpent = overviewBudgetSummary.spent
     val planned = overviewBudgetSummary.plannedBudget
     val remaining = overviewBudgetSummary.remaining
+    val overviewEffectiveCategoryShares = orderedOverviewCategories
+        .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+        .map { category ->
+            val adjustedBudget = overviewCategoryBudget(category.name)
+            category.name to BudgetRedistributionCalculator.effectiveCategoryPercent(
+                adjustedCategoryBudget = adjustedBudget,
+                totalPeriodBudget = planned,
+                fallbackPercent = overviewCategoryPercent(category.name)
+            )
+        }
+    val overviewShareSummary = overviewEffectiveCategoryShares.joinToString(" · ") { (name, percent) ->
+        "$name ${String.format(Locale("ru", "RU"), "%.1f", percent)}%"
+    }
     val overviewPeriodStart = LocalDate.parse(periodStart)
     val overviewPeriodEnd = LocalDate.parse(periodEnd)
     val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
@@ -4360,6 +4375,60 @@ private fun ThunBudgetApp() {
                                     }
                                 }
                                 if (showOverviewCategories) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        "Доли выбранного периода",
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        style = MaterialTheme.typography.titleSmall
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        "${String.format(Locale("ru", "RU"), "%.1f", overviewEffectiveCategoryShares.sumOf { it.second })}%",
+                                                        color = visualPalette.positive,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Text(
+                                                    "$periodStart — $periodEnd",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    overviewShareSummary,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            TextButton(
+                                                onClick = { showOverviewSharePlanDialog = true },
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.Edit,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Изменить")
+                                            }
+                                        }
+                                    }
+
                                     val categoryMetrics = orderedOverviewCategories.associate { category ->
                                         val spent = expenses.asSequence().filter {
                                             it.category.equals(category.name, ignoreCase = true) &&
@@ -5793,6 +5862,63 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     manualAllocationBaseline = keepManualBaseline,
                     preserveExactShares = true,
                     onSuccess = { editingOverviewCategory = null }
+                )
+            }
+        )
+    }
+    if (showOverviewSharePlanDialog) {
+        OverviewPeriodCategorySharePlanDialog(
+            initialShares = overviewEffectiveCategoryShares.filterNot {
+                it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+            },
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            onDismiss = { showOverviewSharePlanDialog = false },
+            onSave = { editedRegularShares ->
+                val storedPlanShares = runCatching {
+                    BudgetRedistributionCalculator.planPercentsForEditedEffectiveShares(
+                        editedRegularShares = editedRegularShares,
+                        redistributionAdjustments = selectedPeriodRedistributionAdjustments,
+                        totalPeriodBudget = planned
+                    )
+                }.getOrElse { error ->
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Проверь проценты категорий.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@OverviewPeriodCategorySharePlanDialog
+                }
+
+                val updatedCategories = categories.map { category ->
+                    val storedPercent = storedPlanShares.entries.firstOrNull {
+                        it.key.equals(category.name, ignoreCase = true)
+                    }?.value
+                    if (storedPercent == null) category else category.copy(percent = storedPercent)
+                }.toMutableList()
+
+                if (updatedCategories.none {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }) {
+                    storedPlanShares.entries.firstOrNull {
+                        it.key.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                    }?.let { (name, percent) ->
+                        updatedCategories += BudgetCategory(name, percent)
+                    }
+                }
+
+                val keepManualBaseline = if (autoAllocationEnabled) {
+                    manualAllocationSnapshot.ifEmpty { categories.map { it.copy() } }
+                } else {
+                    updatedCategories.toList()
+                }
+                launchCategoryWrite(
+                    updated = updatedCategories,
+                    currentPeriodStart = if (autoAllocationEnabled) periodStart else null,
+                    currentPeriodEnd = if (autoAllocationEnabled) periodEnd else null,
+                    manualAllocationBaseline = keepManualBaseline,
+                    preserveExactShares = true,
+                    onSuccess = { showOverviewSharePlanDialog = false }
                 )
             }
         )
@@ -7912,6 +8038,133 @@ private fun OverviewPeriodCategoryShareEditDialog(
             Button(
                 onClick = { if (value != null) onSave(value) },
                 enabled = value != null && value in 0.0..100.0
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
+private fun OverviewPeriodCategorySharePlanDialog(
+    initialShares: List<Pair<String, Double>>,
+    periodStart: String,
+    periodEnd: String,
+    onDismiss: () -> Unit,
+    onSave: (Map<String, Double>) -> Unit
+) {
+    var values by remember(initialShares, periodStart, periodEnd) {
+        mutableStateOf(initialShares.associate { it.first to it.second.toString() })
+    }
+    val parsedValues = values.mapValues { (_, text) ->
+        text.replace(',', '.').toDoubleOrNull()
+    }
+    val allValuesValid = parsedValues.values.all { value ->
+        value != null && value.isFinite() && value in 0.0..100.0
+    }
+    val regularTotal = parsedValues.values.sumOf { it ?: 0.0 }
+    val reservePercent = (100.0 - regularTotal).coerceAtLeast(0.0)
+    val canSave = allValuesValid && regularTotal <= 100.000001
+    val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    val periodLabel = runCatching {
+        "${LocalDate.parse(periodStart).format(dateFormatter)} — ${LocalDate.parse(periodEnd).format(dateFormatter)}"
+    }.getOrDefault("$periodStart — $periodEnd")
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Доли бюджета на период") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 500.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Отчётный период: $periodLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Измени проценты обычных категорий. Резерв автоматически заполнит остаток до 100%.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                initialShares.forEach { (name, _) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            name,
+                            modifier = Modifier.weight(1f),
+                            fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        OutlinedTextField(
+                            value = values[name].orEmpty(),
+                            onValueChange = { next -> values = values + (name to next) },
+                            label = { Text("Доля, %") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.width(124.dp),
+                            colors = themedDialogOutlinedTextFieldColors()
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            BudgetAllocationCalculator.RESERVE_CATEGORY,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            "Автоматический остаток",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        "${String.format(Locale("ru", "RU"), "%.1f", reservePercent)}%",
+                        fontWeight = FontWeight.Bold,
+                        color = if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+                Text(
+                    "Сумма долей: ${String.format(Locale("ru", "RU"), "%.1f", regularTotal + reservePercent)}% / 100%",
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (canSave) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                )
+                if (!allValuesValid) {
+                    Text(
+                        "Укажи корректные значения от 0 до 100%.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else if (regularTotal > 100.000001) {
+                    Text(
+                        "Сумма обычных категорий превышает 100%. Уменьши одну или несколько долей.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val result = parsedValues.mapNotNull { (name, value) ->
+                        value?.let { name to it }
+                    }.toMap()
+                    onSave(result)
+                },
+                enabled = canSave
             ) {
                 Text("Сохранить")
             }
