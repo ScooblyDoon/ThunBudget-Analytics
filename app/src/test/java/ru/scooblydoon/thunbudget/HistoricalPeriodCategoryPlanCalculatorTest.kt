@@ -36,7 +36,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2026-12-23"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = asOf
+            asOf = asOf,
+            fallbackPeriodIncome = 30_000.0
         )!!
         val secondPeriod = HistoricalPeriodCategoryPlanCalculator.calculate(
             categories = categories,
@@ -45,17 +46,18 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2027-01-08"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = asOf
+            asOf = asOf,
+            fallbackPeriodIncome = 30_000.0
         )!!
 
         assertEquals(6, firstPeriod.historyPeriodCount)
         assertEquals(5, secondPeriod.historyPeriodCount)
         assertEquals(10_000.0, firstPeriod.averageSpendByCategory["Жильё и ЖКХ"]!!, 0.001)
         assertEquals(0.0, secondPeriod.averageSpendByCategory["Жильё и ЖКХ"]!!, 0.001)
-        assertEquals(60.0, firstPeriod.percentages["Жильё и ЖКХ"]!!, 0.001)
+        assertEquals(33.333333, firstPeriod.percentages["Жильё и ЖКХ"]!!, 0.001)
         assertEquals(0.0, secondPeriod.percentages["Жильё и ЖКХ"]!!, 0.001)
-        assertEquals(30.0, firstPeriod.percentages["Продукты"]!!, 0.001)
-        assertEquals(90.0, secondPeriod.percentages["Продукты"]!!, 0.001)
+        assertEquals(16.666667, firstPeriod.percentages["Продукты"]!!, 0.001)
+        assertEquals(10.0, secondPeriod.percentages["Продукты"]!!, 0.001)
     }
 
     @Test
@@ -67,7 +69,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2026-12-23"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = LocalDate.parse("2026-12-06")
+            asOf = LocalDate.parse("2026-12-06"),
+            fallbackPeriodIncome = 30_000.0
         )!!
 
         assertFalse(result.categoriesWithAnyHistory.contains("Ремонт"))
@@ -84,7 +87,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2027-01-08"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = LocalDate.parse("2026-12-06")
+            asOf = LocalDate.parse("2026-12-06"),
+            fallbackPeriodIncome = 30_000.0
         )!!
 
         assertTrue(result.categoriesWithAnyHistory.contains("Жильё и ЖКХ"))
@@ -107,7 +111,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2026-12-23"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = LocalDate.parse("2026-12-06")
+            asOf = LocalDate.parse("2026-12-06"),
+            fallbackPeriodIncome = 30_000.0
         )!!
 
         assertEquals(5, result.historyPeriodCount)
@@ -128,7 +133,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2026-12-23"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = LocalDate.parse("2026-12-06")
+            asOf = LocalDate.parse("2026-12-06"),
+            fallbackPeriodIncome = 30_000.0
         )!!
 
         assertEquals(10_000.0, result.averageSpendByCategory["Жильё и ЖКХ"]!!, 0.001)
@@ -146,7 +152,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
             targetEnd = LocalDate.parse("2026-12-23"),
             firstStartDay = 9,
             firstEndDay = 23,
-            asOf = LocalDate.parse("2026-12-06")
+            asOf = LocalDate.parse("2026-12-06"),
+            fallbackPeriodIncome = 30_000.0
         )
 
         assertNull(result)
