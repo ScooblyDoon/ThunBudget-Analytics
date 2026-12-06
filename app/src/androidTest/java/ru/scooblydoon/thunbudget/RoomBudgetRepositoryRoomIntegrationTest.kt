@@ -363,6 +363,32 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 exactCategories.associate { it.name to it.percent },
                 restored.reportingPeriodCategoryPlans["2026-11-10" to "2026-11-24"]
             )
+
+            // Disabling history-based period allocation restores the manual
+            // baseline but must not overwrite the already saved period plan.
+            val restoredBase = repository.saveCategoryConfiguration(
+                items = manualBaseline,
+                currentPeriodStart = null,
+                currentPeriodEnd = null,
+                preserveExactShares = true,
+                budgetSettings = BudgetSettingsMutation(
+                    monthlyIncome = 120_000.0,
+                    savingsGoalPercent = 15.0,
+                    reportingFirstStartDay = 10,
+                    reportingFirstEndDay = 24,
+                    currentPeriodStart = "2026-11-10",
+                    currentPeriodEnd = "2026-11-24",
+                    selectedReportingPeriod = -1,
+                    autoRedistributionEnabled = true,
+                    analyticsAutoAllocationEnabled = false
+                )
+            )
+            assertEquals(manualBaseline, restoredBase.categories)
+            assertEquals(false, restoredBase.budgetSettings?.analyticsAutoAllocationEnabled)
+            assertEquals(
+                exactCategories.associate { it.name to it.percent },
+                restoredBase.reportingPeriodCategoryPlans["2026-11-10" to "2026-11-24"]
+            )
         } finally {
             database.close()
         }
