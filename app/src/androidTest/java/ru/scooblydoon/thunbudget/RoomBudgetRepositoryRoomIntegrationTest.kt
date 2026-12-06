@@ -823,7 +823,14 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             val after = repository.readDomainSnapshot()
             assertEquals(manualBaseline, after.manualCategoryAllocations)
-            assertEquals(manualBaseline.associate { it.name to it.percent }, manualBaseline.associate { it.name to it.percent })
+            assertEquals(
+                mapOf(
+                    "Транспорт" to 7.0,
+                    "Жильё и ЖКХ" to 6.1,
+                    "Резервные средства" to 86.9
+                ),
+                after.categories.associate { it.name to it.percent }
+            )
             val selectedPlan = after.reportingPeriodCategoryPlans[
                 "2026-11-24" to "2026-12-08"
             ]
