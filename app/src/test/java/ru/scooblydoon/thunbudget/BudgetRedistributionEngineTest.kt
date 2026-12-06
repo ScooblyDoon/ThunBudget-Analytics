@@ -53,11 +53,11 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
-    fun screenshotOverspendRemainsUncoveredWhenOnlyHousingIsProtectedAndPersonalBalanceIsTheGlobalBuffer() {
+    fun screenshotOverspendIsCoveredFromAvailableHousingBalanceAndPriorityRecipientStillReceives() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 36_884.0,
             listOf(
-                category("Продукты", 9_999.0, actual = 10_637.0),
+                category("Продукты", 9_999.0, actual = 10_637.0, priority = true),
                 category("Транспорт", 4_056.0, actual = 4_056.0),
                 category("Жильё и ЖКХ", 3_276.0, actual = 789.0, future = 1_000.0, protected = null),
                 category("Кафе и развлечения", 5_555.0, actual = 5_555.0),
@@ -69,14 +69,15 @@ class BudgetRedistributionEngineTest {
             )
         )
 
-        // 2% of 36,884 ₽ is 737.68 ₽. The only ordinary donor has 738 ₽ free,
-        // so only 0.32 ₽ remains transferable. Housing is protected by default.
-        assertEquals(0.32, proposal.totalTransferred, 0.001)
-        assertEquals("Личные расходы", proposal.transfers.single().fromCategory)
-        assertEquals("Продукты", proposal.transfers.single().toCategory)
-        assertEquals(637.68, proposal.uncoveredByCategory["Продукты"]!!, 0.001)
-        assertEquals(369.0, proposal.uncoveredByCategory["Резервные средства"]!!, 0.001)
-        assertEquals(1_006.68, proposal.totalUncovered, 0.001)
+        // Housing has 1,487 ₽ after actual and dated future expenses. Together with
+        // the 738 ₽ personal balance, the one global 2% buffer still leaves enough
+        // transferable money to cover both 638 ₽ and 369 ₽ deficits.
+        assertEquals(1_007.0, proposal.totalTransferred, 0.001)
+        assertEquals(638.0, proposal.transfers.filter { it.toCategory == "Продукты" }.sumOf { it.amount }, 0.001)
+        assertEquals(369.0, proposal.transfers.filter { it.toCategory == "Резервные средства" }.sumOf { it.amount }, 0.001)
+        assertTrue(proposal.transfers.all { it.fromCategory == "Жильё и ЖКХ" })
+        assertTrue(proposal.transfers.none { it.fromCategory == "Накопления" })
+        assertEquals(0.0, proposal.totalUncovered, 0.001)
     }
 
     @Test
@@ -409,35 +410,41 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
-    fun explicitFalseCanUnprotectANameBasedDefaultButNeverSavings() {
+    fun explicitProtectionStillBlocksHousingDonorButSavingsRemainAlwaysProtected() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 10_000.0,
             listOf(
                 category("Транспорт", 100.0, actual = 500.0),
-                category("Жильё и ЖКХ", 2_000.0, protected = false),
+                category("Жильё и ЖКХ", 2_000.0, protected = true),
                 category("Накопления", 3_000.0, protected = false),
                 category("Покупки", 1_000.0, actual = 200.0)
             )
         )
         assertTrue(proposal.transfers.isNotEmpty())
         assertTrue(proposal.transfers.none { it.fromCategory == "Накопления" })
-        assertTrue(proposal.transfers.any { it.fromCategory == "Жильё и ЖКХ" })
+        assertTrue(proposal.transfers.none { it.fromCategory == "Жильё и ЖКХ" })
+        assertTrue(proposal.transfers.any { it.fromCategory == "Покупки" })
     }
 
     @Test
-    fun absentProtectionOverrideUsesNameBasedDefaults() {
+    fun housingAndUtilitiesAreEligibleByDefaultButDebtAndInsuranceCategoriesStayProtected() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 10_000.0,
             listOf(
-                category("Транспорт", 100.0, actual = 500.0),
+                category("Получатель", 100.0, actual = 4_000.0),
                 category("Жильё и ЖКХ", 2_000.0, protected = null),
                 category("ЖКХ", 1_000.0, protected = null),
-                category("Покупки", 1_000.0, actual = 200.0)
+                category("Ипотека", 2_000.0, protected = null),
+                category("Кредит", 2_000.0, protected = null),
+                category("Страхование", 1_000.0, protected = null)
             )
         )
-        assertTrue(proposal.transfers.isNotEmpty())
-        assertTrue(proposal.transfers.none { it.fromCategory == "Жильё и ЖКХ" })
-        assertTrue(proposal.transfers.none { it.fromCategory == "ЖКХ" })
+
+        assertTrue(proposal.transfers.any { it.fromCategory == "Жильё и ЖКХ" })
+        assertTrue(proposal.transfers.any { it.fromCategory == "ЖКХ" })
+        assertTrue(proposal.transfers.none { it.fromCategory == "Ипотека" })
+        assertTrue(proposal.transfers.none { it.fromCategory == "Кредит" })
+        assertTrue(proposal.transfers.none { it.fromCategory == "Страхование" })
     }
 
     @Test
