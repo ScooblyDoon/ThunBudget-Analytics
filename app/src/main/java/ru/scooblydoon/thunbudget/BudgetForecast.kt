@@ -54,6 +54,11 @@ data class BudgetForecast(
 }
 
 object BudgetForecastCalculator {
+    private data class CategorySpendAccumulator(
+        var amount: Double = 0.0,
+        var count: Int = 0
+    )
+
     private const val RECENCY_DECAY = 0.85
     private const val MAX_CURRENT_PACE_WEIGHT = 0.35
     private const val MAX_CURRENT_PACE_MULTIPLIER = 2.0
@@ -93,16 +98,46 @@ object BudgetForecastCalculator {
         }
         val activePeriod = reportingPeriodFor(asOf, firstStartDay, firstEndDay)
             ?.takeIf { it.end.isAfter(asOf) }
-        val activeExpenses = if (activePeriod == null) emptyList() else validExpenses.filter { row ->
-            !row.date.isBefore(activePeriod.start) && !row.date.isAfter(asOf)
+        // Build period/category totals once instead of rescanning the complete expense
+        // history for every category and every reporting period below.
+        val completedPeriodIndexes = completedPeriods
+            .mapIndexed { index, period -> (period.start to period.end) to index }
+            .toMap()
+        val requestedCategories = categories.distinct()
+        val completedAmountsByCategory = requestedCategories.associateWith {
+            DoubleArray(completedPeriods.size)
         }
-        val completedExpenses = validExpenses.filter { row ->
-            val range = reportingPeriodFor(row.date, firstStartDay, firstEndDay)
-            range != null && completedPeriods.any { it.start == range.start && it.end == range.end }
+        val activeTotalsByCategory = requestedCategories.associateWith {
+            CategorySpendAccumulator()
+        }
+        var hasActiveExpenses = false
+
+        validExpenses.forEach { expense ->
+            val isActiveExpense = activePeriod != null &&
+                !expense.date.isBefore(activePeriod.start) && !expense.date.isAfter(asOf)
+            if (isActiveExpense) {
+                hasActiveExpenses = true
+                requestedCategories.forEach { category ->
+                    if (expense.category.equals(category, ignoreCase = true)) {
+                        val totals = activeTotalsByCategory.getValue(category)
+                        totals.amount += expense.amount
+                        totals.count += 1
+                    }
+                }
+            } else {
+                val range = reportingPeriodFor(expense.date, firstStartDay, firstEndDay)
+                val periodIndex = range?.let { completedPeriodIndexes[it.start to it.end] }
+                    ?: return@forEach
+                requestedCategories.forEach { category ->
+                    if (expense.category.equals(category, ignoreCase = true)) {
+                        completedAmountsByCategory.getValue(category)[periodIndex] += expense.amount
+                    }
+                }
+            }
         }
 
         val completedDays = completedPeriods.sumOf { daysIn(it) }
-        val activeElapsedDays = if (activePeriod != null && activeExpenses.isNotEmpty()) {
+        val activeElapsedDays = if (activePeriod != null && hasActiveExpenses) {
             ChronoUnit.DAYS.between(activePeriod.start, asOf) + 1L
         } else 0L
         val activeTotalDays = activePeriod?.let(::daysIn) ?: 0L
@@ -131,18 +166,12 @@ object BudgetForecastCalculator {
             inferredRangeEnd != null && !inferredRangeEnd.isBefore(inferredRangeStart)
         ) inferredRangeStart to inferredRangeEnd else null
         val monthDays = 365.2425 / 12.0
-        val observedPeriods = completedPeriods.size + if (activeExpenses.isNotEmpty()) 1 else 0
+        val observedPeriods = completedPeriods.size + if (hasActiveExpenses) 1 else 0
         val historyStart = completedPeriods.firstOrNull()?.start ?: activePeriod?.start
-        val historyEnd = if (activeExpenses.isNotEmpty()) asOf else completedPeriods.lastOrNull()?.end
-        val observedExpenses = completedExpenses + activeExpenses
+        val historyEnd = if (hasActiveExpenses) asOf else completedPeriods.lastOrNull()?.end
 
         val forecasts = categories.distinct().map { category ->
-            val periodAmounts = completedPeriods.map { period ->
-                completedExpenses.asSequence()
-                    .filter { it.category.equals(category, ignoreCase = true) }
-                    .filter { !it.date.isBefore(period.start) && !it.date.isAfter(period.end) }
-                    .sumOf { it.amount }
-            }
+            val periodAmounts = completedAmountsByCategory.getValue(category).toList()
             val periodRates = periodAmounts.mapIndexed { index, amount ->
                 amount / daysIn(completedPeriods[index]).toDouble()
             }
@@ -171,12 +200,10 @@ object BudgetForecastCalculator {
             } else historicalRateRaw
             val trendFactor = dampedTrendFactor(periodRates)
             val trendAdjustedRate = historicalRate * trendFactor
-            val currentCategoryExpenses = activeExpenses.filter {
-                it.category.equals(category, ignoreCase = true)
-            }
-            val hasCurrentData = currentCategoryExpenses.isNotEmpty() && activeElapsedDays > 0L
+            val currentCategoryTotals = activeTotalsByCategory.getValue(category)
+            val hasCurrentData = currentCategoryTotals.count > 0 && activeElapsedDays > 0L
             val currentRate = if (hasCurrentData) {
-                currentCategoryExpenses.sumOf { it.amount } / activeElapsedDays.toDouble()
+                currentCategoryTotals.amount / activeElapsedDays.toDouble()
             } else 0.0
 
             // The current pace is a secondary signal. A single unusually large
@@ -184,7 +211,7 @@ object BudgetForecastCalculator {
             val cappedCurrentRate = if (hasCompletedHistory && historicalRate > 0.0) {
                 minOf(currentRate, historicalRate * MAX_CURRENT_PACE_MULTIPLIER)
             } else currentRate
-            val enoughNewCategoryEvidence = currentCategoryExpenses.size >= 2 ||
+            val enoughNewCategoryEvidence = currentCategoryTotals.count >= 2 ||
                 (activeTotalDays > 0L && activeElapsedDays.toDouble() / activeTotalDays.toDouble() >= 0.5)
             if (!hasCompletedHistory && hasCurrentData && enoughNewCategoryEvidence) {
                 profile = "Новая категория"

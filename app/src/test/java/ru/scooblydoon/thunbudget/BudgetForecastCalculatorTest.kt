@@ -28,6 +28,38 @@ class BudgetForecastCalculatorTest {
         assertTrue(result.totalMonthlyForecast > 0.0)
     }
 
+    @Test fun indexedForecastAggregationPreservesCaseInsensitiveCategoryMatching() {
+        val expenses = listOf(
+            ForecastExpense("Продукты", 1000.0, LocalDate.parse("2026-09-10")),
+            ForecastExpense("ПРОДУКТЫ", 1200.0, LocalDate.parse("2026-09-25")),
+            ForecastExpense("ПрОдукты", 1100.0, LocalDate.parse("2026-10-10")),
+            ForecastExpense("Продукты", 1300.0, LocalDate.parse("2026-10-25")),
+            ForecastExpense("ПРОДУКТЫ", 1400.0, LocalDate.parse("2026-11-10")),
+            ForecastExpense("ПрОдукты", 250.0, LocalDate.parse("2026-11-25")),
+            ForecastExpense("Продукты", 350.0, LocalDate.parse("2026-11-26")),
+            ForecastExpense("Транспорт", 100.0, LocalDate.parse("2026-11-25")),
+            ForecastExpense("Продукты", 99_999.0, LocalDate.parse("2026-11-27"))
+        )
+        val result = BudgetForecastCalculator.calculate(
+            categories = listOf("Продукты", "ПРОДУКТЫ"),
+            expenses = expenses,
+            asOf = LocalDate.parse("2026-11-26"),
+            firstStartDay = startDay,
+            firstEndDay = endDay,
+            monthsToAnalyze = 6,
+            nextPeriodDays = 12
+        )
+
+        assertEquals(2, result.categories.size)
+        val mixedCase = result.categories[0]
+        val uppercase = result.categories[1]
+        assertTrue(mixedCase.forecastForPeriod > 0.0)
+        assertEquals(mixedCase.forecastForPeriod, uppercase.forecastForPeriod, 0.001)
+        assertEquals(mixedCase.averagePeriodSpend, uppercase.averagePeriodSpend, 0.001)
+        assertEquals(mixedCase.historyPeriods, uppercase.historyPeriods)
+        assertEquals(result.reportingPeriods.size + 1, mixedCase.historyPeriods)
+    }
+
     @Test fun excludesCurrentPeriodActualsFromHistoricalBaseline() {
         val base = listOf(
             ForecastExpense("Продукты", 3000.0, LocalDate.parse("2026-10-10")),
