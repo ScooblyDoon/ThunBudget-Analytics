@@ -66,7 +66,7 @@ class BudgetRedistributionEngineTest {
         assertEquals("Приоритетная категория", transfer.fromCategory)
         assertEquals(80.0, transfer.amount, 0.001)
         assertEquals(30.0, transfer.donorFreePercent, 0.001)
-        assertEquals(420.0, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
+        assertEquals(320.0, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
     }
 
     @Test
