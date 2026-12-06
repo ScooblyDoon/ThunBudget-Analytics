@@ -4548,10 +4548,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                     budgetSettings = currentBudgetSettingsMutation(
                                                         analyticsAutoAllocation = true
                                                     ),
-                                                    onSuccess = {
-                                                        showAdvice = true
-                                                        persistUiExpanded(context, "analytics_advice", true)
-                                                    }
+                                                    onSuccess = {}
                                                 )
                                             } else {
                                                 val restored = manualAllocationSnapshot.map { it.copy() }
@@ -4565,8 +4562,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                     preserveExactShares = true,
                                                     onSuccess = {
                                                         periodHistoryPlanGenerationFailedFor = null
-                                                        showAdvice = false
-                                                        persistUiExpanded(context, "analytics_advice", false)
                                                     }
                                                 )
                                             }
