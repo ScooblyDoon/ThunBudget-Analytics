@@ -270,6 +270,47 @@ object BudgetRedistributionCalculator {
         return (editedEffectivePercent - adjustmentPercent).coerceIn(0.0, 100.0)
     }
 
+    /**
+     * Converts a batch of user-edited, visible Overview shares back to the
+     * selected period plan. The reserve is always the remainder to 100%;
+     * redistribution offsets are removed before the plan is persisted.
+     */
+    fun planPercentsForEditedEffectiveShares(
+        editedRegularShares: Map<String, Double>,
+        redistributionAdjustments: Map<String, Double>,
+        totalPeriodBudget: Double,
+        reserveCategoryName: String = BudgetAllocationCalculator.RESERVE_CATEGORY
+    ): Map<String, Double> {
+        require(totalPeriodBudget.isFinite() && totalPeriodBudget >= 0.0)
+        require(reserveCategoryName.isNotBlank())
+        require(editedRegularShares.keys.none {
+            it.equals(reserveCategoryName, ignoreCase = true) ||
+                it.equals("Перенос средств", ignoreCase = true)
+        }) {
+            "Резерв и технический перенос не редактируются как обычные категории."
+        }
+        require(editedRegularShares.keys.all { it.isNotBlank() })
+        require(editedRegularShares.values.all { it.isFinite() && it in 0.0..100.0 }) {
+            "Каждая доля должна находиться в диапазоне 0–100%."
+        }
+        val regularTotal = editedRegularShares.values.sum()
+        require(regularTotal <= 100.000001) {
+            "Сумма обычных категорий не может превышать 100%."
+        }
+
+        val effectiveShares = linkedMapOf<String, Double>()
+        editedRegularShares.forEach { (name, percent) -> effectiveShares[name] = percent }
+        effectiveShares[reserveCategoryName] = (100.0 - regularTotal).coerceAtLeast(0.0)
+
+        return effectiveShares.mapValues { (name, percent) ->
+            planPercentForEditedEffectivePercent(
+                editedEffectivePercent = percent,
+                redistributionAdjustment = redistributionAdjustments[name] ?: 0.0,
+                totalPeriodBudget = totalPeriodBudget
+            )
+        }
+    }
+
     fun netAdjustmentsForPeriods(
         periods: List<Pair<LocalDate, LocalDate>>,
         appliedTransfers: List<AppliedBudgetRedistributionTransfer>
