@@ -31,7 +31,9 @@ class LegacyBackupV1RoomAdapterTest {
                 JSONArray()
                     .put(JSONObject().put("name", "Продукты").put("percent", 60.0))
                     .put(JSONObject().put("name", "Жильё").put("percent", 40.0)
-                        .put("protectedFromRedistribution", true))
+                        .put("protectedFromRedistribution", true)
+                        .put("priorityCategory", true)
+                        .put("minimumProtectedRemainingPercent", 30.0))
                     .toString()
             )
             .put(
@@ -111,7 +113,9 @@ class LegacyBackupV1RoomAdapterTest {
                 "analytics_manual_allocation_snapshot",
                 JSONArray()
                     .put(JSONObject().put("name", "Продукты").put("percent", 55.0))
-                    .put(JSONObject().put("name", "Жильё").put("percent", 45.0))
+                    .put(JSONObject().put("name", "Жильё").put("percent", 45.0)
+                        .put("priorityCategory", true)
+                        .put("minimumProtectedRemainingPercent", 40.0))
                     .toString()
             )
             .put("budget_redistribution_ledger_v1", BudgetRedistributionLedgerCodec.encode(emptyList()))
@@ -133,6 +137,12 @@ class LegacyBackupV1RoomAdapterTest {
         assertEquals(100_000L, batch.incomeEntries.single { it.isCarryover }.amountMinorUnits)
         assertEquals(200_000L, batch.incomeEntries.single { it.isAdditional }.amountMinorUnits)
         assertEquals(2, batch.categories.size)
+        val priorityCategory = batch.categories.single { it.name == "Жильё" }
+        assertTrue(priorityCategory.priorityCategory)
+        assertEquals(30.0, priorityCategory.minimumProtectedRemainingPercent, 0.001)
+        val manualPriorityCategory = batch.manualCategoryAllocations.single { it.name == "Жильё" }
+        assertTrue(manualPriorityCategory.priorityCategory)
+        assertEquals(40.0, manualPriorityCategory.minimumProtectedRemainingPercent, 0.001)
         assertEquals(2, batch.periodCategoryPlans.size)
         assertEquals(1, batch.recurringPayments.size)
         assertEquals(1, batch.recurringPaymentCompletions.size)

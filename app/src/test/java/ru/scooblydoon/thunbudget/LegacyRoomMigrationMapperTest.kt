@@ -60,7 +60,7 @@ class LegacyRoomMigrationMapperTest {
             )
         ),
         categories: List<BudgetCategory> = listOf(
-            BudgetCategory("Продукты", 45.0, true),
+            BudgetCategory("Продукты", 45.0, true, priorityCategory = true, minimumProtectedRemainingPercent = 35.0),
             BudgetCategory("Транспорт", 20.0, false),
             BudgetCategory("Перенос средств", 0.0, true)
         ),
@@ -83,7 +83,7 @@ class LegacyRoomMigrationMapperTest {
             FlexiblePeriodDefinition("trip-2", "Отпуск 2", LocalDate.parse("2026-11-11"), LocalDate.parse("2026-11-30"))
         ),
         manualAllocation: List<BudgetCategory>? = listOf(
-            BudgetCategory("Продукты", 50.0, true),
+            BudgetCategory("Продукты", 50.0, true, priorityCategory = true, minimumProtectedRemainingPercent = 40.0),
             BudgetCategory("Транспорт", 50.0, false)
         ),
         transfers: List<AppliedBudgetRedistributionTransfer> = listOf(
@@ -187,6 +187,10 @@ class LegacyRoomMigrationMapperTest {
         assertEquals(listOf(0, 1, 2), batch.categories.map { it.sortOrder })
         assertEquals(listOf(0, 1), batch.manualCategoryAllocations.map { it.sortOrder })
         assertEquals(true, batch.categories.first { it.name == "Продукты" }.protectedFromRedistribution)
+        assertEquals(true, batch.categories.first { it.name == "Продукты" }.priorityCategory)
+        assertEquals(35.0, batch.categories.first { it.name == "Продукты" }.minimumProtectedRemainingPercent, 0.001)
+        assertEquals(true, batch.manualCategoryAllocations.first { it.categoryName == "Продукты" }.priorityCategory)
+        assertEquals(40.0, batch.manualCategoryAllocations.first { it.categoryName == "Продукты" }.minimumProtectedRemainingPercent, 0.001)
         assertEquals(2, batch.periodCategoryPlans.size)
         assertEquals(1, batch.recurringPayments.size)
         assertEquals(2, batch.recurringPaymentCompletions.size)
@@ -253,6 +257,29 @@ class LegacyRoomMigrationMapperTest {
         assertNotEquals(
             LegacyRoomMigrationMapper.map(original).sourceFingerprint,
             LegacyRoomMigrationMapper.map(reorderedManualSnapshot).sourceFingerprint
+        )
+    }
+
+    @Test
+    fun sourceFingerprintChangesWhenPriorityFloorOrFlagChanges() {
+        val original = snapshot()
+        val changedCategory = original.copy(
+            categories = original.categories.map {
+                if (it.name == "Продукты") it.copy(minimumProtectedRemainingPercent = 36.0) else it
+            }
+        )
+        val changedManual = original.copy(
+            manualCategoryAllocations = original.manualCategoryAllocations?.map {
+                if (it.name == "Продукты") it.copy(priorityCategory = false) else it
+            }
+        )
+        assertNotEquals(
+            LegacyRoomMigrationMapper.map(original).sourceFingerprint,
+            LegacyRoomMigrationMapper.map(changedCategory).sourceFingerprint
+        )
+        assertNotEquals(
+            LegacyRoomMigrationMapper.map(original).sourceFingerprint,
+            LegacyRoomMigrationMapper.map(changedManual).sourceFingerprint
         )
     }
 

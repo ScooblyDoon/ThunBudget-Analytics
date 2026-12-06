@@ -291,8 +291,17 @@ internal object LegacyBackupV1RoomAdapter {
             BudgetCategory(
                 name = string(row, "name"),
                 percent = number(row, "percent"),
-                protectedFromRedistribution = nullableBoolean(row, "protectedFromRedistribution")
-            )
+                protectedFromRedistribution = nullableBoolean(row, "protectedFromRedistribution"),
+                priorityCategory = optionalBoolean(row, "priorityCategory", false),
+                minimumProtectedRemainingPercent = optionalNumber(
+                    row, "minimumProtectedRemainingPercent", 20.0
+                )
+            ).also {
+                require(it.minimumProtectedRemainingPercent.isFinite() &&
+                    it.minimumProtectedRemainingPercent in 0.0..95.0) {
+                    "Защищённый остаток категории в резервной копии должен находиться в диапазоне 0–95%."
+                }
+            }
         }
     }
 
