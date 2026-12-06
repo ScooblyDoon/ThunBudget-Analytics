@@ -4424,11 +4424,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text("Автоматическая компенсация новых превышений", fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                "Создаёт переносы из доступных категорий с учётом будущих и регулярных платежей. Выключение остановит новые переносы, но не отменит уже применённые.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                         Switch(
                                             checked = autoRedistributionEnabled,
@@ -4442,11 +4437,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             }
                                         )
                                     }
-                                    Text(
-                                        "Обычные категории-доноры должны иметь историю и более 5% свободного лимита. Из общего остатка доноров дополнительно удерживается резерв 2% дохода периода.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                     if (selectedPeriodRedistributionTransfers.isNotEmpty()) {
                                         Text(
                                             "Уже перемещено за выбранный период: " + money(selectedPeriodRedistributionTotal),
@@ -4469,6 +4459,15 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             color = MaterialTheme.colorScheme.error,
                                             style = MaterialTheme.typography.bodySmall
                                         )
+                                        Text(
+                                            if (!autoRedistributionEnabled) {
+                                                "Автоматическая компенсация сейчас выключена; новые переносы не применяются."
+                                            } else {
+                                                "Остаток не перенесён: не хватает подходящих доноров после учёта истории, будущих платежей, защиты категорий и резерва 2% дохода периода."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                     OutlinedButton(
                                         onClick = { showAllocationDialog = true },
@@ -4483,18 +4482,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text("Учитывать сохранённые доли каждого периода", fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                when {
-                                                    !autoAllocationEnabled ->
-                                                        "Используются основные доли категорий. Сохранённые планы периодов временно игнорируются."
-                                                    hasSavedCategoryPlanForSelectedPeriod ->
-                                                        "Для выбранного периода найден отдельный сохранённый план — именно его проценты используются в обзоре."
-                                                    else ->
-                                                        "Для выбранного периода отдельного плана нет. Используются основные доли; при сохранении изменений здесь появится снимок периода."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                         Switch(checked = autoAllocationEnabled, onCheckedChange = { enabled ->
                                             if (enabled) {
