@@ -2556,8 +2556,8 @@ private fun ThunBudgetApp() {
                         error.message ?: "Не удалось сохранить категории.",
                         Toast.LENGTH_LONG
                     ).show()
-                    onFailure(error)
                 }
+                onFailure(error)
             }
         }
     }
@@ -4525,6 +4525,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                         }
                                         Switch(checked = autoAllocationEnabled, onCheckedChange = { enabled ->
                                             if (enabled) {
+                                                periodHistoryPlanGenerationFailedFor = null
                                                 val snapshot = categories.map { it.copy() }
                                                 launchCategoryWrite(
                                                     updated = categories,
