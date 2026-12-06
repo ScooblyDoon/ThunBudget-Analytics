@@ -448,6 +448,56 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
+    fun overviewEditorConvertsDisplayedRecipientPercentBackToBasePlanWithoutDoubleApplyingTransfer() {
+        // A +2,931 ₽ redistribution equals +3 percentage points on a 97,700 ₽ period.
+        assertEquals(
+            8.0,
+            BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
+                editedEffectivePercent = 11.0,
+                redistributionAdjustment = 2_931.0,
+                totalPeriodBudget = 97_700.0
+            ),
+            0.001
+        )
+    }
+
+    @Test
+    fun overviewEditorConvertsDisplayedDonorPercentBackToBasePlanWithoutDoubleApplyingTransfer() {
+        // A -586.20 ₽ redistribution equals -0.6 percentage points on a 97,700 ₽ period.
+        assertEquals(
+            5.1,
+            BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
+                editedEffectivePercent = 4.5,
+                redistributionAdjustment = -586.2,
+                totalPeriodBudget = 97_700.0
+            ),
+            0.001
+        )
+    }
+
+    @Test
+    fun overviewEditorClampsStoredPlanPercentToValidRange() {
+        assertEquals(
+            0.0,
+            BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
+                editedEffectivePercent = 0.0,
+                redistributionAdjustment = 500.0,
+                totalPeriodBudget = 10_000.0
+            ),
+            0.001
+        )
+        assertEquals(
+            100.0,
+            BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
+                editedEffectivePercent = 100.0,
+                redistributionAdjustment = -500.0,
+                totalPeriodBudget = 10_000.0
+            ),
+            0.001
+        )
+    }
+
+    @Test
     fun netAdjustmentsAreIsolatedToExactReportingPeriod() {
         val transfers = listOf(
             AppliedBudgetRedistributionTransfer(start, end, "Продукты", "Транспорт", 250.0, "a".repeat(64), "2026-11-27T12:00:00Z"),
