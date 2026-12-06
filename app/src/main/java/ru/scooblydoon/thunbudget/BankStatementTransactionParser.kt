@@ -523,6 +523,24 @@ internal object BankStatementTransactionParser {
  * category must not cause the same bank operation to be imported a second time.
  */
 internal object BankStatementDuplicateDetector {
+    private data class ExactOperationKey(
+        val dateIso: String,
+        val normalizedDescription: String,
+        val amountMinorUnits: Long,
+        val direction: BankStatementDirection
+    )
+
+    /**
+     * This key intentionally keeps the stored date string untrimmed. The
+     * historical ambiguity rule compared dates literally, unlike exact
+     * duplicate fingerprints which trim date boundaries.
+     */
+    private data class DateAmountDirectionKey(
+        val dateIso: String,
+        val amountMinorUnits: Long,
+        val direction: BankStatementDirection
+    )
+
     fun fingerprint(
         dateIso: String,
         description: String,
@@ -545,12 +563,27 @@ internal object BankStatementDuplicateDetector {
         importedRows: List<BankStatementParsedRow>,
         existingOperations: List<BankStatementExistingOperation>
     ): List<BankStatementParsedRow> {
-        val existingExact = existingOperations
+        // Build two in-memory indexes once. The previous ambiguity check used
+        // existingOperations.any { ... } for every imported row, which made a
+        // large statement × long ledger comparison quadratic.
+        val existingExact = existingOperations.asSequence()
             .filter { it.direction != BankStatementDirection.REVIEW }
-            .mapTo(mutableSetOf()) {
-                fingerprint(it.dateIso, it.description, it.amountMinorUnits, it.direction)
+            .mapTo(mutableSetOf()) { operation ->
+                ExactOperationKey(
+                    dateIso = operation.dateIso.trim(),
+                    normalizedDescription = OfflineMerchantCatalog.normalize(operation.description),
+                    amountMinorUnits = operation.amountMinorUnits,
+                    direction = operation.direction
+                )
             }
-        val seenInFile = mutableSetOf<String>()
+        val existingDateAmountDirection = existingOperations.mapTo(mutableSetOf()) { operation ->
+            DateAmountDirectionKey(
+                dateIso = operation.dateIso,
+                amountMinorUnits = operation.amountMinorUnits,
+                direction = operation.direction
+            )
+        }
+        val seenInFile = mutableSetOf<ExactOperationKey>()
 
         return importedRows.map { row ->
             val date = row.dateIso
@@ -560,7 +593,17 @@ internal object BankStatementDuplicateDetector {
                 date == null || amount == null || direction == BankStatementDirection.REVIEW
             ) return@map row
 
-            val key = fingerprint(date, row.description, amount, direction)
+            val key = ExactOperationKey(
+                dateIso = date.trim(),
+                normalizedDescription = OfflineMerchantCatalog.normalize(row.description),
+                amountMinorUnits = amount,
+                direction = direction
+            )
+            val dateAmountDirectionKey = DateAmountDirectionKey(
+                dateIso = date,
+                amountMinorUnits = amount,
+                direction = direction
+            )
             when {
                 key in existingExact -> row.copy(
                     duplicateStatus = BankStatementDuplicateStatus.EXISTING,
@@ -570,11 +613,7 @@ internal object BankStatementDuplicateDetector {
                     duplicateStatus = BankStatementDuplicateStatus.EXISTING,
                     duplicateReason = "DUPLICATE_IN_FILE"
                 )
-                existingOperations.any {
-                    it.direction == direction &&
-                        it.dateIso == date &&
-                        it.amountMinorUnits == amount
-                } -> row.copy(
+                dateAmountDirectionKey in existingDateAmountDirection -> row.copy(
                     duplicateStatus = BankStatementDuplicateStatus.AMBIGUOUS,
                     duplicateReason = "SAME_DATE_AMOUNT_AND_DIRECTION"
                 )

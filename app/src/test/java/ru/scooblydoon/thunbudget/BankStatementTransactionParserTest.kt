@@ -336,6 +336,48 @@ class BankStatementTransactionParserTest {
     }
 
     @Test
+    fun exactDuplicateUsesTheSameTrimmedAndNormalizedDescriptionAsFingerprint() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;−100.00"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows
+        val existing = listOf(
+            BankStatementExistingOperation(
+                dateIso = "2026-12-05",
+                description = "  МАГНИТ  ",
+                amountMinorUnits = 10_000L,
+                direction = BankStatementDirection.EXPENSE
+            )
+        )
+
+        val result = BankStatementDuplicateDetector.classify(rows, existing).single()
+
+        assertEquals(BankStatementDuplicateStatus.EXISTING, result.duplicateStatus)
+        assertEquals("EXACT_MATCH_IN_LEDGER", result.duplicateReason)
+    }
+
+    @Test
+    fun repeatRowsWithoutLedgerMatchAreClassifiedAsDuplicateInFile() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount
+2026-12-05;Магнит;−100.00
+2026-12-05;Магнит;−100.00"""
+        )
+        val rows = BankStatementTransactionParser.parse(
+            table, BankStatementColumnDetector.detect(table.headers), categories
+        ).rows
+
+        val classified = BankStatementDuplicateDetector.classify(rows, emptyList())
+
+        assertEquals(BankStatementDuplicateStatus.NEW, classified[0].duplicateStatus)
+        assertEquals(BankStatementDuplicateStatus.EXISTING, classified[1].duplicateStatus)
+        assertEquals("DUPLICATE_IN_FILE", classified[1].duplicateReason)
+    }
+
+    @Test
     fun sameDateAndDescriptionButDifferentAmountIsNew() {
         val table = BankStatementCsvReader.parse(
             """Date;Description;Amount
