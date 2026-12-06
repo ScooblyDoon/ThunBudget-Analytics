@@ -151,7 +151,9 @@ object BudgetRedistributionForecastAssembler {
                             ?: forecast?.forecastForPeriod?.coerceAtLeast(0.0) ?: 0.0
                     } else 0.0,
                     hasEvidence = forecast?.hasHistory == true || (forecast?.positiveHistoryPeriods ?: 0) > 0,
-                    protectedFromRedistribution = explicitlyOrByDefaultProtected
+                    protectedFromRedistribution = explicitlyOrByDefaultProtected,
+                    priorityCategory = category.priorityCategory,
+                    minimumProtectedRemainingPercent = category.minimumProtectedRemainingPercent
                 )
             }
     }

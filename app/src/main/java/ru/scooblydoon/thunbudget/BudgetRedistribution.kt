@@ -20,7 +20,9 @@ data class RedistributionCategoryInput(
     val variableForecast: Double = 0.0,
     val variableForecastUpper: Double = variableForecast,
     val hasEvidence: Boolean = true,
-    val protectedFromRedistribution: Boolean? = null
+    val protectedFromRedistribution: Boolean? = null,
+    val priorityCategory: Boolean = false,
+    val minimumProtectedRemainingPercent: Double = 20.0
 )
 
 data class BudgetRedistributionDeficit(
@@ -158,14 +160,18 @@ object BudgetRedistributionCalculator {
                     alwaysProtectedSavings
                 val planned = budgets.getValue(input.name)
                 val spent = conservativeSpend.getValue(input.name)
-                val available = (planned - spent).coerceAtLeast(0L)
-                val freePercent = if (planned > 0L) available.toDouble() * 100.0 / planned else 0.0
+                val remaining = (planned - spent).coerceAtLeast(0L)
+                val freePercent = if (planned > 0L) remaining.toDouble() * 100.0 / planned else 0.0
+                val protectedFloor = if (input.priorityCategory && planned > 0L) {
+                    toCents(planned.toDouble() * input.minimumProtectedRemainingPercent / 100.0)
+                } else 0L
+                val transferable = (remaining - protectedFloor).coerceAtLeast(0L)
                 val evidenceEligible = reserve || input.hasEvidence
                 val freeEligible = reserve || freePercent > MINIMUM_DONOR_FREE_PERCENT
-                if (protected || available <= EPSILON_CENTS || !evidenceEligible || !freeEligible) {
+                if (protected || transferable <= EPSILON_CENTS || !evidenceEligible || !freeEligible) {
                     null
                 } else {
-                    Donor(input.name, available, freePercent, reserve)
+                    Donor(input.name, transferable, freePercent, reserve)
                 }
             }.sortedWith(
                 compareByDescending<Donor> { it.reserve }
@@ -316,10 +322,14 @@ object BudgetRedistributionCalculator {
             input.knownFutureExpenses,
             input.unpaidRecurringPayments,
             input.variableForecast,
-            input.variableForecastUpper
+            input.variableForecastUpper,
+            input.minimumProtectedRemainingPercent
         )
-        require(values.all { it.isFinite() && it >= 0.0 }) {
+        require(values.dropLast(1).all { it.isFinite() && it >= 0.0 }) {
             "Суммы категории должны быть конечными и неотрицательными."
+        }
+        require(input.minimumProtectedRemainingPercent in 0.0..95.0) {
+            "Защищённый остаток должен находиться в диапазоне 0–95%."
         }
     }
 
@@ -350,7 +360,9 @@ object BudgetRedistributionCalculator {
                 append(decimal(input.variableForecast)).append('|')
                 append(decimal(input.variableForecastUpper)).append('|')
                 append(input.hasEvidence).append('|')
-                append(input.protectedFromRedistribution).append('\n')
+                append(input.protectedFromRedistribution).append('|')
+                append(input.priorityCategory).append('|')
+                append(decimal(input.minimumProtectedRemainingPercent)).append('\n')
             }
         }
         val digest = MessageDigest.getInstance("SHA-256")

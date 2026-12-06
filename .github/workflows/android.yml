@@ -49,16 +49,16 @@ jobs:
         id: room_schema
         continue-on-error: true
         run: |
-          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json"
+          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/3.json"
           test -s "$SCHEMA"
           python3 - <<'PY'
           import json
           from pathlib import Path
 
-          path = Path("app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json")
+          path = Path("app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/3.json")
           schema = json.loads(path.read_text(encoding="utf-8"))
           database = schema["database"]
-          assert database["version"] == 2, database.get("version")
+          assert database["version"] == 3, database.get("version")
           entities = {entity["tableName"]: entity for entity in database["entities"]}
           required = {
               "expenses", "income_entries", "categories", "period_category_plans",
@@ -74,11 +74,15 @@ jobs:
               ("budget_redistribution_transfers", "amountMinorUnits"),
               ("budget_settings", "baseIncomeMinorUnits"),
               ("categories", "sortOrder"),
-              ("manual_category_allocations", "sortOrder"),
+              ("manual_category_allocations", "sortOrder"),\n    ("categories", "priorityCategory"),\n    ("manual_category_allocations", "priorityCategory"),
           ):
               columns = {item["columnName"]: item for item in entities[table]["fields"]}
               assert columns[field]["affinity"] == "INTEGER", (table, field, columns[field])
-          print(f"Validated Room schema v{database['version']}: {len(entities)} tables; monetary values use INTEGER minor units and display-order columns are present.")
+          for table in ("categories", "manual_category_allocations"):
+              columns = {item["columnName"]: item for item in entities[table]["fields"]}
+              assert columns["priorityCategory"]["affinity"] == "INTEGER", (table, columns["priorityCategory"])
+              assert columns["minimumProtectedRemainingPercent"]["affinity"] == "REAL", (table, columns["minimumProtectedRemainingPercent"])
+          print(f"Validated Room schema v{database['version']}: {len(entities)} tables; minor-unit money, display order and category-protection metadata are present.")
           PY
       # One-time recovery path: only a commit explicitly marked for schema refresh may
       # commit the exact generated KSP file. Normal pushes never rewrite schema baselines.
@@ -87,7 +91,7 @@ jobs:
         if: contains(github.event.head_commit.message || '', '[refresh-room-schema]') && steps.room_schema.outcome == 'success'
         continue-on-error: true
         run: |
-          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json"
+          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/3.json"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$SCHEMA"
@@ -101,13 +105,13 @@ jobs:
         id: verify_room_schema
         continue-on-error: true
         run: |
-          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json"
+          SCHEMA="app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/3.json"
           python3 - <<'PY'
           import json
           import subprocess
           from pathlib import Path
 
-          path = Path("app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/2.json")
+          path = Path("app/schemas/ru.scooblydoon.thunbudget.ThunBudgetDatabase/3.json")
           generated = json.loads(path.read_text(encoding="utf-8"))
           committed = json.loads(
               subprocess.check_output(["git", "show", f"HEAD:{path.as_posix()}"], text=True)

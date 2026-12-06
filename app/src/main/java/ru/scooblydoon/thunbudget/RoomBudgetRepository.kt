@@ -625,7 +625,11 @@ internal class RoomBudgetRepository(
                     val source = items.firstOrNull {
                         it.name.trim().equals(pair.first.trim(), ignoreCase = true)
                     }
-                    BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+                    BudgetCategory(
+                        pair.first, pair.second, source?.protectedFromRedistribution,
+                        source?.priorityCategory ?: false,
+                        source?.minimumProtectedRemainingPercent ?: 20.0
+                    )
                 }
             }
 
@@ -1192,6 +1196,12 @@ internal object RoomBudgetDomainMapper {
         require(items.all { it.percent in 0.0..100.0 }) {
             "Доля категории должна находиться в диапазоне 0–100%."
         }
+        require(items.all {
+            it.minimumProtectedRemainingPercent.isFinite() &&
+                it.minimumProtectedRemainingPercent in 0.0..95.0
+        }) {
+            "Минимальный защищённый остаток категории должен находиться в диапазоне 0–95%."
+        }
         require(items.sumOf { it.percent } <= 100.0001) {
             "Сумма долей категорий превышает 100%."
         }
@@ -1200,13 +1210,20 @@ internal object RoomBudgetDomainMapper {
                 name = item.name,
                 percent = item.percent,
                 protectedFromRedistribution = item.protectedFromRedistribution,
+                priorityCategory = item.priorityCategory,
+                minimumProtectedRemainingPercent = item.minimumProtectedRemainingPercent,
                 sortOrder = index
             )
         }
     }
 
     fun toDomainCategories(items: List<CategoryEntity>): List<BudgetCategory> =
-        items.map { BudgetCategory(it.name, it.percent, it.protectedFromRedistribution) }
+        items.map {
+            BudgetCategory(
+                it.name, it.percent, it.protectedFromRedistribution,
+                it.priorityCategory, it.minimumProtectedRemainingPercent
+            )
+        }
 
     fun toPeriodCategoryPlanEntities(
         plans: Map<Pair<String, String>, Map<String, Double>>
@@ -1321,11 +1338,19 @@ internal object RoomBudgetDomainMapper {
         require(items.all { it.percent.isFinite() && it.percent in 0.0..100.0 }) {
             "Ручной снимок распределения содержит некорректную долю."
         }
+        require(items.all {
+            it.minimumProtectedRemainingPercent.isFinite() &&
+                it.minimumProtectedRemainingPercent in 0.0..95.0
+        }) {
+            "Ручной снимок содержит защищённый остаток вне диапазона 0–95%."
+        }
         return items.mapIndexed { index, item ->
             ManualCategoryAllocationEntity(
                 categoryName = item.name,
                 percent = item.percent,
                 protectedFromRedistribution = item.protectedFromRedistribution,
+                priorityCategory = item.priorityCategory,
+                minimumProtectedRemainingPercent = item.minimumProtectedRemainingPercent,
                 sortOrder = index
             )
         }
@@ -1336,7 +1361,12 @@ internal object RoomBudgetDomainMapper {
         snapshotPresent: Boolean
     ): List<BudgetCategory>? =
         if (!snapshotPresent) null
-        else items.map { BudgetCategory(it.categoryName, it.percent, it.protectedFromRedistribution) }
+        else items.map {
+            BudgetCategory(
+                it.categoryName, it.percent, it.protectedFromRedistribution,
+                it.priorityCategory, it.minimumProtectedRemainingPercent
+            )
+        }
 
     fun toBudgetRedistributionTransferEntities(
         items: List<AppliedBudgetRedistributionTransfer>

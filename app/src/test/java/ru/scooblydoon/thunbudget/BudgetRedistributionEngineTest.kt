@@ -19,7 +19,9 @@ class BudgetRedistributionEngineTest {
         variable: Double = 0.0,
         variableUpper: Double = variable,
         evidence: Boolean = true,
-        protected: Boolean? = false
+        protected: Boolean? = false,
+        priority: Boolean = false,
+        minimumRemainingPercent: Double = 20.0
     ) = RedistributionCategoryInput(
         name = name,
         plannedAmount = planned,
@@ -29,7 +31,9 @@ class BudgetRedistributionEngineTest {
         variableForecast = variable,
         variableForecastUpper = variableUpper,
         hasEvidence = evidence,
-        protectedFromRedistribution = protected
+        protectedFromRedistribution = protected,
+        priorityCategory = priority,
+        minimumProtectedRemainingPercent = minimumRemainingPercent
     )
 
     @Test
@@ -46,6 +50,37 @@ class BudgetRedistributionEngineTest {
         assertEquals("Продукты", proposal.transfers.single().fromCategory)
         assertEquals("Транспорт", proposal.transfers.single().toCategory)
         assertEquals(0.0, proposal.uncoveredByCategory.values.sum(), 0.001)
+    }
+
+    @Test
+    fun priorityDonorKeepsItsConfiguredMinimumRemainingBudgetAfterGlobalBuffer() {
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 1_000.0,
+            listOf(
+                category("Получатель", 100.0, actual = 500.0),
+                category("Приоритетная категория", 1_000.0, actual = 700.0, priority = true)
+            )
+        )
+
+        val transfer = proposal.transfers.single()
+        assertEquals("Приоритетная категория", transfer.fromCategory)
+        assertEquals(80.0, transfer.amount, 0.001)
+        assertEquals(30.0, transfer.donorFreePercent, 0.001)
+        assertEquals(420.0, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
+    }
+
+    @Test
+    fun priorityDonorBelowItsMinimumRemainingPercentIsNotUsed() {
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 1_000.0,
+            listOf(
+                category("Получатель", 100.0, actual = 500.0),
+                category("Приоритетная категория", 1_000.0, actual = 850.0, priority = true)
+            )
+        )
+
+        assertTrue(proposal.transfers.isEmpty())
+        assertEquals(400.0, proposal.totalUncovered, 0.001)
     }
 
     @Test

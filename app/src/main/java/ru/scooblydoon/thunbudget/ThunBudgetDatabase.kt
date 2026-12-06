@@ -69,6 +69,8 @@ data class CategoryEntity(
     @PrimaryKey val name: String,
     val percent: Double,
     val protectedFromRedistribution: Boolean?,
+    @ColumnInfo(defaultValue = "0") val priorityCategory: Boolean = false,
+    @ColumnInfo(defaultValue = "20.0") val minimumProtectedRemainingPercent: Double = 20.0,
     @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0
 )
 
@@ -136,6 +138,8 @@ data class ManualCategoryAllocationEntity(
     @PrimaryKey val categoryName: String,
     val percent: Double,
     val protectedFromRedistribution: Boolean?,
+    @ColumnInfo(defaultValue = "0") val priorityCategory: Boolean = false,
+    @ColumnInfo(defaultValue = "20.0") val minimumProtectedRemainingPercent: Double = 20.0,
     @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0
 )
 
@@ -440,7 +444,7 @@ interface LegacyMigrationMarkerDao {
         BudgetSettingsEntity::class,
         LegacyMigrationMarkerEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class ThunBudgetDatabase : RoomDatabase() {
@@ -497,6 +501,16 @@ abstract class ThunBudgetDatabase : RoomDatabase() {
             }
         }
 
+        /** Persist per-category redistribution floors without rewriting any existing financial rows. */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `categories` ADD COLUMN `priorityCategory` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `categories` ADD COLUMN `minimumProtectedRemainingPercent` REAL NOT NULL DEFAULT 20.0")
+                database.execSQL("ALTER TABLE `manual_category_allocations` ADD COLUMN `priorityCategory` INTEGER NOT NULL DEFAULT 0")
+                database.execSQL("ALTER TABLE `manual_category_allocations` ADD COLUMN `minimumProtectedRemainingPercent` REAL NOT NULL DEFAULT 20.0")
+            }
+        }
+
         @Volatile
         private var instance: ThunBudgetDatabase? = null
 
@@ -540,6 +554,6 @@ abstract class ThunBudgetDatabase : RoomDatabase() {
                 context.applicationContext,
                 ThunBudgetDatabase::class.java,
                 databaseName
-            ).addMigrations(MIGRATION_1_2).build()
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }

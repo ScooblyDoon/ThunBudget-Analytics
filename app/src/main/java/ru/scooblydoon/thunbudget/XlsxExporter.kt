@@ -12,7 +12,11 @@ data class BudgetCategory(
     val name: String,
     val percent: Double,
     /** null keeps legacy name-based protection defaults; true/false is an explicit user choice. */
-    val protectedFromRedistribution: Boolean? = null
+    val protectedFromRedistribution: Boolean? = null,
+    /** Retain a configured share of this category when it acts as a redistribution donor. */
+    val priorityCategory: Boolean = false,
+    /** Minimum share of this category's planned budget that must remain available, 0..95%. */
+    val minimumProtectedRemainingPercent: Double = 20.0
 )
 data class Expense(val id: Long, val title: String, val category: String, val amount: Double, val date: String)
 private data class FormulaCell(val expression: String)
