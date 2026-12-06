@@ -976,6 +976,35 @@ internal class RoomBudgetRepository(
         }.budgetRedistributionTransfers
     }
 
+    /**
+     * Reverts all applied transfers for one exact period and pauses automatic
+     * compensation in the same Room transaction so the same proposal cannot
+     * be immediately applied again.
+     */
+    suspend fun removeBudgetRedistributionForPeriod(
+        start: LocalDate,
+        end: LocalDate
+    ): List<AppliedBudgetRedistributionTransfer> {
+        require(!end.isBefore(start)) {
+            "Некорректные даты периода для отмены перераспределения."
+        }
+        return updateDomainSnapshot { current ->
+            val updated = current.budgetRedistributionTransfers.filterNot {
+                it.periodStart == start && it.periodEnd == end
+            }
+            check(updated.size < current.budgetRedistributionTransfers.size) {
+                "За выбранный период нет применённых переносов."
+            }
+            val settings = requireNotNull(current.budgetSettings) {
+                "В Room отсутствуют настройки бюджета."
+            }.copy(autoRedistributionEnabled = false)
+            current.copy(
+                budgetRedistributionTransfers = updated,
+                budgetSettings = settings
+            )
+        }.budgetRedistributionTransfers
+    }
+
     suspend fun saveBudgetSettings(settings: BudgetSettingsEntity) {
         require(settings.settingsId == BudgetSettingsEntity.SINGLETON_ID) {
             "Настройки бюджета должны использовать единственную системную запись."

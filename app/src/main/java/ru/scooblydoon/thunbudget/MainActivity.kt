@@ -561,6 +561,24 @@ internal class BudgetStore(
         return updated
     }
 
+    fun removeBudgetRedistributionForPeriod(
+        start: LocalDate,
+        end: LocalDate
+    ): List<AppliedBudgetRedistributionTransfer> {
+        require(!end.isBefore(start)) { "Некорректные даты периода для отмены перераспределения." }
+        val previous = loadBudgetRedistributionLedger()
+        val updated = previous.filterNot { it.periodStart == start && it.periodEnd == end }
+        check(updated.size < previous.size) { "За выбранный период нет применённых переносов." }
+        check(
+            prefs.edit()
+                .putString(REDISTRIBUTION_LEDGER_KEY, BudgetRedistributionLedgerCodec.encode(updated))
+                .putBoolean(AUTO_REDISTRIBUTION_ENABLED_KEY, false)
+                .commit()
+        ) { "Не удалось отменить перераспределение выбранного периода." }
+        saveAutomaticBackup()
+        return updated
+    }
+
     fun renameBudgetRedistributionCategories(renameMap: Map<String, String>) {
         if (renameMap.isEmpty()) return
         val updated = loadBudgetRedistributionLedger().map { row ->
@@ -2050,6 +2068,8 @@ private fun ThunBudgetApp() {
     }
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showResetConfirmation by remember { mutableStateOf(false) }
+    var showRedistributionUndoConfirmation by remember { mutableStateOf(false) }
+    var redistributionUndoPeriod by remember { mutableStateOf<Pair<LocalDate, LocalDate>?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var hasAutomaticBackup by remember { mutableStateOf(false) }
     var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
@@ -3008,6 +3028,12 @@ private fun ThunBudgetApp() {
     
     val selectedOverviewPeriodStart = LocalDate.parse(periodStart)
     val selectedOverviewPeriodEnd = LocalDate.parse(periodEnd)
+    val selectedPeriodRedistributionTransfers = redistributionLedger.filter {
+        it.periodStart == selectedOverviewPeriodStart && it.periodEnd == selectedOverviewPeriodEnd
+    }
+    val selectedPeriodRedistributionTotal = selectedPeriodRedistributionTransfers.sumOf { it.amount }
+    val hasSavedCategoryPlanForSelectedPeriod =
+        reportingPeriodCategoryPlans.containsKey(periodStart to periodEnd)
     val selectedPeriodRedistributionAdjustments = BudgetRedistributionCalculator.netAdjustments(
         selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionLedger
     )
@@ -4397,9 +4423,9 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Text("Автоматическая компенсация превышений", fontWeight = FontWeight.SemiBold)
+                                            Text("Автоматическая компенсация новых превышений", fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                "Компенсирует уже возникший перерасход с учётом внесённых будущих и регулярных платежей.",
+                                                "Создаёт переносы из доступных категорий с учётом будущих и регулярных платежей. Выключение остановит новые переносы, но не отменит уже применённые.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -4416,6 +4442,34 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             }
                                         )
                                     }
+                                    Text(
+                                        "Обычные категории-доноры должны иметь историю и более 5% свободного лимита. Из общего остатка доноров дополнительно удерживается резерв 2% дохода периода.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (selectedPeriodRedistributionTransfers.isNotEmpty()) {
+                                        Text(
+                                            "Уже перемещено за выбранный период: " + money(selectedPeriodRedistributionTotal),
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        OutlinedButton(
+                                            onClick = {
+                                                redistributionUndoPeriod = selectedOverviewPeriodStart to selectedOverviewPeriodEnd
+                                                showRedistributionUndoConfirmation = true
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Отменить перераспределение этого периода")
+                                        }
+                                    }
+                                    if (currentBudgetRedistributionProposal.totalUncovered > 0.005) {
+                                        Text(
+                                            "По текущему расчёту останется непокрыто: " + money(currentBudgetRedistributionProposal.totalUncovered),
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                     OutlinedButton(
                                         onClick = { showAllocationDialog = true },
                                         modifier = Modifier.fillMaxWidth()
@@ -4430,7 +4484,14 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                         ) {
                                             Text("Учитывать сохранённые доли каждого периода", fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                "Для периода с отдельным сохранённым планом применяются его проценты; иначе — текущие доли категорий.",
+                                                when {
+                                                    !autoAllocationEnabled ->
+                                                        "Используются основные доли категорий. Сохранённые планы периодов временно игнорируются."
+                                                    hasSavedCategoryPlanForSelectedPeriod ->
+                                                        "Для выбранного периода найден отдельный сохранённый план — именно его проценты используются в обзоре."
+                                                    else ->
+                                                        "Для выбранного периода отдельного плана нет. Используются основные доли; при сохранении изменений здесь появится снимок периода."
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -5957,6 +6018,69 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             }
         )
     }
+    if (showRedistributionUndoConfirmation) {
+        val periodToUndo = redistributionUndoPeriod
+        AppAlertDialog(
+            onDismissRequest = {
+                showRedistributionUndoConfirmation = false
+                redistributionUndoPeriod = null
+            },
+            title = { Text("Отменить перераспределение?") },
+            text = {
+                Text(
+                    periodToUndo?.let { (start, end) ->
+                        "Будут отменены все переносы за период " +
+                            start.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")) + "–" +
+                            end.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")) + ". " +
+                            "Бюджет вернётся к сохранённым долям этого периода. Автоматическая компенсация будет выключена, чтобы те же переносы не применились снова."
+                    } ?: "Не удалось определить выбранный период."
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = periodToUndo != null,
+                    onClick = {
+                        val target = periodToUndo
+                        if (target != null) {
+                            showRedistributionUndoConfirmation = false
+                            redistributionUndoPeriod = null
+                            screenDataScope.launch {
+                                runCatching {
+                                    financialWriteMutex.withLock {
+                                        budgetRedistributionWriteDataSource.removePeriod(target.first, target.second)
+                                    }
+                                }.onSuccess { result ->
+                                    redistributionLedger = result.snapshot.budgetRedistributionTransfers
+                                    autoRedistributionEnabled = result.snapshot.autoRedistributionEnabled
+                                    canUndo = actionUndoDataSource.hasUndo()
+                                    Toast.makeText(
+                                        context,
+                                        "Переносы выбранного периода отменены. Автоматическая компенсация выключена.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }.onFailure { error ->
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "Не удалось отменить перераспределение.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        }
+                    }
+                ) { Text("Отменить переносы") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showRedistributionUndoConfirmation = false
+                        redistributionUndoPeriod = null
+                    }
+                ) { Text("Оставить как есть") }
+            }
+        )
+    }
+
     if(showResetConfirmation) AppAlertDialog(
                 onDismissRequest={showResetConfirmation=false},
         title={Text("Полностью сбросить данные?")},

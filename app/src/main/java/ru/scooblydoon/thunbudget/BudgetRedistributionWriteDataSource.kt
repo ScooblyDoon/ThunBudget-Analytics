@@ -1,5 +1,6 @@
 package ru.scooblydoon.thunbudget
 
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -16,6 +17,8 @@ internal interface BudgetRedistributionWriteDataSource {
     ): BudgetRedistributionWriteResult
 
     suspend fun removeProposal(fingerprint: String): BudgetRedistributionWriteResult
+
+    suspend fun removePeriod(start: LocalDate, end: LocalDate): BudgetRedistributionWriteResult
 }
 
 /** Active legacy adapter; preserves the existing undo and automatic-backup behavior. */
@@ -44,6 +47,17 @@ internal class SharedPreferencesBudgetRedistributionWriteDataSource(
             snapshot = SharedPreferencesBudgetScreenDataSource(store).load()
         )
     }
+
+    override suspend fun removePeriod(
+        start: LocalDate,
+        end: LocalDate
+    ): BudgetRedistributionWriteResult = withContext(Dispatchers.IO) {
+        store.prepareUndoSnapshot()
+        store.removeBudgetRedistributionForPeriod(start, end)
+        BudgetRedistributionWriteResult(
+            snapshot = SharedPreferencesBudgetScreenDataSource(store).load()
+        )
+    }
 }
 
 /** Future Room adapter; both mutations require the verified migration gate. */
@@ -64,6 +78,16 @@ internal class RoomBudgetRedistributionWriteDataSource(
         fingerprint: String
     ): BudgetRedistributionWriteResult = provider.withWriteRepository { repository ->
         repository.removeBudgetRedistributionProposal(fingerprint)
+        BudgetRedistributionWriteResult(
+            snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
+        )
+    }
+
+    override suspend fun removePeriod(
+        start: LocalDate,
+        end: LocalDate
+    ): BudgetRedistributionWriteResult = provider.withWriteRepository { repository ->
+        repository.removeBudgetRedistributionForPeriod(start, end)
         BudgetRedistributionWriteResult(
             snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
         )
