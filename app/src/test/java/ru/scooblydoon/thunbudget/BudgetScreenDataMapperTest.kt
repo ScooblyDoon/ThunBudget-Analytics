@@ -129,6 +129,62 @@ class BudgetScreenDataMapperTest {
     }
 
     @Test
+    fun periodIncomeAggregationIsSinglePassCompatibleForIndependentFlagsAndOrdering() {
+        val entries = listOf(
+            IncomeEntry(
+                id = "later-base",
+                title = "Зарплата",
+                amount = 100.10,
+                date = "2026-11-25",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08"
+            ),
+            IncomeEntry(
+                id = "later-carry-extra",
+                title = "Перенос и возврат",
+                amount = 0.20,
+                date = "2026-11-24",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isCarryover = true,
+                isAdditional = true
+            ),
+            IncomeEntry(
+                id = "earlier-income",
+                title = "Доход",
+                amount = 10.01,
+                date = "2026-10-25",
+                periodStart = "2026-10-24",
+                periodEnd = "2026-11-08"
+            ),
+            IncomeEntry(
+                id = "later-extra",
+                title = "Кэшбэк",
+                amount = 5.05,
+                date = "2026-12-01",
+                periodStart = "2026-11-24",
+                periodEnd = "2026-12-08",
+                isAdditional = true
+            )
+        )
+
+        val result = BudgetScreenDataMapper.aggregatePeriodIncomes(entries)
+
+        assertEquals(listOf("2026-10-24", "2026-11-24"), result.map { it.start })
+        val earlier = result[0]
+        assertEquals(10.01, earlier.amount, 0.0001)
+        assertEquals(10.01, earlier.earnedAmount, 0.0001)
+        assertEquals(0.0, earlier.carryoverAmount, 0.0001)
+        assertEquals(0.0, earlier.additionalAmount, 0.0001)
+
+        val later = result[1]
+        assertEquals(105.35, later.amount, 0.0001)
+        assertEquals(105.15, later.earnedAmount, 0.0001)
+        assertEquals(0.20, later.carryoverAmount, 0.0001)
+        assertEquals(5.25, later.additionalAmount, 0.0001)
+    }
+
+    @Test
     fun roomPeriodIncomeAggregationUsesIntegerKopecksAndSeparatesCarryover() {
         val start = "2026-11-09"
         val end = "2026-11-23"

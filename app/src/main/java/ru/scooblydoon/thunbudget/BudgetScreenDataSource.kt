@@ -96,6 +96,13 @@ internal class RoomBudgetScreenDataSource(
 /** Pure mapping between the verified Room snapshot and the main-screen DTO. */
 internal object BudgetScreenDataMapper {
 
+    private data class PeriodIncomeAccumulator(
+        var amount: Money = Money(0L),
+        var earnedAmount: Money = Money(0L),
+        var carryoverAmount: Money = Money(0L),
+        var additionalAmount: Money = Money(0L)
+    )
+
     fun fromRoom(snapshot: RoomBudgetDomainSnapshot): BudgetScreenDataSnapshot {
         val settings = requireNotNull(snapshot.budgetSettings) {
             "В снимке Room отсутствуют настройки бюджета."
@@ -131,23 +138,34 @@ internal object BudgetScreenDataMapper {
      * Room stores income in integer kopecks. Aggregate period totals in that
      * exact representation and convert only once for the legacy UI model.
      */
-    internal fun aggregatePeriodIncomes(entries: List<IncomeEntry>): List<PeriodIncome> =
-        entries.groupBy { it.periodStart to it.periodEnd }
-            .map { (period, rows) ->
-                fun total(predicate: (IncomeEntry) -> Boolean): Money =
-                    rows.asSequence()
-                        .filter(predicate)
-                        .map { Money.fromLegacyRubles(it.amount) }
-                        .fold(Money(0L), Money::plus)
-
-                PeriodIncome(
-                    start = period.first,
-                    end = period.second,
-                    amount = total { true }.toLegacyRubles(),
-                    earnedAmount = total { !it.isCarryover }.toLegacyRubles(),
-                    carryoverAmount = total { it.isCarryover }.toLegacyRubles(),
-                    additionalAmount = total { it.isAdditional }.toLegacyRubles()
-                )
+    internal fun aggregatePeriodIncomes(entries: List<IncomeEntry>): List<PeriodIncome> {
+        // Convert each entry to exact kopecks once and update all period totals
+        // in the same pass. Carryover and additional flags remain independent.
+        val totalsByPeriod = linkedMapOf<Pair<String, String>, PeriodIncomeAccumulator>()
+        entries.forEach { entry ->
+            val period = entry.periodStart to entry.periodEnd
+            val totals = totalsByPeriod.getOrPut(period) { PeriodIncomeAccumulator() }
+            val amount = Money.fromLegacyRubles(entry.amount)
+            totals.amount += amount
+            if (entry.isCarryover) {
+                totals.carryoverAmount += amount
+            } else {
+                totals.earnedAmount += amount
             }
-            .sortedBy { it.start }
+            if (entry.isAdditional) {
+                totals.additionalAmount += amount
+            }
+        }
+
+        return totalsByPeriod.map { (period, totals) ->
+            PeriodIncome(
+                start = period.first,
+                end = period.second,
+                amount = totals.amount.toLegacyRubles(),
+                earnedAmount = totals.earnedAmount.toLegacyRubles(),
+                carryoverAmount = totals.carryoverAmount.toLegacyRubles(),
+                additionalAmount = totals.additionalAmount.toLegacyRubles()
+            )
+        }.sortedBy { it.start }
+    }
 }
