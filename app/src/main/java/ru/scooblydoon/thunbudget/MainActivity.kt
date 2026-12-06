@@ -4533,7 +4533,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                         ) {
                                             Text("Рассчитывать доли по истории периодов", fontWeight = FontWeight.SemiBold)
                                             Text(
-                                                "Для нового периода используются расходы в таких же прошлых периодах. Сохранённый план можно менять вручную.",
+                                                "Для нового периода анализируются завершённые периоды того же типа. Доли можно изменить карандашом у категории.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
