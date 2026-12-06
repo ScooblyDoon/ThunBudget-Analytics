@@ -11,8 +11,16 @@ class BudgetRedistributionForecastTest {
     private val end = LocalDate.parse("2026-11-23")
     private val today = LocalDate.parse("2026-11-16")
 
-    private fun category(name: String, protected: Boolean? = null) =
-        BudgetCategory(name, 10.0, protected)
+    private fun category(
+        name: String,
+        protected: Boolean? = null,
+        priority: Boolean = false,
+        minimumRemainingPercent: Double = 20.0
+    ) = BudgetCategory(
+        name, 10.0, protected,
+        priorityCategory = priority,
+        minimumProtectedRemainingPercent = minimumRemainingPercent
+    )
 
     private fun forecast(
         name: String,
@@ -163,6 +171,25 @@ class BudgetRedistributionForecastTest {
             mapOf("Продукты" to 1_000.0)
         )
         assertEquals(listOf("Продукты"), inputs.map { it.name })
+    }
+
+    @Test
+    fun assemblerPassesPriorityCategoryAndMinimumRemainingPercentToEngine() {
+        val inputs = BudgetRedistributionForecastAssembler.buildInputs(
+            start, end, today,
+            listOf(
+                category("Накопления"),
+                category("Покупки", priority = true, minimumRemainingPercent = 35.0)
+            ),
+            emptyList(), emptyList(),
+            listOf(forecast("Накопления"), forecast("Покупки")),
+            mapOf("Накопления" to 100.0, "Покупки" to 200.0)
+        )
+
+        val priority = inputs.single { it.name == "Покупки" }
+        assertTrue(priority.priorityCategory)
+        assertEquals(35.0, priority.minimumProtectedRemainingPercent, 0.001)
+        assertFalse(inputs.single { it.name == "Накопления" }.priorityCategory)
     }
 
     @Test
