@@ -82,10 +82,12 @@ class ExpenseHistorySelectorTest {
                 ascending = ascending
             ).sortedExpenses.map { it.id }
 
-        assertEquals(listOf(2L, 3L, 1L), ordered("Название", true))
-        assertEquals(listOf(1L, 3L, 2L), ordered("Название", false))
-        assertEquals(listOf(3L, 2L, 1L), ordered("Дата", true))
+        assertEquals(listOf(2L, 1L, 3L), ordered("Название", true))
+        assertEquals(listOf(3L, 1L, 2L), ordered("Название", false))
+        assertEquals(listOf(2L, 3L, 1L), ordered("Дата", true))
         assertEquals(listOf(1L, 3L, 2L), ordered("Дата", false))
+        assertEquals(listOf(3L, 2L, 1L), ordered("Категория", true))
+        assertEquals(listOf(1L, 2L, 3L), ordered("Категория", false))
         assertEquals(listOf(2L, 3L, 1L), ordered("Сумма", true))
         assertEquals(listOf(1L, 3L, 2L), ordered("Сумма", false))
     }
