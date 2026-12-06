@@ -132,12 +132,16 @@ internal object HistoricalPeriodCategoryPlanCalculator {
             category.name to (total / sortedPeriods.size.toDouble())
         }
 
+        val hasRecordedComparableIncome = sortedPeriods.any { period ->
+            (period.start.toString() to period.end.toString()) in periodIncomeByRange
+        }
         val incomeByComparablePeriod = sortedPeriods.mapNotNull { period ->
             val key = period.start.toString() to period.end.toString()
-            val recordedIncome = periodIncomeByRange[key]
-                ?.takeIf { it.isFinite() && it > 0.0 }
-            val income = recordedIncome ?: fallbackPeriodIncome.takeIf { it.isFinite() && it > 0.0 }
-                ?: return@mapNotNull null
+            val income = if (hasRecordedComparableIncome) {
+                periodIncomeByRange[key]?.takeIf { it.isFinite() && it > 0.0 }
+            } else {
+                fallbackPeriodIncome.takeIf { it.isFinite() && it > 0.0 }
+            } ?: return@mapNotNull null
             period to income
         }
         val totalHistoricalIncome = incomeByComparablePeriod.sumOf { it.second }
