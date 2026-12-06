@@ -2556,8 +2556,8 @@ private fun ThunBudgetApp() {
                         error.message ?: "Не удалось сохранить категории.",
                         Toast.LENGTH_LONG
                     ).show()
+                    onFailure(error)
                 }
-                onFailure(error)
             }
         }
     }
