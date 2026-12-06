@@ -137,12 +137,18 @@ class LegacyBackupV1RoomAdapterTest {
         assertEquals(100_000L, batch.incomeEntries.single { it.isCarryover }.amountMinorUnits)
         assertEquals(200_000L, batch.incomeEntries.single { it.isAdditional }.amountMinorUnits)
         assertEquals(2, batch.categories.size)
+        val standardCategory = batch.categories.single { it.name == "Продукты" }
+        assertFalse(standardCategory.priorityCategory)
+        assertEquals(20.0, standardCategory.minimumProtectedRemainingPercent, 0.001)
         val priorityCategory = batch.categories.single { it.name == "Жильё" }
         assertTrue(priorityCategory.priorityCategory)
         assertEquals(30.0, priorityCategory.minimumProtectedRemainingPercent, 0.001)
         val manualPriorityCategory = batch.manualCategoryAllocations.single { it.name == "Жильё" }
         assertTrue(manualPriorityCategory.priorityCategory)
         assertEquals(40.0, manualPriorityCategory.minimumProtectedRemainingPercent, 0.001)
+        val standardManual = batch.manualCategoryAllocations.single { it.name == "Продукты" }
+        assertFalse(standardManual.priorityCategory)
+        assertEquals(20.0, standardManual.minimumProtectedRemainingPercent, 0.001)
         assertEquals(2, batch.periodCategoryPlans.size)
         assertEquals(1, batch.recurringPayments.size)
         assertEquals(1, batch.recurringPaymentCompletions.size)

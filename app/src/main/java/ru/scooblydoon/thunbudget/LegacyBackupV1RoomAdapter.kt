@@ -293,9 +293,10 @@ internal object LegacyBackupV1RoomAdapter {
                 percent = number(row, "percent"),
                 protectedFromRedistribution = nullableBoolean(row, "protectedFromRedistribution"),
                 priorityCategory = optionalBoolean(row, "priorityCategory", false),
-                minimumProtectedRemainingPercent = optionalNumber(
-                    row, "minimumProtectedRemainingPercent", 20.0
-                )
+                minimumProtectedRemainingPercent =
+                    if (row.has("minimumProtectedRemainingPercent") && !row.isNull("minimumProtectedRemainingPercent"))
+                        number(row, "minimumProtectedRemainingPercent")
+                    else 20.0
             ).also {
                 require(it.minimumProtectedRemainingPercent.isFinite() &&
                     it.minimumProtectedRemainingPercent in 0.0..95.0) {
