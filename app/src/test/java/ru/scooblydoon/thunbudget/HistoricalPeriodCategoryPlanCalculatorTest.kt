@@ -18,7 +18,8 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
     private fun history(): List<AllocationExpense> = buildList {
         for (month in 6..11) {
             val yearMonth = java.time.YearMonth.of(2026, month)
-            add(AllocationExpense("Жильё и ЖКХ", 10_000.0, yearMonth.atDay(12)))
+            val utilityPaymentDay = if (month == 6) 9 else 12
+            add(AllocationExpense("Жильё и ЖКХ", 10_000.0, yearMonth.atDay(utilityPaymentDay)))
             add(AllocationExpense("Продукты", 5_000.0, yearMonth.atDay(16)))
             add(AllocationExpense("Продукты", 3_000.0, yearMonth.atDay(26)))
         }
