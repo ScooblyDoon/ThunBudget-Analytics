@@ -3215,6 +3215,9 @@ private fun ThunBudgetApp() {
         reportingPeriodCategoryPlans,
         categories,
         expenses,
+        periodIncomes,
+        income,
+        effectivePeriodIncome,
         manualAllocationSnapshot,
         firstPeriodStartDay,
         firstPeriodEndDay,
@@ -3253,7 +3256,19 @@ private fun ThunBudgetApp() {
             targetEnd = targetEnd,
             firstStartDay = firstPeriodStartDay,
             firstEndDay = firstPeriodEndDay,
-            asOf = today
+            asOf = today,
+            periodIncomeByRange = periodIncomes.associate { row ->
+                (row.start to row.end) to (
+                    row.amount + AnalyticsBudgetCalculator.carryoverBefore(
+                        row.start,
+                        periodIncomes,
+                        expenses,
+                        firstPeriodStartDay,
+                        firstPeriodEndDay
+                    )
+                )
+            },
+            fallbackPeriodIncome = if (effectivePeriodIncome > 0.0) effectivePeriodIncome else income / 2.0
         ) ?: return@LaunchedEffect
 
         val updatedCategories = baseCategories.map { category ->
