@@ -61,6 +61,36 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
     }
 
     @Test
+    fun usesActualIncomeFromEachHistoricalPeriodInsteadOfApplyingCurrentIncomeToAllPeriods() {
+        val periodIncomes = buildMap {
+            for (month in 6..11) {
+                val proposal = ReportingPeriodCalculator.propose(
+                    java.time.YearMonth.of(2026, month), 9, 23
+                )
+                val firstIncome = if (month == 6) 30_000.0 else 60_000.0
+                put(proposal.first.start.toString() to proposal.first.end.toString(), firstIncome)
+                put(proposal.second.start.toString() to proposal.second.end.toString(), 50_000.0)
+            }
+        }
+        val result = HistoricalPeriodCategoryPlanCalculator.calculate(
+            categories = categories,
+            expenses = history(),
+            targetStart = LocalDate.parse("2026-12-09"),
+            targetEnd = LocalDate.parse("2026-12-23"),
+            firstStartDay = 9,
+            firstEndDay = 23,
+            asOf = LocalDate.parse("2026-12-06"),
+            periodIncomeByRange = periodIncomes,
+            fallbackPeriodIncome = 30_000.0
+        )!!
+
+        // The six comparable first periods had total income of 330,000 ₽.
+        assertEquals(18.181818, result.percentages["Жильё и ЖКХ"]!!, 0.001)
+        assertEquals(9.090909, result.percentages["Продукты"]!!, 0.001)
+        assertEquals(10.0, result.percentages["Ремонт"]!!, 0.001)
+    }
+
+    @Test
     fun categoryWithoutAnyHistoryKeepsItsBaseShareAndCanBeEditedManually() {
         val result = HistoricalPeriodCategoryPlanCalculator.calculate(
             categories = categories,
