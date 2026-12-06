@@ -250,6 +250,26 @@ object BudgetRedistributionCalculator {
         } else fallbackPercent
     }
 
+    /**
+     * Converts the effective percentage shown on Overview back into the stored
+     * period-plan percentage. Existing budget-only redistribution adjustments
+     * are already included in the visible percentage and must not be applied twice.
+     */
+    fun planPercentForEditedEffectivePercent(
+        editedEffectivePercent: Double,
+        redistributionAdjustment: Double,
+        totalPeriodBudget: Double
+    ): Double {
+        require(editedEffectivePercent.isFinite() && redistributionAdjustment.isFinite())
+        require(totalPeriodBudget.isFinite() && totalPeriodBudget >= 0.0)
+        val adjustmentPercent = if (totalPeriodBudget > 0.0) {
+            redistributionAdjustment / totalPeriodBudget * 100.0
+        } else {
+            0.0
+        }
+        return (editedEffectivePercent - adjustmentPercent).coerceIn(0.0, 100.0)
+    }
+
     fun netAdjustmentsForPeriods(
         periods: List<Pair<LocalDate, LocalDate>>,
         appliedTransfers: List<AppliedBudgetRedistributionTransfer>
