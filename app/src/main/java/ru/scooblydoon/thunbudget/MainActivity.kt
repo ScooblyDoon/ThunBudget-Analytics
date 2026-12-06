@@ -2111,6 +2111,7 @@ private fun ThunBudgetApp() {
     var periodHistoryPlanGenerationInProgressFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var periodHistoryPlanGenerationFailedFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingCategory by remember { mutableStateOf<BudgetCategory?>(null) }
+    var editingOverviewCategory by remember { mutableStateOf<Pair<String, Double>?>(null) }
     var tab by remember { mutableIntStateOf(if ((context as? Activity)?.intent?.getBooleanExtra("open_recurring_payments", false) == true) 5 else 0) }
     var navigationOrder by remember { mutableStateOf(store.loadNavigationOrder()) }
     var dashboardOrder by remember { mutableStateOf(store.loadDashboardOrder()) }
@@ -4440,7 +4441,10 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                             )
                                                         }
                                                         Text("${String.format(Locale("ru", "RU"), "%.1f", planPercent)}% · ${money(cap)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
-                                                        IconButton(onClick={editingCategory=cat},modifier=Modifier.size(32.dp)) {
+                                                        IconButton(
+                                                            onClick = { editingOverviewCategory = cat.name to planPercent },
+                                                            modifier = Modifier.size(32.dp)
+                                                        ) {
                                                             Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                                                         }
 if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategoryDragHandle(cat.name)
@@ -5734,6 +5738,64 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 )
             }
         })
+    }
+    editingOverviewCategory?.let { (categoryName, initialEffectivePercent) ->
+        OverviewPeriodCategoryShareEditDialog(
+            categoryName = categoryName,
+            initialPercent = initialEffectivePercent,
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            onDismiss = { editingOverviewCategory = null },
+            onSave = { editedEffectivePercent ->
+                val adjustment = selectedPeriodRedistributionAdjustments[categoryName] ?: 0.0
+                val storedPlanPercent =
+                    BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
+                        editedEffectivePercent = editedEffectivePercent,
+                        redistributionAdjustment = adjustment,
+                        totalPeriodBudget = planned
+                    )
+
+                val periodPlanByName = linkedMapOf<String, Double>()
+                selectedOverviewPeriodCategoryPlan.forEach { (name, percent) ->
+                    periodPlanByName[name] = percent
+                }
+                categories.forEach { category ->
+                    if (periodPlanByName.keys.none { it.equals(category.name, ignoreCase = true) }) {
+                        periodPlanByName[category.name] = category.percent
+                    }
+                }
+                val existingTarget = periodPlanByName.keys.firstOrNull {
+                    it.equals(categoryName, ignoreCase = true)
+                }
+                periodPlanByName[existingTarget ?: categoryName] = storedPlanPercent
+
+                val normalizedPlan = BudgetAllocationCalculator.withReserve(
+                    periodPlanByName.entries.map { it.key to it.value }
+                )
+                val existingCategoriesByName = categories.associateBy {
+                    it.name.trim().lowercase(Locale.ROOT)
+                }
+                val updatedCategories = normalizedPlan.map { (name, percent) ->
+                    existingCategoriesByName[name.trim().lowercase(Locale.ROOT)]
+                        ?.copy(percent = percent)
+                        ?: BudgetCategory(name, percent)
+                }
+
+                val keepManualBaseline = if (autoAllocationEnabled) {
+                    manualAllocationSnapshot.ifEmpty { categories.map { it.copy() } }
+                } else {
+                    updatedCategories
+                }
+                launchCategoryWrite(
+                    updated = updatedCategories,
+                    currentPeriodStart = if (autoAllocationEnabled) periodStart else null,
+                    currentPeriodEnd = if (autoAllocationEnabled) periodEnd else null,
+                    manualAllocationBaseline = keepManualBaseline,
+                    preserveExactShares = true,
+                    onSuccess = { editingOverviewCategory = null }
+                )
+            }
+        )
     }
     selectedCategory?.let { categoryName ->
         val cat=categories.firstOrNull { it.name==categoryName }
