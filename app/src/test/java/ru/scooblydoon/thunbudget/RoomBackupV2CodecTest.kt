@@ -54,7 +54,7 @@ class RoomBackupV2CodecTest {
                 )
             )
         )
-        val restored = RoomBudgetV2Codec.decode(RoomBudgetV2Codec.encode(source, emptyMap())).snapshot
+        val restored = RoomBackupV2Codec.decode(RoomBackupV2Codec.encode(source, emptyMap())).snapshot
 
         assertEquals(source.categories, restored.categories)
         assertEquals(source.manualCategoryAllocations, restored.manualCategoryAllocations)

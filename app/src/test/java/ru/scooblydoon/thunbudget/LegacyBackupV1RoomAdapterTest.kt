@@ -143,10 +143,10 @@ class LegacyBackupV1RoomAdapterTest {
         val priorityCategory = batch.categories.single { it.name == "Жильё" }
         assertTrue(priorityCategory.priorityCategory)
         assertEquals(30.0, priorityCategory.minimumProtectedRemainingPercent, 0.001)
-        val manualPriorityCategory = batch.manualCategoryAllocations.single { it.name == "Жильё" }
+        val manualPriorityCategory = batch.manualCategoryAllocations.single { it.categoryName == "Жильё" }
         assertTrue(manualPriorityCategory.priorityCategory)
         assertEquals(40.0, manualPriorityCategory.minimumProtectedRemainingPercent, 0.001)
-        val standardManual = batch.manualCategoryAllocations.single { it.name == "Продукты" }
+        val standardManual = batch.manualCategoryAllocations.single { it.categoryName == "Продукты" }
         assertFalse(standardManual.priorityCategory)
         assertEquals(20.0, standardManual.minimumProtectedRemainingPercent, 0.001)
         assertEquals(2, batch.periodCategoryPlans.size)
