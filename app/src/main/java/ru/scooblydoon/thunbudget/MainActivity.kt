@@ -7301,11 +7301,45 @@ private fun SettingsDialog(
     val parsedTo = parseUserDate(to)
     val validDates = parsedFrom != null && parsedTo != null && !parsedTo.isBefore(parsedFrom)
     val parsedCategoryPercents = categoryPercentTexts.map { it.replace(',', '.').toDoubleOrNull() }
+    val validPriorityFloors = cats.all {
+        it.minimumProtectedRemainingPercent.isFinite() &&
+            it.minimumProtectedRemainingPercent in 0.0..95.0
+    }
     val validCategories = cats.isNotEmpty() && categoryPercentTexts.size == cats.size &&
         parsedCategoryPercents.all { it != null && it.isFinite() && it >= 0.0 } &&
         cats.all { it.name.isNotBlank() } &&
         cats.map { it.name.trim().lowercase() }.distinct().size == cats.size &&
-        parsedCategoryPercents.sumOf { it ?: 0.0 } <= 100.0
+        parsedCategoryPercents.sumOf { it ?: 0.0 } <= 100.0 &&
+        validPriorityFloors
+
+    fun updateCategoryPercent(index: Int, raw: String) {
+        val updatedTexts = categoryPercentTexts.toMutableList()
+        updatedTexts[index] = raw
+        val parsed = raw.replace(',', '.').toDoubleOrNull()
+        if (parsed == null || !parsed.isFinite() || parsed < 0.0) {
+            categoryPercentTexts = updatedTexts
+            return
+        }
+
+        val updatedCategories = cats.toMutableList()
+        updatedCategories[index] = updatedCategories[index].copy(percent = parsed)
+        val reserveIndex = updatedCategories.indexOfFirst {
+            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }
+        if (reserveIndex >= 0 && reserveIndex != index) {
+            val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, category ->
+                category.percent.takeIf {
+                    itemIndex != reserveIndex &&
+                        !category.name.equals("Перенос средств", ignoreCase = true)
+                }
+            }.sum()
+            val reserveRemainder = (100.0 - regularTotal).coerceAtLeast(0.0)
+            updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = reserveRemainder)
+            updatedTexts[reserveIndex] = reserveRemainder.toString()
+        }
+        cats = updatedCategories
+        categoryPercentTexts = updatedTexts
+    }
     AppAlertDialog(
                 onDismissRequest=onDismiss,
         title={Text("Настройки")},
@@ -7334,32 +7368,100 @@ private fun SettingsDialog(
                         item { Text("Категории бюджета",fontWeight=FontWeight.Bold) }
                         items(cats.size) { index ->
                             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                OutlinedTextField(cats[index].name,{v->cats=cats.toMutableList().also{it[index]=it[index].copy(name=v)}},label={Text("Название категории")},singleLine=true,modifier=Modifier.fillMaxWidth(), colors = themedDialogOutlinedTextFieldColors())
-                                Row(verticalAlignment=Alignment.CenterVertically) {
-                                    OutlinedTextField(
-                                        value = categoryPercentTexts.getOrNull(index).orEmpty(),
-                                        onValueChange = { raw ->
-                                            categoryPercentTexts = categoryPercentTexts.toMutableList().also { it[index] = raw }
-                                            val parsed = raw.replace(',', '.').toDoubleOrNull()
-                                            if (parsed != null && parsed.isFinite() && parsed >= 0.0) {
-                                                cats = cats.toMutableList().also { it[index] = it[index].copy(percent = parsed) }
-                                            }
-                                        },
-                                        label = { Text("Доля, %") },
-                                        modifier = Modifier.weight(1f),
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                                    , colors = themedDialogOutlinedTextFieldColors())
-                                    TextButton(onClick={
-                                        cats=cats.filterIndexed{idx,_->idx!=index}
-                                        categoryPercentTexts=categoryPercentTexts.filterIndexed{idx,_->idx!=index}
-                                        sourceNames=sourceNames.filterIndexed{idx,_->idx!=index}
-                                    }) { Text("Удалить",color=MaterialTheme.colorScheme.error) }
-                                }
+                                OutlinedTextField(
+                                    cats[index].name,
+                                    { value -> cats = cats.toMutableList().also { it[index] = it[index].copy(name = value) } },
+                                    label = { Text("Название категории") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = themedDialogOutlinedTextFieldColors()
+                                )
                                 val category = cats[index]
+                                val reserveCategory = category.name.equals(
+                                    BudgetAllocationCalculator.RESERVE_CATEGORY,
+                                    ignoreCase = true
+                                )
                                 val alwaysProtected = category.name.trim().lowercase(Locale.ROOT).contains("накоп")
                                 val isProtected = category.protectedFromRedistribution
                                     ?: BudgetRedistributionProtectionDefaults.isProtectedByDefault(category.name)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = category.priorityCategory,
+                                        enabled = !alwaysProtected && !isProtected,
+                                        onCheckedChange = { checked ->
+                                            cats = cats.toMutableList().also {
+                                                it[index] = it[index].copy(priorityCategory = checked)
+                                            }
+                                        }
+                                    )
+                                    Text(
+                                        "Приоритетная категория",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (category.priorityCategory) {
+                                    Text(
+                                        "Сохранять не менее " + category.minimumProtectedRemainingPercent.toInt() +
+                                            "% свободного лимита при перераспределении",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Slider(
+                                        value = category.minimumProtectedRemainingPercent.toFloat(),
+                                        onValueChange = { value ->
+                                            cats = cats.toMutableList().also {
+                                                it[index] = it[index].copy(
+                                                    minimumProtectedRemainingPercent = value.toDouble()
+                                                )
+                                            }
+                                        },
+                                        valueRange = 0f..95f,
+                                        steps = 94
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = categoryPercentTexts.getOrNull(index).orEmpty(),
+                                        onValueChange = { raw -> updateCategoryPercent(index, raw) },
+                                        readOnly = reserveCategory,
+                                        label = {
+                                            Text(if (reserveCategory) "Доля резерва, % (остаток)" else "Доля, %")
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        colors = themedDialogOutlinedTextFieldColors()
+                                    )
+                                    TextButton(onClick = {
+                                        val updatedCategories = cats.filterIndexed { idx, _ -> idx != index }.toMutableList()
+                                        val updatedTexts = categoryPercentTexts.filterIndexed { idx, _ -> idx != index }.toMutableList()
+                                        val reserveIndex = updatedCategories.indexOfFirst {
+                                            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                                        }
+                                        if (reserveIndex >= 0) {
+                                            val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, item ->
+                                                item.percent.takeIf {
+                                                    itemIndex != reserveIndex &&
+                                                        !item.name.equals("Перенос средств", ignoreCase = true)
+                                                }
+                                            }.sum()
+                                            val remainder = (100.0 - regularTotal).coerceAtLeast(0.0)
+                                            updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = remainder)
+                                            updatedTexts[reserveIndex] = remainder.toString()
+                                        }
+                                        cats = updatedCategories
+                                        categoryPercentTexts = updatedTexts
+                                        sourceNames = sourceNames.filterIndexed { idx, _ -> idx != index }
+                                    }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
+                                }
+                                if (reserveCategory) {
+                                    Text(
+                                        "Рассчитывается автоматически как остаток долей обычных категорий до 100%.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Text(
                                         if (alwaysProtected) "Накопления всегда защищены" else "Не использовать как источник средств",
@@ -7384,7 +7486,15 @@ private fun SettingsDialog(
                             categoryPercentTexts=categoryPercentTexts+""
                             sourceNames=sourceNames+""
                         },modifier=Modifier.fillMaxWidth()) { Text("Добавить категорию") } }
-                        item { Text("Сумма долей: ${parsedCategoryPercents.sumOf{it ?: 0.0}}% (не более 100%)",style=MaterialTheme.typography.labelMedium,color=if(parsedCategoryPercents.sumOf{it ?: 0.0}>100.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
+                        item {
+                            val percentTotal = parsedCategoryPercents.sumOf { it ?: 0.0 }
+                            Text(
+                                "Сумма долей: " + percentTotal.toString() + "% (резерв — автоматически)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (percentTotal > 100.0) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                     "bank" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Импорт банковских операций", fontWeight=FontWeight.Bold)
