@@ -756,6 +756,102 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun overviewPeriodShareEditUpdatesOnlySelectedPlanAndPreservesManualBaseline() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 9_770_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-24",
+                    currentPeriodEndIso = "2026-12-08",
+                    selectedReportingPeriod = 1,
+                    autoRedistributionEnabled = true,
+                    analyticsAutoAllocationEnabled = true,
+                    manualCategoryAllocationSnapshotPresent = true
+                )
+            )
+            val manualBaseline = listOf(
+                BudgetCategory("Транспорт", 8.0),
+                BudgetCategory("Жильё и ЖКХ", 5.1),
+                BudgetCategory("Резервные средства", 86.9)
+            )
+            repository.replaceCategories(manualBaseline)
+            repository.replaceManualCategoryAllocations(manualBaseline)
+            repository.replaceReportingPeriodCategoryPlans(
+                mapOf(
+                    ("2026-10-24" to "2026-11-08") to mapOf(
+                        "Транспорт" to 12.0,
+                        "Жильё и ЖКХ" to 4.0,
+                        "Резервные средства" to 84.0
+                    ),
+                    ("2026-11-24" to "2026-12-08") to mapOf(
+                        "Транспорт" to 8.0,
+                        "Жильё и ЖКХ" to 5.1,
+                        "Резервные средства" to 86.9
+                    ),
+                    ("2026-12-24" to "2027-01-08") to mapOf(
+                        "Транспорт" to 9.0,
+                        "Жильё и ЖКХ" to 0.0,
+                        "Резервные средства" to 91.0
+                    )
+                )
+            )
+
+            // The Overview editor saves the selected period plan and passes the
+            // untouched manual snapshot so the base percentages are not rewritten.
+            repository.saveCategoryConfiguration(
+                items = listOf(
+                    BudgetCategory("Транспорт", 7.0),
+                    BudgetCategory("Жильё и ЖКХ", 6.1),
+                    BudgetCategory("Резервные средства", 86.9)
+                ),
+                currentPeriodStart = "2026-11-24",
+                currentPeriodEnd = "2026-12-08",
+                manualAllocationSnapshot = manualBaseline,
+                preserveExactShares = true
+            )
+
+            val after = repository.readDomainSnapshot()
+            assertEquals(manualBaseline, after.manualCategoryAllocations)
+            assertEquals(manualBaseline.associate { it.name to it.percent }, manualBaseline.associate { it.name to it.percent })
+            val selectedPlan = after.reportingPeriodCategoryPlans[
+                "2026-11-24" to "2026-12-08"
+            ]
+            assertEquals(7.0, selectedPlan?.get("Транспорт") ?: -1.0, 0.0001)
+            assertEquals(6.1, selectedPlan?.get("Жильё и ЖКХ") ?: -1.0, 0.0001)
+            assertEquals(86.9, selectedPlan?.get("Резервные средства") ?: -1.0, 0.0001)
+            assertEquals(
+                mapOf(
+                    "Транспорт" to 12.0,
+                    "Жильё и ЖКХ" to 4.0,
+                    "Резервные средства" to 84.0
+                ),
+                after.reportingPeriodCategoryPlans["2026-10-24" to "2026-11-08"]
+            )
+            assertEquals(
+                mapOf(
+                    "Транспорт" to 9.0,
+                    "Жильё и ЖКХ" to 0.0,
+                    "Резервные средства" to 91.0
+                ),
+                after.reportingPeriodCategoryPlans["2026-12-24" to "2027-01-08"]
+            )
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun categoryRenameIntoAnExistingCategoryRollsBackWithoutPartialChanges() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
