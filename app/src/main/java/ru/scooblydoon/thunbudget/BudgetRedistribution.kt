@@ -163,7 +163,12 @@ object BudgetRedistributionCalculator {
                 val remaining = (planned - spent).coerceAtLeast(0L)
                 val freePercent = if (planned > 0L) remaining.toDouble() * 100.0 / planned else 0.0
                 val protectedFloor = if (input.priorityCategory && planned > 0L) {
-                    toCents(planned.toDouble() * input.minimumProtectedRemainingPercent / 100.0)
+                    // `planned` is already in kopecks. Round the protected floor upward
+                    // so fractional kopecks can never reduce the guaranteed minimum.
+                    BigDecimal.valueOf(planned)
+                        .multiply(BigDecimal.valueOf(input.minimumProtectedRemainingPercent))
+                        .divide(BigDecimal.valueOf(100), 0, RoundingMode.CEILING)
+                        .longValueExact()
                 } else 0L
                 val transferable = (remaining - protectedFloor).coerceAtLeast(0L)
                 val evidenceEligible = reserve || input.hasEvidence

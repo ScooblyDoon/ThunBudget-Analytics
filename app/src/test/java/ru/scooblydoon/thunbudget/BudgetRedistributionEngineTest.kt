@@ -70,6 +70,25 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
+    fun priorityDonorMinimumIsRoundedUpToWholeKopecks() {
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 1_000.0,
+            listOf(
+                category("Получатель", 100.0, actual = 500.0),
+                category(
+                    "Приоритетная категория", 1_000.0, actual = 700.0,
+                    priority = true, minimumRemainingPercent = 20.0005
+                )
+            )
+        )
+
+        // 20.0005% of 1,000 ₽ is 200.005 ₽ and must be rounded up to 200.01 ₽.
+        // After the one global 2% buffer, 79.99 ₽ can be transferred.
+        assertEquals(79.99, proposal.transfers.single().amount, 0.001)
+        assertEquals(320.01, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
+    }
+
+    @Test
     fun priorityDonorBelowItsMinimumRemainingPercentIsNotUsed() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 1_000.0,
