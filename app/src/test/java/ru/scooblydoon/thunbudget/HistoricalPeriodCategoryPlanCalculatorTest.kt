@@ -96,7 +96,7 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
     @Test
     fun incompleteOldestPeriodIsExcludedFromHistoricalAverage() {
         val expenses = history().filterNot {
-            it.category == "Жильё и ЖКХ" && it.date == LocalDate.parse("2026-06-12")
+            it.category == "Жильё и ЖКХ" && it.date == LocalDate.parse("2026-06-09")
         } + AllocationExpense(
             "Жильё и ЖКХ", 12_000.0, LocalDate.parse("2026-06-10")
         )
