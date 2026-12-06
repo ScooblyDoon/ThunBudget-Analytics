@@ -2182,6 +2182,32 @@ private fun ThunBudgetApp() {
     var historyFromDate by remember { mutableStateOf("") }
     var historyToDate by remember { mutableStateOf("") }
     var amountLimit by remember { mutableFloatStateOf(100000f) }
+    val historyYears = remember(expenses) {
+        val historyDates = expenses.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
+        (historyDates.map { it.year }.distinct().sortedDescending().map { it.toString() } +
+            LocalDate.now().year.toString()).distinct()
+    }
+    val historySelection = remember(
+        expenses, historyQuery, historyCategoryFilter, historyYearFilter,
+        historyMonthNumberFilter, historyDayFilter, historyFromDate, historyToDate,
+        amountLimit, historySort, historyAscending
+    ) {
+        ExpenseHistorySelector.select(
+            expenses = expenses,
+            amountLimit = amountLimit.toDouble(),
+            query = historyQuery,
+            categoryFilter = historyCategoryFilter,
+            yearFilter = historyYearFilter,
+            monthFilter = historyMonthNumberFilter,
+            dayFilter = historyDayFilter,
+            fromDate = parseUserDate(historyFromDate)?.toString(),
+            toDate = parseUserDate(historyToDate)?.toString(),
+            sort = historySort,
+            ascending = historyAscending
+        )
+    }
+    val filteredExpenses = historySelection.filteredExpenses
+    val sortedExpenses = historySelection.sortedExpenses
     var analyticsMonth by remember { mutableStateOf(YearMonth.now()) }
     var annualChartYear by rememberSaveable { mutableIntStateOf(LocalDate.now().year) }
     var selectedAnnualChartCategoryNames by rememberSaveable { mutableStateOf("") }
@@ -5097,8 +5123,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                     }
                                 }
                             }
-                            val historyDates = expenses.mapNotNull { runCatching { LocalDate.parse(it.date) }.getOrNull() }
-                            val historyYears = (historyDates.map { it.year }.distinct().sortedDescending().map { it.toString() } + LocalDate.now().year.toString()).distinct()
                             val historyMonths = listOf("Все месяцы") + (1..12).map { it.toString().padStart(2,'0') }
                             val historyDays = listOf("Все числа") + (1..31).map { it.toString().padStart(2,'0') }
                             Row(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -5151,33 +5175,14 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                             Slider(value=amountLimit,onValueChange={amountLimit=it},valueRange=0f..(expenses.maxOfOrNull { it.amount }?.toFloat()?.coerceAtLeast(100000f) ?: 100000f))
                         }
                     }
-                    val normalizedQuery = historyQuery.trim().lowercase(Locale("ru","RU"))
-                    val validFrom = parseUserDate(historyFromDate)?.toString()
-                    val validTo = parseUserDate(historyToDate)?.toString()
-                    val filteredExpenses=expenses.filter { expense ->
-                        expense.amount<=amountLimit.toDouble() &&
-                        (normalizedQuery.isBlank() || expense.title.lowercase(Locale("ru","RU")).contains(normalizedQuery) || expense.category.lowercase(Locale("ru","RU")).contains(normalizedQuery)) &&
-                        (historyCategoryFilter=="Все категории" || expense.category==historyCategoryFilter) &&
-                        (historyYearFilter=="Все годы" || expense.date.startsWith(historyYearFilter)) &&
-                        (historyMonthNumberFilter=="Все месяцы" || expense.date.substring(5,7)==historyMonthNumberFilter) &&
-                        (historyDayFilter=="Все числа" || expense.date.substring(8,10)==historyDayFilter) &&
-                        (validFrom==null || expense.date>=validFrom) &&
-                        (validTo==null || expense.date<=validTo)
-                    }
                     if(filteredExpenses.isEmpty()) item {
                         Text(if(expenses.isEmpty()) "Пока нет расходов. Нажми +, чтобы добавить первую операцию." else "По заданным условиям операций не найдено.",color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    val sortedExpenses=when(historySort) {
-                        "Название" -> if(historyAscending) filteredExpenses.sortedBy { it.title.lowercase() } else filteredExpenses.sortedByDescending { it.title.lowercase() }
-                        "Категория" -> if(historyAscending) filteredExpenses.sortedBy { it.category.lowercase() } else filteredExpenses.sortedByDescending { it.category.lowercase() }
-                        "Сумма" -> if(historyAscending) filteredExpenses.sortedBy { it.amount } else filteredExpenses.sortedByDescending { it.amount }
-                        else -> if(historyAscending) filteredExpenses.sortedBy { it.date } else filteredExpenses.sortedByDescending { it.date }
                     }
                     if(filteredExpenses.isNotEmpty()) item {
                         Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.55f))) {
                             Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
                                 Text("Найдено: ${filteredExpenses.size}",modifier=Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                                Text("Итого: ${money(filteredExpenses.sumOf { it.amount })}",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge)
+                                Text("Итого: ${money(historySelection.totalAmount)}",fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
