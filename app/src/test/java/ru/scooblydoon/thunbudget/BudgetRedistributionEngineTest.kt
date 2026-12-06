@@ -498,6 +498,41 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
+    fun batchOverviewShareEditorKeepsReserveAsRemainderAndRemovesExistingTransfers() {
+        val result = BudgetRedistributionCalculator.planPercentsForEditedEffectiveShares(
+            editedRegularShares = mapOf(
+                "Продукты" to 31.0,
+                "Транспорт" to 11.5
+            ),
+            redistributionAdjustments = mapOf(
+                "Продукты" to 977.0,
+                "Транспорт" to -488.5,
+                BudgetAllocationCalculator.RESERVE_CATEGORY to -488.5
+            ),
+            totalPeriodBudget = 97_700.0
+        )
+
+        assertEquals(30.0, result["Продукты"]!!, 0.001)
+        assertEquals(12.0, result["Транспорт"]!!, 0.001)
+        assertEquals(58.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.001)
+        assertEquals(100.0, result.values.sum(), 0.001)
+    }
+
+    @Test
+    fun batchOverviewShareEditorRejectsRegularSharesAboveOneHundredPercent() {
+        try {
+            BudgetRedistributionCalculator.planPercentsForEditedEffectiveShares(
+                editedRegularShares = mapOf("Продукты" to 70.0, "Транспорт" to 35.0),
+                redistributionAdjustments = emptyMap(),
+                totalPeriodBudget = 10_000.0
+            )
+            throw AssertionError("Regular shares above 100% must be rejected.")
+        } catch (_: IllegalArgumentException) {
+            // Expected: reserve is the automatic remainder and cannot become negative.
+        }
+    }
+
+    @Test
     fun netAdjustmentsAreIsolatedToExactReportingPeriod() {
         val transfers = listOf(
             AppliedBudgetRedistributionTransfer(start, end, "Продукты", "Транспорт", 250.0, "a".repeat(64), "2026-11-27T12:00:00Z"),
