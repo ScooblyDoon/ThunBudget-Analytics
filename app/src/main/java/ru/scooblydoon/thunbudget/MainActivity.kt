@@ -8057,7 +8057,9 @@ private fun OverviewPeriodCategorySharePlanDialog(
     onSave: (Map<String, Double>) -> Unit
 ) {
     var values by remember(initialShares, periodStart, periodEnd) {
-        mutableStateOf(initialShares.associate { it.first to it.second.toString() })
+        mutableStateOf(initialShares.associate {
+            it.first to String.format(Locale.US, "%.1f", it.second)
+        })
     }
     val parsedValues = values.mapValues { (_, text) ->
         text.replace(',', '.').toDoubleOrNull()
@@ -8114,7 +8116,7 @@ private fun OverviewPeriodCategorySharePlanDialog(
                         )
                     }
                 }
-                HorizontalDivider()
+                Divider()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
