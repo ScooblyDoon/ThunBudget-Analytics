@@ -3114,9 +3114,6 @@ private fun ThunBudgetApp() {
                 fallbackPercent = overviewCategoryPercent(category.name)
             )
         }
-    val overviewShareSummary = overviewEffectiveCategoryShares.joinToString(" · ") { (name, percent) ->
-        "$name ${String.format(Locale("ru", "RU"), "%.1f", percent)}%"
-    }
     val overviewPeriodStart = LocalDate.parse(periodStart)
     val overviewPeriodEnd = LocalDate.parse(periodEnd)
     val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
@@ -4359,6 +4356,18 @@ private fun ThunBudgetApp() {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
                                     Text("Бюджет по категориям",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
                                     TextButton(
+                                        onClick = { showOverviewSharePlanDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            "${String.format(Locale("ru", "RU"), "%.1f", overviewEffectiveCategoryShares.sumOf { it.second })}%",
+                                            color = visualPalette.positive,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    TextButton(
                                         onClick = {
                                             showOverviewCategories = !showOverviewCategories
                                             persistUiExpanded(context, "overview_categories", showOverviewCategories)
@@ -4375,60 +4384,6 @@ private fun ThunBudgetApp() {
                                     }
                                 }
                                 if (showOverviewCategories) {
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        "Доли выбранного периода",
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        style = MaterialTheme.typography.titleSmall
-                                                    )
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(
-                                                        "${String.format(Locale("ru", "RU"), "%.1f", overviewEffectiveCategoryShares.sumOf { it.second })}%",
-                                                        color = visualPalette.positive,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                                Text(
-                                                    "$periodStart — $periodEnd",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    overviewShareSummary,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            TextButton(
-                                                onClick = { showOverviewSharePlanDialog = true },
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Outlined.Edit,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Изменить")
-                                            }
-                                        }
-                                    }
-
                                     val categoryMetrics = orderedOverviewCategories.associate { category ->
                                         val spent = expenses.asSequence().filter {
                                             it.category.equals(category.name, ignoreCase = true) &&
