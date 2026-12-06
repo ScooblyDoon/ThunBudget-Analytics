@@ -166,7 +166,16 @@ internal object HistoricalPeriodCategoryPlanCalculator {
         }
         val normalized = BudgetAllocationCalculator.withReserve(
             rawShares + (TRANSFER_CATEGORY to 0.0)
-        ).toMap()
+        ).toMap().toMutableMap()
+        val regularTotal = normalized.entries
+            .filterNot {
+                it.key.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true) ||
+                    it.key.equals(TRANSFER_CATEGORY, ignoreCase = true)
+            }
+            .sumOf { it.value }
+        normalized[BudgetAllocationCalculator.RESERVE_CATEGORY] =
+            (100.0 - regularTotal).coerceIn(0.0, 100.0)
+        normalized[TRANSFER_CATEGORY] = 0.0
 
         return HistoricalPeriodCategoryPlan(
             targetStart = targetStart,
