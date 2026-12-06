@@ -2108,6 +2108,8 @@ private fun ThunBudgetApp() {
     var autoRedistributionEnabled by remember { mutableStateOf(false) }
     var redistributionLedger by remember { mutableStateOf(emptyList<AppliedBudgetRedistributionTransfer>()) }
     var manualAllocationSnapshot by remember { mutableStateOf(emptyList<BudgetCategory>()) }
+    var periodHistoryPlanGenerationInProgressFor by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var periodHistoryPlanGenerationFailedFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingCategory by remember { mutableStateOf<BudgetCategory?>(null) }
     var tab by remember { mutableIntStateOf(if ((context as? Activity)?.intent?.getBooleanExtra("open_recurring_payments", false) == true) 5 else 0) }
     var navigationOrder by remember { mutableStateOf(store.loadNavigationOrder()) }
@@ -2471,7 +2473,8 @@ private fun ThunBudgetApp() {
         budgetSettings: BudgetSettingsMutation? = null,
         preserveExactShares: Boolean = false,
         expenseCollectionOverride: List<Expense>? = null,
-        onSuccess: (CategoryWriteResult) -> Unit = {}
+        onSuccess: (CategoryWriteResult) -> Unit = {},
+        onFailure: (Throwable) -> Unit = {}
     ) {
         categories = updated
         val writeVersion = ++categoryWriteVersion
@@ -2553,6 +2556,7 @@ private fun ThunBudgetApp() {
                         error.message ?: "Не удалось сохранить категории.",
                         Toast.LENGTH_LONG
                     ).show()
+                    onFailure(error)
                 }
             }
         }
@@ -3199,6 +3203,82 @@ private fun ThunBudgetApp() {
                 input.copy(
                     plannedAmount = redistributionBasePlannedAmounts[input.name] ?: input.plannedAmount
                 )
+            }
+        )
+    }
+
+    LaunchedEffect(
+        screenDataReady,
+        autoAllocationEnabled,
+        periodStart,
+        periodEnd,
+        reportingPeriodCategoryPlans,
+        categories,
+        expenses,
+        manualAllocationSnapshot,
+        firstPeriodStartDay,
+        firstPeriodEndDay,
+        today
+    ) {
+        if (!screenDataReady || !autoAllocationEnabled) return@LaunchedEffect
+
+        val targetStart = runCatching { LocalDate.parse(periodStart) }.getOrNull()
+            ?: return@LaunchedEffect
+        val targetEnd = runCatching { LocalDate.parse(periodEnd) }.getOrNull()
+            ?: return@LaunchedEffect
+        val periodKey = periodStart to periodEnd
+
+        // Existing or manually edited snapshots always win. Completed historical
+        // periods are also left untouched; this feature creates plans only for
+        // the active or a future reporting period.
+        if (periodKey in reportingPeriodCategoryPlans) return@LaunchedEffect
+        if (targetEnd.isBefore(today)) return@LaunchedEffect
+        if (periodHistoryPlanGenerationInProgressFor == periodKey) return@LaunchedEffect
+        if (periodHistoryPlanGenerationFailedFor == periodKey) return@LaunchedEffect
+
+        val baseCategories = manualAllocationSnapshot.ifEmpty { categories }
+        val historicalExpenses = expenses.mapNotNull { expense ->
+            runCatching {
+                AllocationExpense(
+                    category = expense.category,
+                    amount = expense.amount,
+                    date = LocalDate.parse(expense.date)
+                )
+            }.getOrNull()
+        }
+        val suggestion = HistoricalPeriodCategoryPlanCalculator.calculate(
+            categories = baseCategories,
+            expenses = historicalExpenses,
+            targetStart = targetStart,
+            targetEnd = targetEnd,
+            firstStartDay = firstPeriodStartDay,
+            firstEndDay = firstPeriodEndDay,
+            asOf = today
+        ) ?: return@LaunchedEffect
+
+        val updatedCategories = baseCategories.map { category ->
+            category.copy(percent = suggestion.percentages[category.name] ?: category.percent)
+        }.toMutableList()
+        if (updatedCategories.none {
+                it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+            }
+        ) {
+            val reservePercent = suggestion.percentages[BudgetAllocationCalculator.RESERVE_CATEGORY] ?: 0.0
+            updatedCategories += BudgetCategory(BudgetAllocationCalculator.RESERVE_CATEGORY, reservePercent)
+        }
+
+        periodHistoryPlanGenerationInProgressFor = periodKey
+        launchCategoryWrite(
+            updated = updatedCategories,
+            manualAllocationBaseline = baseCategories,
+            preserveExactShares = true,
+            onSuccess = {
+                periodHistoryPlanGenerationInProgressFor = null
+                periodHistoryPlanGenerationFailedFor = null
+            },
+            onFailure = {
+                periodHistoryPlanGenerationInProgressFor = null
+                periodHistoryPlanGenerationFailedFor = periodKey
             }
         )
     }
@@ -4436,7 +4516,12 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Text("Учитывать сохранённые доли каждого периода", fontWeight = FontWeight.SemiBold)
+                                            Text("Рассчитывать доли по истории периодов", fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Для нового периода используются расходы в таких же прошлых периодах. Сохранённый план можно менять вручную.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                         Switch(checked = autoAllocationEnabled, onCheckedChange = { enabled ->
                                             if (enabled) {
@@ -4456,11 +4541,14 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                 val restored = manualAllocationSnapshot.map { it.copy() }
                                                 launchCategoryWrite(
                                                     updated = restored,
+                                                    currentPeriodStart = null,
+                                                    currentPeriodEnd = null,
                                                     budgetSettings = currentBudgetSettingsMutation(
                                                         analyticsAutoAllocation = false
                                                     ),
                                                     preserveExactShares = true,
                                                     onSuccess = {
+                                                        periodHistoryPlanGenerationFailedFor = null
                                                         showAdvice = false
                                                         persistUiExpanded(context, "analytics_advice", false)
                                                     }
