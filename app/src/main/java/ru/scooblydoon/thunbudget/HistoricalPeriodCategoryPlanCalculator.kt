@@ -66,7 +66,9 @@ internal object HistoricalPeriodCategoryPlanCalculator {
         targetEnd: LocalDate,
         firstStartDay: Int,
         firstEndDay: Int,
-        asOf: LocalDate
+        asOf: LocalDate,
+        periodIncomeByRange: Map<Pair<String, String>, Double> = emptyMap(),
+        fallbackPeriodIncome: Double = 0.0
     ): HistoricalPeriodCategoryPlan? {
         require(!targetEnd.isBefore(targetStart))
         require(firstStartDay in 1..31 && firstEndDay in firstStartDay..31)
@@ -130,37 +132,43 @@ internal object HistoricalPeriodCategoryPlanCalculator {
             category.name to (total / sortedPeriods.size.toDouble())
         }
 
+        val incomeByComparablePeriod = sortedPeriods.mapNotNull { period ->
+            val key = period.start.toString() to period.end.toString()
+            val recordedIncome = periodIncomeByRange[key]
+                ?.takeIf { it.isFinite() && it > 0.0 }
+            val income = recordedIncome ?: fallbackPeriodIncome.takeIf { it.isFinite() && it > 0.0 }
+                ?: return@mapNotNull null
+            period to income
+        }
+        val totalHistoricalIncome = incomeByComparablePeriod.sumOf { it.second }
+        if (totalHistoricalIncome <= 0.0) return null
+
         val categoriesWithAnyHistory = knownExpenses
             .mapTo(mutableSetOf()) { it.category.trim().lowercase(java.util.Locale.ROOT) }
         val categoriesWithHistoryNames = budgetCategories
             .filter { it.name.trim().lowercase(java.util.Locale.ROOT) in categoriesWithAnyHistory }
             .map { it.name }
             .toSet()
-        val historicalAverageTotal = averageSpendByCategory
-            .filterKeys { it in categoriesWithHistoryNames }
-            .values.sum()
 
-        if (historicalAverageTotal <= 0.0) return null
-
-        // New categories without any expense history keep their base percentages.
-        // The historically observed categories share the remaining percentage pool.
-        val noHistoryBaseTotal = budgetCategories
-            .filterNot { it.name in categoriesWithHistoryNames }
-            .sumOf { it.percent.coerceIn(0.0, 100.0) }
-        val noHistoryScale = if (noHistoryBaseTotal > 100.0) {
-            100.0 / noHistoryBaseTotal
-        } else {
-            1.0
+        // Historical categories are allocated as a share of the actual income
+        // in matching periods. New categories without history keep their base
+        // share, and the remaining percentage is left in the reserve.
+        val historicalSpendByCategory = budgetCategories.associate { category ->
+            val total = incomeByComparablePeriod.sumOf { (period, _) ->
+                knownExpenses.asSequence()
+                    .filter { it.category.equals(category.name, ignoreCase = true) }
+                    .filter { !it.date.isBefore(period.start) && !it.date.isAfter(period.end) }
+                    .sumOf { it.amount }
+            }
+            category.name to total
         }
-        val historicalSharePool = (100.0 - noHistoryBaseTotal.coerceAtMost(100.0))
-            .coerceIn(0.0, 100.0)
 
         val rawShares = budgetCategories.map { category ->
             val share = if (category.name in categoriesWithHistoryNames) {
-                val average = averageSpendByCategory[category.name] ?: 0.0
-                if (average > 0.0) average / historicalAverageTotal * historicalSharePool else 0.0
+                (historicalSpendByCategory[category.name] ?: 0.0) /
+                    totalHistoricalIncome * 100.0
             } else {
-                category.percent.coerceIn(0.0, 100.0) * noHistoryScale
+                category.percent.coerceIn(0.0, 100.0)
             }
             category.name to share
         }
