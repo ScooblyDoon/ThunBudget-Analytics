@@ -229,7 +229,7 @@ class BudgetRedistributionForecastTest {
         assertTrue("Current-period evidence should qualify after more than half the period elapsed", input.hasEvidence)
         assertEquals(789.0, input.actualToDate, 0.001)
         assertEquals(1_000.0, input.knownFutureExpenses, 0.001)
-        assertEquals(3_276.0 - 789.0 - 1_000.0, input.plannedAmount - input.actualToDate - input.knownFutureExpenses + 0.0, 0.001)
+        assertEquals(1_487.0, input.plannedAmount - input.actualToDate - input.knownFutureExpenses, 0.001)
         assertEquals(false, input.protectedFromRedistribution)
     }
 
