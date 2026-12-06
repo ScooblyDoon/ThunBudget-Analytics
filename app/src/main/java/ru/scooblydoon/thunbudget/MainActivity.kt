@@ -7865,6 +7865,64 @@ private fun CategoryAddDialog(
     )
 }
 @Composable
+private fun OverviewPeriodCategoryShareEditDialog(
+    categoryName: String,
+    initialPercent: Double,
+    periodStart: String,
+    periodEnd: String,
+    onDismiss: () -> Unit,
+    onSave: (Double) -> Unit
+) {
+    var percent by remember(categoryName, periodStart, periodEnd, initialPercent) {
+        mutableStateOf(initialPercent.toString())
+    }
+    val value = percent.replace(',', '.').toDoubleOrNull()
+    val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    val periodLabel = runCatching {
+        "${LocalDate.parse(periodStart).format(dateFormatter)} — ${LocalDate.parse(periodEnd).format(dateFormatter)}"
+    }.getOrDefault("$periodStart — $periodEnd")
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Изменить долю периода") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(categoryName, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Отчётный период: $periodLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = percent,
+                    onValueChange = { percent = it },
+                    label = { Text("Доля бюджета в выбранном периоде, %") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    colors = themedDialogOutlinedTextFieldColors()
+                )
+                Text(
+                    "Значение соответствует проценту на карточке обзора. Уже применённые переносы учитываются при сохранении.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (value != null) onSave(value) },
+                enabled = value != null && value in 0.0..100.0
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
 private fun CategoryEditDialog(category:BudgetCategory,onDismiss:()->Unit,onSave:(String,Double)->Unit) {
     var name by remember(category.name) { mutableStateOf(category.name) }
     var percent by remember(category.name) { mutableStateOf(category.percent.toString()) }
