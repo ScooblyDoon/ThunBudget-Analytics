@@ -527,7 +527,9 @@ internal class BudgetStore(
                 BudgetCategory(
                     o.getString("name"), o.getDouble("percent"),
                     if (o.has("protectedFromRedistribution") && !o.isNull("protectedFromRedistribution"))
-                        o.getBoolean("protectedFromRedistribution") else null
+                        o.getBoolean("protectedFromRedistribution") else null,
+                    priorityCategory = o.optBoolean("priorityCategory", false),
+                    minimumProtectedRemainingPercent = o.optDouble("minimumProtectedRemainingPercent", 20.0)
                 )
             }
         }.getOrDefault(emptyList())
@@ -597,7 +599,9 @@ internal class BudgetStore(
             BudgetCategory(
                 row.getString("name"), row.getDouble("percent"),
                 if (row.has("protectedFromRedistribution") && !row.isNull("protectedFromRedistribution"))
-                    row.getBoolean("protectedFromRedistribution") else null
+                    row.getBoolean("protectedFromRedistribution") else null,
+                priorityCategory = row.optBoolean("priorityCategory", false),
+                minimumProtectedRemainingPercent = row.optDouble("minimumProtectedRemainingPercent", 20.0)
             )
         }
     }.getOrNull()
@@ -606,6 +610,8 @@ internal class BudgetStore(
         items.forEach { item ->
             val row = JSONObject().put("name", item.name).put("percent", item.percent)
             item.protectedFromRedistribution?.let { row.put("protectedFromRedistribution", it) }
+            row.put("priorityCategory", item.priorityCategory)
+                .put("minimumProtectedRemainingPercent", item.minimumProtectedRemainingPercent)
             array.put(row)
         }
         check(prefs.edit().putString("analytics_manual_allocation_snapshot", array.toString()).commit())
@@ -703,7 +709,11 @@ internal class BudgetStore(
         val normalizedPairs = BudgetAllocationCalculator.withReserve(items.map { it.name to it.percent })
         val normalized = normalizedPairs.map { pair ->
             val source = items.firstOrNull { it.name.trim().equals(pair.first.trim(), ignoreCase = true) }
-            BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+            BudgetCategory(
+                pair.first, pair.second, source?.protectedFromRedistribution,
+                source?.priorityCategory ?: false,
+                source?.minimumProtectedRemainingPercent ?: 20.0
+            )
         }
         fun planShares(categories: List<BudgetCategory>) = categories
             .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
@@ -764,7 +774,11 @@ internal class BudgetStore(
                 val source = items.firstOrNull {
                     it.name.trim().equals(pair.first.trim(), ignoreCase = true)
                 }
-                BudgetCategory(pair.first, pair.second, source?.protectedFromRedistribution)
+                BudgetCategory(
+                pair.first, pair.second, source?.protectedFromRedistribution,
+                source?.priorityCategory ?: false,
+                source?.minimumProtectedRemainingPercent ?: 20.0
+            )
             }
         }
 
@@ -812,6 +826,8 @@ internal class BudgetStore(
                 require(category.name.isNotBlank() && category.percent.isFinite() && category.percent >= 0.0)
                 val row = JSONObject().put("name", category.name).put("percent", category.percent)
                 category.protectedFromRedistribution?.let { row.put("protectedFromRedistribution", it) }
+                row.put("priorityCategory", category.priorityCategory)
+                    .put("minimumProtectedRemainingPercent", category.minimumProtectedRemainingPercent)
                 array.put(row)
             }
             return array.toString()
@@ -962,6 +978,8 @@ internal class BudgetStore(
         items.forEach { item ->
             val row = JSONObject().put("name", item.name).put("percent", item.percent)
             item.protectedFromRedistribution?.let { row.put("protectedFromRedistribution", it) }
+            row.put("priorityCategory", item.priorityCategory)
+                .put("minimumProtectedRemainingPercent", item.minimumProtectedRemainingPercent)
             a.put(row)
         }
         check(prefs.edit().putString("categories", a.toString()).commit()) {
@@ -1442,6 +1460,8 @@ internal class BudgetStore(
             val defaults = JSONArray()
             loadCategories().forEach { defaults.put(JSONObject().put("name", it.name).put("percent", it.percent).apply {
                 it.protectedFromRedistribution?.let { protected -> put("protectedFromRedistribution", protected) }
+                put("priorityCategory", it.priorityCategory)
+                put("minimumProtectedRemainingPercent", it.minimumProtectedRemainingPercent)
             }) }
             data.put("categories", defaults.toString())
         }
@@ -1563,6 +1583,9 @@ internal class BudgetStore(
             if (row.has("protectedFromRedistribution") && !row.isNull("protectedFromRedistribution")) {
                 require(row.get("protectedFromRedistribution") is Boolean)
             }
+            if (row.has("priorityCategory")) require(row.get("priorityCategory") is Boolean)
+            val minimumRemaining = row.optDouble("minimumProtectedRemainingPercent", 20.0)
+            require(minimumRemaining.isFinite() && minimumRemaining in 0.0..95.0)
             categoryPercentTotal += percent
         }
         require(categoryPercentTotal <= 100.0)
@@ -5879,6 +5902,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         launchCategoryWrite(
             updated = newCats,
             renamedNames = renameMap,
+            manualAllocationBaseline = if (autoAllocationEnabled) newCats.map { it.copy() } else null,
             currentPeriodStart = start,
             currentPeriodEnd = end,
             budgetSettings = currentBudgetSettingsMutation(

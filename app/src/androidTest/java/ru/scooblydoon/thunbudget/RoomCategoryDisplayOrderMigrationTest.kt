@@ -18,6 +18,62 @@ class RoomCategoryDisplayOrderMigrationTest {
     )
 
     @Test
+    fun versionTwoDatabaseAddsPrioritySettingsWithoutChangingExistingAllocations() {
+        val databaseName = "room-category-priority-v2-to-v3.db"
+        helper.createDatabase(databaseName, 2).apply {
+            execSQL("""INSERT INTO categories (name, percent, protectedFromRedistribution, sortOrder)
+                       VALUES ('Продукты', 25.0, 0, 0)""")
+            execSQL("""INSERT INTO categories (name, percent, protectedFromRedistribution, sortOrder)
+                       VALUES ('Жильё и ЖКХ', 20.0, 1, 1)""")
+            execSQL("""INSERT INTO manual_category_allocations (categoryName, percent, protectedFromRedistribution, sortOrder)
+                       VALUES ('Продукты', 25.0, 0, 0)""")
+            execSQL("""INSERT INTO expenses (id, title, categoryName, amountMinorUnits, dateIso)
+                       VALUES (902, 'Старая операция', 'Продукты', 54321, '2026-11-18')""")
+            close()
+        }
+
+        val migrated = helper.runMigrationsAndValidate(
+            databaseName, 3, true, ThunBudgetDatabase.MIGRATION_2_3
+        )
+        try {
+            migrated.query(
+                """SELECT name, percent, protectedFromRedistribution, priorityCategory, minimumProtectedRemainingPercent
+                   FROM categories ORDER BY sortOrder"""
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals("Продукты", cursor.getString(0))
+                assertEquals(25.0, cursor.getDouble(1), 0.001)
+                assertEquals(0, cursor.getInt(2))
+                assertEquals(0, cursor.getInt(3))
+                assertEquals(20.0, cursor.getDouble(4), 0.001)
+                check(cursor.moveToNext())
+                assertEquals("Жильё и ЖКХ", cursor.getString(0))
+                assertEquals(20.0, cursor.getDouble(1), 0.001)
+                assertEquals(1, cursor.getInt(2))
+                assertEquals(0, cursor.getInt(3))
+                assertEquals(20.0, cursor.getDouble(4), 0.001)
+            }
+            migrated.query(
+                """SELECT categoryName, percent, priorityCategory, minimumProtectedRemainingPercent
+                   FROM manual_category_allocations"""
+            ).use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals("Продукты", cursor.getString(0))
+                assertEquals(25.0, cursor.getDouble(1), 0.001)
+                assertEquals(0, cursor.getInt(2))
+                assertEquals(20.0, cursor.getDouble(3), 0.001)
+            }
+            migrated.query("SELECT amountMinorUnits FROM expenses WHERE id = 902").use { cursor ->
+                check(cursor.moveToFirst())
+                assertEquals(54_321L, cursor.getLong(0))
+            }
+        } finally {
+            migrated.close()
+            InstrumentationRegistry.getInstrumentation().targetContext.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
     fun versionOneDatabaseGetsDeterministicCategoryOrderWithoutChangingFinancialValues() {
         val databaseName = "room-category-order-v1-to-v2.db"
         helper.createDatabase(databaseName, 1).apply {

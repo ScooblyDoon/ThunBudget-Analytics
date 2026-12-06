@@ -120,6 +120,30 @@ class RoomBudgetRepositoryMapperTest {
     }
 
     @Test
+    fun categoryPrioritySettingsSurviveRoomEntityRoundTrip() {
+        val categories = listOf(
+            BudgetCategory(
+                "Продукты", 25.0, null,
+                priorityCategory = true,
+                minimumProtectedRemainingPercent = 35.0
+            ),
+            BudgetCategory(
+                "ЖКХ", 15.0, true,
+                priorityCategory = false,
+                minimumProtectedRemainingPercent = 20.0
+            )
+        )
+        val categoryRows = RoomBudgetDomainMapper.toCategoryEntities(categories)
+        assertEquals(categories, RoomBudgetDomainMapper.toDomainCategories(categoryRows))
+
+        val manualRows = RoomBudgetDomainMapper.toManualAllocationEntities(categories)
+        assertEquals(
+            categories,
+            RoomBudgetDomainMapper.toDomainManualAllocations(manualRows, snapshotPresent = true)
+        )
+    }
+
+    @Test
     fun flexiblePeriodsPreserveTheirDefinitions() {
         val periods = listOf(
             FlexiblePeriodDefinition(

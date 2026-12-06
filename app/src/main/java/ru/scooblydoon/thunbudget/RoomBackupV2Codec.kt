@@ -208,6 +208,8 @@ internal object RoomBackupV2Codec {
         require(snapshot.categories.isNotEmpty()) { "В резервной копии отсутствуют категории." }
         snapshot.categories.forEach {
             require(it.name.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0)
+            require(it.minimumProtectedRemainingPercent.isFinite() &&
+                it.minimumProtectedRemainingPercent in 0.0..95.0)
         }
         require(snapshot.categories.sumOf { it.percent } <= 100.0000001) {
             "Сумма долей категорий в резервной копии превышает 100%."
@@ -267,6 +269,8 @@ internal object RoomBackupV2Codec {
         )
         snapshot.manualCategoryAllocations.forEach {
             require(it.categoryName.isNotBlank() && it.percent.isFinite() && it.percent in 0.0..100.0)
+            require(it.minimumProtectedRemainingPercent.isFinite() &&
+                it.minimumProtectedRemainingPercent in 0.0..95.0)
         }
         if (snapshot.budgetSettings?.manualCategoryAllocationSnapshotPresent == false) {
             require(snapshot.manualCategoryAllocations.isEmpty()) {
@@ -421,6 +425,8 @@ internal object RoomBackupV2Codec {
     private fun CategoryEntity.toJson() = JSONObject()
         .put("name", name).put("percent", percent)
         .put("protectedFromRedistribution", protectedFromRedistribution ?: JSONObject.NULL)
+        .put("priorityCategory", priorityCategory)
+        .put("minimumProtectedRemainingPercent", minimumProtectedRemainingPercent)
 
     private fun PeriodCategoryPlanEntity.toJson() = JSONObject()
         .put("periodStartIso", periodStartIso).put("periodEndIso", periodEndIso)
@@ -439,6 +445,8 @@ internal object RoomBackupV2Codec {
     private fun ManualCategoryAllocationEntity.toJson() = JSONObject()
         .put("categoryName", categoryName).put("percent", percent)
         .put("protectedFromRedistribution", protectedFromRedistribution ?: JSONObject.NULL)
+        .put("priorityCategory", priorityCategory)
+        .put("minimumProtectedRemainingPercent", minimumProtectedRemainingPercent)
 
     private fun BudgetRedistributionTransferEntity.toJson() = JSONObject()
         .put("id", id).put("periodStartIso", periodStartIso).put("periodEndIso", periodEndIso)
@@ -479,11 +487,23 @@ internal object RoomBackupV2Codec {
     }
 
     private fun decodeCategory(value: JSONObject): CategoryEntity {
-        requireKeys(value, setOf("name", "percent", "protectedFromRedistribution"), "категории")
+        val legacyKeys = setOf("name", "percent", "protectedFromRedistribution")
+        val extendedKeys = legacyKeys + setOf("priorityCategory", "minimumProtectedRemainingPercent")
+        val actualKeys = value.keys().asSequence().toSet()
+        require(actualKeys == legacyKeys || actualKeys == extendedKeys) {
+            "Структура категории не поддерживается или повреждена."
+        }
         val protected = value.get("protectedFromRedistribution")
         require(protected === JSONObject.NULL || protected is Boolean)
-        return CategoryEntity(string(value, "name"), double(value, "percent"),
-            if (protected === JSONObject.NULL) null else protected as Boolean)
+        val priority = if (value.has("priorityCategory")) boolean(value, "priorityCategory") else false
+        val minimum = if (value.has("minimumProtectedRemainingPercent"))
+            double(value, "minimumProtectedRemainingPercent") else 20.0
+        return CategoryEntity(
+            string(value, "name"), double(value, "percent"),
+            if (protected === JSONObject.NULL) null else protected as Boolean,
+            priorityCategory = priority,
+            minimumProtectedRemainingPercent = minimum
+        )
     }
 
     private fun decodePeriodCategoryPlan(value: JSONObject): PeriodCategoryPlanEntity {
@@ -512,11 +532,23 @@ internal object RoomBackupV2Codec {
     }
 
     private fun decodeManualCategoryAllocation(value: JSONObject): ManualCategoryAllocationEntity {
-        requireKeys(value, setOf("categoryName", "percent", "protectedFromRedistribution"), "ручной доли")
+        val legacyKeys = setOf("categoryName", "percent", "protectedFromRedistribution")
+        val extendedKeys = legacyKeys + setOf("priorityCategory", "minimumProtectedRemainingPercent")
+        val actualKeys = value.keys().asSequence().toSet()
+        require(actualKeys == legacyKeys || actualKeys == extendedKeys) {
+            "Структура ручной доли не поддерживается или повреждена."
+        }
         val protected = value.get("protectedFromRedistribution")
         require(protected === JSONObject.NULL || protected is Boolean)
-        return ManualCategoryAllocationEntity(string(value, "categoryName"), double(value, "percent"),
-            if (protected === JSONObject.NULL) null else protected as Boolean)
+        val priority = if (value.has("priorityCategory")) boolean(value, "priorityCategory") else false
+        val minimum = if (value.has("minimumProtectedRemainingPercent"))
+            double(value, "minimumProtectedRemainingPercent") else 20.0
+        return ManualCategoryAllocationEntity(
+            string(value, "categoryName"), double(value, "percent"),
+            if (protected === JSONObject.NULL) null else protected as Boolean,
+            priorityCategory = priority,
+            minimumProtectedRemainingPercent = minimum
+        )
     }
 
     private fun decodeBudgetRedistributionTransfer(value: JSONObject): BudgetRedistributionTransferEntity {

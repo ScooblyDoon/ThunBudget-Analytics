@@ -32,6 +32,35 @@ class RoomBackupV2CodecTest {
     }
 
     @Test
+    fun priorityCategoryMetadataIsIncludedInRoomBackupRoundTrip() {
+        val source = sampleSnapshot().copy(
+            categories = listOf(
+                CategoryEntity(
+                    "Продукты", 25.0, null,
+                    priorityCategory = true,
+                    minimumProtectedRemainingPercent = 35.0
+                ),
+                CategoryEntity(
+                    "Транспорт", 10.0, false,
+                    priorityCategory = false,
+                    minimumProtectedRemainingPercent = 20.0
+                )
+            ),
+            manualCategoryAllocations = listOf(
+                ManualCategoryAllocationEntity(
+                    "Продукты", 25.0, null,
+                    priorityCategory = true,
+                    minimumProtectedRemainingPercent = 35.0
+                )
+            )
+        )
+        val restored = RoomBudgetV2Codec.decode(RoomBudgetV2Codec.encode(source, emptyMap())).snapshot
+
+        assertEquals(source.categories, restored.categories)
+        assertEquals(source.manualCategoryAllocations, restored.manualCategoryAllocations)
+    }
+
+    @Test
     fun preservesLongMinorUnitValuesBeyondDoubleIntegerPrecision() {
         val largeAmount = 9_007_199_254_740_993L
         val source = sampleSnapshot().copy(
