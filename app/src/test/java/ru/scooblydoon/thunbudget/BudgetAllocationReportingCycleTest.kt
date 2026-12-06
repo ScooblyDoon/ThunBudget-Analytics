@@ -141,7 +141,7 @@ class BudgetAllocationReportingCycleTest {
     }
 
     @Test
-    fun housingAndUtilitiesAreNotUsedAsDonorsByDefault() {
+    fun housingAndUtilitiesCanDonateTheirUncommittedBalanceByDefault() {
         val result = BudgetAllocationCalculator.redistribute(
             categories = listOf(
                 "Транспорт" to 10.0,
@@ -155,8 +155,11 @@ class BudgetAllocationReportingCycleTest {
             safetyBufferPercent = 0.0
         )
 
-        assertTrue(result.transfers.isEmpty())
-        assertEquals(3000.0, result.totalUncovered, 0.001)
+        assertEquals(1, result.transfers.size)
+        assertEquals("Жильё и ЖКХ", result.transfers.single().fromCategory)
+        assertEquals("Транспорт", result.transfers.single().toCategory)
+        assertEquals(3000.0, result.totalTransferred, 0.001)
+        assertEquals(0.0, result.totalUncovered, 0.001)
     }
 
 
@@ -230,12 +233,16 @@ class BudgetAllocationReportingCycleTest {
     }
 
     @Test
-    fun essentialCategoryNamesDefaultToProtectedButFlexibleCategoriesDoNot() {
-        assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Жильё и ЖКХ"))
-        assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Аренда"))
+    fun onlyDebtInsuranceTaxAndSavingsNamesAreProtectedByDefault() {
+        assertFalse(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Жильё и ЖКХ"))
+        assertFalse(BudgetRedistributionProtectionDefaults.isProtectedByDefault("ЖКХ"))
+        assertFalse(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Аренда"))
+        assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Ипотека"))
         assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Кредит"))
+        assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Долги"))
         assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Страхование"))
         assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Налог"))
+        assertTrue(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Накопления"))
         assertFalse(BudgetRedistributionProtectionDefaults.isProtectedByDefault("Кафе и развлечения"))
     }
 
