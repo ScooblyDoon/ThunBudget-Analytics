@@ -53,6 +53,33 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
+    fun screenshotOverspendRemainsUncoveredWhenOnlyHousingIsProtectedAndPersonalBalanceIsTheGlobalBuffer() {
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 36_884.0,
+            listOf(
+                category("Продукты", 9_999.0, actual = 10_637.0),
+                category("Транспорт", 4_056.0, actual = 4_056.0),
+                category("Жильё и ЖКХ", 3_276.0, actual = 789.0, future = 1_000.0, protected = null),
+                category("Кафе и развлечения", 5_555.0, actual = 5_555.0),
+                category("Личные расходы", 2_877.0, actual = 2_139.0),
+                category("Здоровье", 3_990.0, actual = 3_989.0),
+                category("Непредвиденные расходы", 4_500.0, actual = 4_500.0),
+                category("Резервные средства", 2_631.0, actual = 3_000.0),
+                category("Накопления", 0.0, protected = false)
+            )
+        )
+
+        // 2% of 36,884 ₽ is 737.68 ₽. The only ordinary donor has 738 ₽ free,
+        // so only 0.32 ₽ remains transferable. Housing is protected by default.
+        assertEquals(0.32, proposal.totalTransferred, 0.001)
+        assertEquals("Личные расходы", proposal.transfers.single().fromCategory)
+        assertEquals("Продукты", proposal.transfers.single().toCategory)
+        assertEquals(637.68, proposal.uncoveredByCategory["Продукты"]!!, 0.001)
+        assertEquals(369.0, proposal.uncoveredByCategory["Резервные средства"]!!, 0.001)
+        assertEquals(1_006.68, proposal.totalUncovered, 0.001)
+    }
+
+    @Test
     fun priorityDonorKeepsItsConfiguredMinimumRemainingBudgetAfterGlobalBuffer() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 1_000.0,
