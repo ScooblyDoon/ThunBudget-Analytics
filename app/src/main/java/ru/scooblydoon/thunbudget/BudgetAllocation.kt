@@ -253,9 +253,13 @@ object BudgetAllocationCalculator {
 
 
 /**
- * Existing categories with predictable essential obligations are conservatively
- * protected when loading older backups that do not yet store a protection flag.
- * A stored user choice takes precedence in the category repository.
+ * Default protection is reserved for categories with fixed financial obligations
+ * that are not safely inferred from the ordinary category balance.
+ *
+ * Housing and utility categories are deliberately not protected by name:
+ * dated future expenses and unpaid recurring commitments are already deducted
+ * from donor availability, and any remaining balance can cover a real overspend.
+ * The user can still explicitly protect any category in its settings.
  */
 object BudgetRedistributionProtectionDefaults {
     fun isProtectedByDefault(categoryName: String): Boolean {
@@ -263,8 +267,7 @@ object BudgetRedistributionProtectionDefaults {
             .lowercase(java.util.Locale.ROOT)
             .replace('ё', 'е')
         val protectedTerms = listOf(
-            "жиль", "аренд", "коммун", "жкх", "ипотек", "кредит", "долг",
-            "страх", "налог", "накоп"
+            "ипотек", "кредит", "долг", "страх", "налог", "накоп"
         )
         return protectedTerms.any(normalized::contains)
     }
