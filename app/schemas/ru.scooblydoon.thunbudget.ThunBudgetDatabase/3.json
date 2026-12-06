@@ -1,0 +1,649 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "54eb272f28f07002e3f4fd8ef86532aa",
+    "entities": [
+      {
+        "tableName": "expenses",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `title` TEXT NOT NULL, `categoryName` TEXT NOT NULL, `amountMinorUnits` INTEGER NOT NULL, `dateIso` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "categoryName",
+            "columnName": "categoryName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountMinorUnits",
+            "columnName": "amountMinorUnits",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateIso",
+            "columnName": "dateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_expenses_dateIso",
+            "unique": false,
+            "columnNames": [
+              "dateIso"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_expenses_dateIso` ON `${TABLE_NAME}` (`dateIso`)"
+          },
+          {
+            "name": "index_expenses_categoryName",
+            "unique": false,
+            "columnNames": [
+              "categoryName"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_expenses_categoryName` ON `${TABLE_NAME}` (`categoryName`)"
+          }
+        ]
+      },
+      {
+        "tableName": "income_entries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `amountMinorUnits` INTEGER NOT NULL, `dateIso` TEXT NOT NULL, `periodStartIso` TEXT NOT NULL, `periodEndIso` TEXT NOT NULL, `isLegacyAggregate` INTEGER NOT NULL, `isCarryover` INTEGER NOT NULL, `isAdditional` INTEGER NOT NULL, `linkedExpenseId` INTEGER, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountMinorUnits",
+            "columnName": "amountMinorUnits",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dateIso",
+            "columnName": "dateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodStartIso",
+            "columnName": "periodStartIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodEndIso",
+            "columnName": "periodEndIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isLegacyAggregate",
+            "columnName": "isLegacyAggregate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isCarryover",
+            "columnName": "isCarryover",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isAdditional",
+            "columnName": "isAdditional",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "linkedExpenseId",
+            "columnName": "linkedExpenseId",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_income_entries_periodStartIso_periodEndIso",
+            "unique": false,
+            "columnNames": [
+              "periodStartIso",
+              "periodEndIso"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_income_entries_periodStartIso_periodEndIso` ON `${TABLE_NAME}` (`periodStartIso`, `periodEndIso`)"
+          },
+          {
+            "name": "index_income_entries_dateIso",
+            "unique": false,
+            "columnNames": [
+              "dateIso"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_income_entries_dateIso` ON `${TABLE_NAME}` (`dateIso`)"
+          },
+          {
+            "name": "index_income_entries_linkedExpenseId",
+            "unique": false,
+            "columnNames": [
+              "linkedExpenseId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_income_entries_linkedExpenseId` ON `${TABLE_NAME}` (`linkedExpenseId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "categories",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`name` TEXT NOT NULL, `percent` REAL NOT NULL, `protectedFromRedistribution` INTEGER, `priorityCategory` INTEGER NOT NULL DEFAULT 0, `minimumProtectedRemainingPercent` REAL NOT NULL DEFAULT 20.0, `sortOrder` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`name`))",
+        "fields": [
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "percent",
+            "columnName": "percent",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "protectedFromRedistribution",
+            "columnName": "protectedFromRedistribution",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "priorityCategory",
+            "columnName": "priorityCategory",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "minimumProtectedRemainingPercent",
+            "columnName": "minimumProtectedRemainingPercent",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "20.0"
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "name"
+          ]
+        }
+      },
+      {
+        "tableName": "period_category_plans",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`periodStartIso` TEXT NOT NULL, `periodEndIso` TEXT NOT NULL, `categoryName` TEXT NOT NULL, `percent` REAL NOT NULL, PRIMARY KEY(`periodStartIso`, `periodEndIso`, `categoryName`))",
+        "fields": [
+          {
+            "fieldPath": "periodStartIso",
+            "columnName": "periodStartIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodEndIso",
+            "columnName": "periodEndIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "categoryName",
+            "columnName": "categoryName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "percent",
+            "columnName": "percent",
+            "affinity": "REAL",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "periodStartIso",
+            "periodEndIso",
+            "categoryName"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_period_category_plans_categoryName",
+            "unique": false,
+            "columnNames": [
+              "categoryName"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_period_category_plans_categoryName` ON `${TABLE_NAME}` (`categoryName`)"
+          }
+        ]
+      },
+      {
+        "tableName": "recurring_payments",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `amountMinorUnits` INTEGER NOT NULL, `categoryName` TEXT NOT NULL, `dayOfMonth` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountMinorUnits",
+            "columnName": "amountMinorUnits",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "categoryName",
+            "columnName": "categoryName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dayOfMonth",
+            "columnName": "dayOfMonth",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "active",
+            "columnName": "active",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_recurring_payments_categoryName",
+            "unique": false,
+            "columnNames": [
+              "categoryName"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_recurring_payments_categoryName` ON `${TABLE_NAME}` (`categoryName`)"
+          }
+        ]
+      },
+      {
+        "tableName": "recurring_payment_completions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`paymentId` TEXT NOT NULL, `yearMonth` TEXT NOT NULL, PRIMARY KEY(`paymentId`, `yearMonth`), FOREIGN KEY(`paymentId`) REFERENCES `recurring_payments`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "paymentId",
+            "columnName": "paymentId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "yearMonth",
+            "columnName": "yearMonth",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "paymentId",
+            "yearMonth"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_recurring_payment_completions_paymentId",
+            "unique": false,
+            "columnNames": [
+              "paymentId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_recurring_payment_completions_paymentId` ON `${TABLE_NAME}` (`paymentId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "recurring_payments",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "paymentId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "flexible_periods",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `startDateIso` TEXT NOT NULL, `endDateIso` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startDateIso",
+            "columnName": "startDateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endDateIso",
+            "columnName": "endDateIso",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "manual_category_allocations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`categoryName` TEXT NOT NULL, `percent` REAL NOT NULL, `protectedFromRedistribution` INTEGER, `priorityCategory` INTEGER NOT NULL DEFAULT 0, `minimumProtectedRemainingPercent` REAL NOT NULL DEFAULT 20.0, `sortOrder` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`categoryName`))",
+        "fields": [
+          {
+            "fieldPath": "categoryName",
+            "columnName": "categoryName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "percent",
+            "columnName": "percent",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "protectedFromRedistribution",
+            "columnName": "protectedFromRedistribution",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "priorityCategory",
+            "columnName": "priorityCategory",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "minimumProtectedRemainingPercent",
+            "columnName": "minimumProtectedRemainingPercent",
+            "affinity": "REAL",
+            "notNull": true,
+            "defaultValue": "20.0"
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "categoryName"
+          ]
+        }
+      },
+      {
+        "tableName": "budget_redistribution_transfers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `periodStartIso` TEXT NOT NULL, `periodEndIso` TEXT NOT NULL, `fromCategoryName` TEXT NOT NULL, `toCategoryName` TEXT NOT NULL, `amountMinorUnits` INTEGER NOT NULL, `proposalFingerprint` TEXT NOT NULL, `appliedAtIso` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodStartIso",
+            "columnName": "periodStartIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodEndIso",
+            "columnName": "periodEndIso",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fromCategoryName",
+            "columnName": "fromCategoryName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "toCategoryName",
+            "columnName": "toCategoryName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "amountMinorUnits",
+            "columnName": "amountMinorUnits",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "proposalFingerprint",
+            "columnName": "proposalFingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "appliedAtIso",
+            "columnName": "appliedAtIso",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_budget_redistribution_transfers_periodStartIso_periodEndIso",
+            "unique": false,
+            "columnNames": [
+              "periodStartIso",
+              "periodEndIso"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_budget_redistribution_transfers_periodStartIso_periodEndIso` ON `${TABLE_NAME}` (`periodStartIso`, `periodEndIso`)"
+          },
+          {
+            "name": "index_budget_redistribution_transfers_proposalFingerprint",
+            "unique": false,
+            "columnNames": [
+              "proposalFingerprint"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_budget_redistribution_transfers_proposalFingerprint` ON `${TABLE_NAME}` (`proposalFingerprint`)"
+          }
+        ]
+      },
+      {
+        "tableName": "budget_settings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`settingsId` INTEGER NOT NULL, `baseIncomeMinorUnits` INTEGER, `savingsGoalPercent` REAL, `reportingFirstStartDay` INTEGER, `reportingFirstEndDay` INTEGER, `currentPeriodStartIso` TEXT, `currentPeriodEndIso` TEXT, `selectedReportingPeriod` INTEGER, `autoRedistributionEnabled` INTEGER, `analyticsAutoAllocationEnabled` INTEGER, `manualCategoryAllocationSnapshotPresent` INTEGER NOT NULL, PRIMARY KEY(`settingsId`))",
+        "fields": [
+          {
+            "fieldPath": "settingsId",
+            "columnName": "settingsId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "baseIncomeMinorUnits",
+            "columnName": "baseIncomeMinorUnits",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "savingsGoalPercent",
+            "columnName": "savingsGoalPercent",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "reportingFirstStartDay",
+            "columnName": "reportingFirstStartDay",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "reportingFirstEndDay",
+            "columnName": "reportingFirstEndDay",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "currentPeriodStartIso",
+            "columnName": "currentPeriodStartIso",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "currentPeriodEndIso",
+            "columnName": "currentPeriodEndIso",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "selectedReportingPeriod",
+            "columnName": "selectedReportingPeriod",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "autoRedistributionEnabled",
+            "columnName": "autoRedistributionEnabled",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "analyticsAutoAllocationEnabled",
+            "columnName": "analyticsAutoAllocationEnabled",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "manualCategoryAllocationSnapshotPresent",
+            "columnName": "manualCategoryAllocationSnapshotPresent",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "settingsId"
+          ]
+        }
+      },
+      {
+        "tableName": "legacy_migration_markers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`migrationKey` TEXT NOT NULL, `sourceFingerprint` TEXT NOT NULL, `completedAtEpochMillis` INTEGER NOT NULL, PRIMARY KEY(`migrationKey`))",
+        "fields": [
+          {
+            "fieldPath": "migrationKey",
+            "columnName": "migrationKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sourceFingerprint",
+            "columnName": "sourceFingerprint",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "completedAtEpochMillis",
+            "columnName": "completedAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "migrationKey"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '54eb272f28f07002e3f4fd8ef86532aa')"
+    ]
+  }
+}
