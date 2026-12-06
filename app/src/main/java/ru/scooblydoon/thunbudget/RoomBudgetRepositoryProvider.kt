@@ -206,11 +206,6 @@ internal class RoomBudgetRepositoryProvider(
             )
         }
         val persistedSnapshot = repository.readSnapshot()
-        if (!repository.isMigrationComplete()) {
-            throw RoomDatabaseIntegrityException(
-                "Room не содержит единственный подтверждённый маркер миграции."
-            )
-        }
         if (persistedSnapshot.budgetSettings == null) {
             throw RoomDatabaseIntegrityException(
                 "В Room отсутствуют обязательные настройки бюджета."
@@ -230,7 +225,7 @@ internal class RoomBudgetRepositoryProvider(
         }
 
         val snapshot = try {
-            repository.readDomainSnapshot()
+            repository.toDomainSnapshot(persistedSnapshot)
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             throw RoomDatabaseIntegrityException(

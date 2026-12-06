@@ -138,6 +138,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             val snapshot = repository.readSnapshot()
             val domain = repository.readDomainSnapshot()
+            assertEquals(domain, repository.toDomainSnapshot(snapshot))
 
             assertEquals(2, snapshot.expenses.size)
             assertEquals(30L, snapshot.expenses.single { it.id == 101L }.amountMinorUnits)

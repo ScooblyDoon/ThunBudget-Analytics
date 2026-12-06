@@ -94,8 +94,15 @@ internal class RoomBudgetRepository(
             marker.completedAtEpochMillis >= 0L
     }
 
-    suspend fun readDomainSnapshot(): RoomBudgetDomainSnapshot {
-        val snapshot = readSnapshot()
+    suspend fun readDomainSnapshot(): RoomBudgetDomainSnapshot =
+        toDomainSnapshot(readSnapshot())
+
+    /**
+     * Maps a previously loaded, internally consistent Room snapshot without
+     * issuing another set of DAO queries. Callers must pass a snapshot read
+     * from this repository; migration invariants are checked again here.
+     */
+    internal fun toDomainSnapshot(snapshot: RoomBudgetSnapshot): RoomBudgetDomainSnapshot {
         requireCompletedMigration(snapshot)
         return RoomBudgetDomainMapper.toDomain(snapshot)
     }
