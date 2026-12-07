@@ -154,18 +154,20 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
-    fun reserveIsUsedBeforeOrdinaryDonors() {
+    fun unallocatedBufferIsUsedBeforeOrdinaryDonorsAndManualReserveIsProtected() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 10_000.0,
             listOf(
                 category("Обычная категория", 3_000.0, actual = 500.0),
                 category("Транспорт", 100.0, actual = 1_000.0),
-                category("Резервные средства", 150.0, evidence = false)
+                category("Резервные средства", 150.0, evidence = false),
+                category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 500.0, evidence = false)
             )
         )
 
-        assertEquals("Резервные средства", proposal.transfers.first().fromCategory)
+        assertEquals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, proposal.transfers.first().fromCategory)
         assertTrue(proposal.transfers.any { it.fromCategory == "Обычная категория" })
+        assertTrue(proposal.transfers.none { it.fromCategory == BudgetAllocationCalculator.RESERVE_CATEGORY })
     }
 
     @Test
@@ -237,7 +239,7 @@ class BudgetRedistributionEngineTest {
             start, end, 1_000.0,
             listOf(
                 category("Транспорт", 100.0, actual = 600.0),
-                category("Резервные средства", 300.0, evidence = false)
+                category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 300.0, evidence = false)
             )
         )
 
@@ -266,7 +268,7 @@ class BudgetRedistributionEngineTest {
             start, end, 1_000.0,
             listOf(
                 category("Транспорт", 100.0, actual = 110.125),
-                category("Резервные средства", 50.0, evidence = false)
+                category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 50.0, evidence = false)
             )
         )
 
@@ -289,7 +291,7 @@ class BudgetRedistributionEngineTest {
     fun sameProposalFingerprintCannotBeAppliedTwice() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 1_000.0,
-            listOf(category("Транспорт", 100.0, actual = 300.0), category("Резервные средства", 500.0))
+            listOf(category("Транспорт", 100.0, actual = 300.0), category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 500.0, evidence = false))
         )
         val firstApplication = BudgetRedistributionCalculator.appendAppliedTransfers(
             proposal, emptyList(), "2026-11-27T12:00:00Z"
@@ -312,7 +314,7 @@ class BudgetRedistributionEngineTest {
             start, end, 1_000.0,
             listOf(
                 category("Транспорт", 100.0, actual = 300.0),
-                category("Резервные средства", 500.0)
+                category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 500.0, evidence = false)
             )
         )
         assertTrue(proposal.transfers.isNotEmpty())
@@ -336,7 +338,7 @@ class BudgetRedistributionEngineTest {
     fun appliedTransferFingerprintRemainsStableWhenAdjustedPlanIsRecalculated() {
         val baseInputs = listOf(
             category("Транспорт", 100.0, actual = 300.0),
-            category("Резервные средства", 500.0)
+            category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 500.0, evidence = false)
         )
         val first = BudgetRedistributionCalculator.calculate(start, end, 1_000.0, baseInputs)
         val ledger = BudgetRedistributionCalculator.appendAppliedTransfers(
@@ -498,24 +500,26 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
-    fun batchOverviewShareEditorKeepsReserveAsRemainderAndRemovesExistingTransfers() {
+    fun batchOverviewShareEditorPreservesManualReserveAndVirtualRemainder() {
         val result = BudgetRedistributionCalculator.planPercentsForEditedEffectiveShares(
             editedRegularShares = mapOf(
                 "Продукты" to 31.0,
-                "Транспорт" to 11.5
+                "Транспорт" to 11.5,
+                BudgetAllocationCalculator.RESERVE_CATEGORY to 4.0
             ),
             redistributionAdjustments = mapOf(
                 "Продукты" to 977.0,
                 "Транспорт" to -488.5,
-                BudgetAllocationCalculator.RESERVE_CATEGORY to -488.5
+                BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY to -488.5
             ),
             totalPeriodBudget = 97_700.0
         )
 
         assertEquals(30.0, result["Продукты"]!!, 0.001)
         assertEquals(12.0, result["Транспорт"]!!, 0.001)
-        assertEquals(58.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.001)
-        assertEquals(100.0, result.values.sum(), 0.001)
+        assertEquals(4.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.001)
+        assertEquals(46.0, result.values.sum(), 0.001)
+        assertEquals(54.0, BudgetAllocationCalculator.reservePercent(result.values.toList()), 0.001)
     }
 
     @Test
@@ -528,7 +532,7 @@ class BudgetRedistributionEngineTest {
             )
             throw AssertionError("Regular shares above 100% must be rejected.")
         } catch (_: IllegalArgumentException) {
-            // Expected: reserve is the automatic remainder and cannot become negative.
+            // Expected: explicitly assigned category shares cannot exceed 100%.
         }
     }
 

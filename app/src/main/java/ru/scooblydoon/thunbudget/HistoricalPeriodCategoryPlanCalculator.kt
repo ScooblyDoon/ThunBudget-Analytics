@@ -154,9 +154,9 @@ internal object HistoricalPeriodCategoryPlanCalculator {
             .map { it.name }
             .toSet()
 
-        // Historical categories are allocated as a share of the actual income
-        // in matching periods. New categories without history keep their base
-        // share, and the remaining percentage is left in the reserve.
+        // Ordinary categories are recalculated from same-slot spend. The
+        // manually assigned reserve stays unchanged; any remaining share
+        // remains outside all categories as the virtual unallocated buffer.
         val historicalSpendByCategory = budgetCategories.associate { category ->
             val total = incomeByComparablePeriod.sumOf { (period, _) ->
                 knownExpenses.asSequence()
@@ -176,17 +176,23 @@ internal object HistoricalPeriodCategoryPlanCalculator {
             }
             category.name to share
         }
-        val normalized = BudgetAllocationCalculator.withReserve(
-            rawShares + (TRANSFER_CATEGORY to 0.0)
-        ).toMap().toMutableMap()
-        val regularTotal = normalized.entries
-            .filterNot {
-                it.key.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true) ||
-                    it.key.equals(TRANSFER_CATEGORY, ignoreCase = true)
+        val manualReserve = categories.firstOrNull {
+            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }?.percent?.takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0
+        val availableForRegular = (100.0 - manualReserve).coerceAtLeast(0.0)
+        val requestedRegularTotal = rawShares.sumOf { it.second.coerceAtLeast(0.0) }
+        val regularScale = if (requestedRegularTotal > availableForRegular && requestedRegularTotal > 0.0) {
+            availableForRegular / requestedRegularTotal
+        } else 1.0
+        val normalized = rawShares.associateTo(linkedMapOf()) { (name, percent) ->
+            name to (percent.coerceAtLeast(0.0) * regularScale)
+        }
+        if (categories.any {
+                it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
             }
-            .sumOf { it.value }
-        normalized[BudgetAllocationCalculator.RESERVE_CATEGORY] =
-            (100.0 - regularTotal).coerceIn(0.0, 100.0)
+        ) {
+            normalized[BudgetAllocationCalculator.RESERVE_CATEGORY] = manualReserve
+        }
         normalized[TRANSFER_CATEGORY] = 0.0
 
         return HistoricalPeriodCategoryPlan(

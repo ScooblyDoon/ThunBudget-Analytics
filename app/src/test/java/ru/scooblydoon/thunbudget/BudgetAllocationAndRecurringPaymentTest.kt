@@ -116,7 +116,7 @@ class BudgetAllocationTest {
         val categories = listOf(
             "Цель" to 20.0,
             "Накопления" to 20.0,
-            BudgetAllocationCalculator.RESERVE_CATEGORY to 5.0,
+            BudgetAllocationCalculator.RESERVE_CATEGORY to 0.0,
             "Запас9" to 20.0,
             "Запас10" to 20.0,
             "Перерасход" to 15.0
@@ -134,7 +134,7 @@ class BudgetAllocationTest {
             10.0
         )
         assertTrue(result.transfers.isNotEmpty())
-        assertEquals(BudgetAllocationCalculator.RESERVE_CATEGORY, result.transfers.first().fromCategory)
+        assertEquals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, result.transfers.first().fromCategory)
         assertTrue(result.transfers.none { it.fromCategory == "Накопления" || it.fromCategory == "Запас9" })
     }
 
@@ -182,14 +182,17 @@ class BudgetAllocationTest {
         assertNull(BudgetAllocationCalculator.freePercent(0.0, 0.0))
     }
 
-    @Test fun reserveAppearsOnlyWhenThereIsAnUnallocatedRemainder() {
+    @Test fun unallocatedRemainderIsVirtualAndNotPersistedAsReserve() {
         assertEquals(15.0, BudgetAllocationCalculator.reservePercent(listOf(40.0, 45.0)), 0.001)
         assertEquals(0.0, BudgetAllocationCalculator.reservePercent(listOf(40.0, 60.0)), 0.001)
         assertEquals(1, BudgetAllocationCalculator.withReserve(listOf("Еда" to 100.0)).size)
-        assertEquals(2, BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0)).size)
+        assertEquals(1, BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0)).size)
+        assertEquals(15.0, BudgetAllocationCalculator.reservePercent(
+            BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0)).map { it.second }
+        ), 0.001)
     }
 
-    @Test fun existingReserveIsReplacedByOneAutomaticRemainderAndNeverAddedTwice() {
+    @Test fun manualReserveIsPreservedSeparatelyFromUnallocatedBuffer() {
         val result = BudgetAllocationCalculator.withReserve(
             listOf(
                 "Продукты" to 31.0,
@@ -204,14 +207,15 @@ class BudgetAllocationTest {
         assertEquals(1, result.count {
             it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
         })
-        assertEquals(100.0, result.filterNot {
+        assertEquals(65.6, result.filterNot {
             it.first.equals("Перенос средств", ignoreCase = true)
         }.sumOf { it.second }, 0.001)
-        assertEquals(
-            100.0 - (31.0 + 11.5 + 5.0 + 12.2),
-            result.single { it.first == BudgetAllocationCalculator.RESERVE_CATEGORY }.second,
-            0.001
-        )
+        assertEquals(5.9, result.single {
+            it.first == BudgetAllocationCalculator.RESERVE_CATEGORY
+        }.second, 0.001)
+        assertEquals(34.4, BudgetAllocationCalculator.reservePercent(
+            result.filterNot { it.first.equals("Перенос средств", ignoreCase = true) }.map { it.second }
+        ), 0.001)
     }
 
     @Test fun overAllocatedCategorySharesAreNormalizedWithoutIncreasingTheIncomeBase() {
@@ -229,10 +233,9 @@ class BudgetAllocationTest {
             listOf("Продукты" to 90.0, "Перенос средств" to 10.0)
         ).toMap()
 
-        assertEquals(100.0, normalized.values.sum(), 0.001)
         assertEquals(90.0, normalized["Продукты"]!!, 0.001)
-        assertEquals(10.0, normalized["Резервные средства"]!!, 0.001)
         assertEquals(0.0, normalized["Перенос средств"]!!, 0.001)
+        assertEquals(10.0, BudgetAllocationCalculator.reservePercent(normalized.values.toList()), 0.001)
     }
 }
 

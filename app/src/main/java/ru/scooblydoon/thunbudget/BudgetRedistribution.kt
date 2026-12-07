@@ -79,8 +79,8 @@ object BudgetRedistributionCalculator {
     /**
      * Expected overspending uses the central forecast. Donor availability uses
      * the conservative upper forecast and reserves one global 2% buffer across
-     * the combined ordinary-donor pool. Reserve money is considered first and
-     * does not consume that ordinary-donor buffer.
+     * ordinary donors. The virtual unallocated pool is considered first.
+     * A separately assigned manual reserve is protected from automatic use.
      */
     fun calculate(
         periodStart: LocalDate,
@@ -129,12 +129,11 @@ object BudgetRedistributionCalculator {
         }
 
         val deficits = categories.mapNotNull { input ->
-            // Reserve is a preferred donor when it has free money, but can also
-            // receive compensation when its own recorded/committed expenses exceed plan.
+            // The virtual pool has no transactions and cannot be a deficit recipient.
             val planned = budgets.getValue(input.name)
             val projected = projectedSpend.getValue(input.name)
             val deficit = (projected - planned).coerceAtLeast(0L)
-            if (deficit <= EPSILON_CENTS) null else {
+            if (isUnallocatedBuffer(input.name) || deficit <= EPSILON_CENTS) null else {
                 BudgetRedistributionDeficit(
                     category = input.name,
                     actualSpend = input.actualToDate,
@@ -152,11 +151,14 @@ object BudgetRedistributionCalculator {
             emptyList()
         } else {
             categories.mapNotNull { input ->
-                val reserve = isReserve(input.name)
+                val reserve = isUnallocatedBuffer(input.name)
+                val manualReserve = normalized(input.name) ==
+                    normalized(BudgetAllocationCalculator.RESERVE_CATEGORY)
                 val alwaysProtectedSavings = normalized(input.name).contains("накоп")
                 val protectedByDefault = BudgetRedistributionProtectionDefaults
                     .isProtectedByDefault(input.name)
-                val protected = (input.protectedFromRedistribution ?: protectedByDefault) ||
+                val protected = manualReserve ||
+                    (input.protectedFromRedistribution ?: protectedByDefault) ||
                     alwaysProtectedSavings
                 val planned = budgets.getValue(input.name)
                 val spent = conservativeSpend.getValue(input.name)
@@ -275,6 +277,11 @@ object BudgetRedistributionCalculator {
      * selected period plan. The reserve is always the remainder to 100%;
      * redistribution offsets are removed before the plan is persisted.
      */
+    /**
+     * Converts visible, explicitly assigned category shares back to the stored
+     * period plan. The manual reserve is an editable assigned category; the
+     * leftover percentage remains the virtual unallocated buffer.
+     */
     fun planPercentsForEditedEffectiveShares(
         editedRegularShares: Map<String, Double>,
         redistributionAdjustments: Map<String, Double>,
@@ -284,38 +291,21 @@ object BudgetRedistributionCalculator {
         require(totalPeriodBudget.isFinite() && totalPeriodBudget >= 0.0)
         require(reserveCategoryName.isNotBlank())
         require(editedRegularShares.keys.none {
-            it.equals(reserveCategoryName, ignoreCase = true) ||
-                it.equals("Перенос средств", ignoreCase = true)
+            it.equals("Перенос средств", ignoreCase = true) ||
+                it.equals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true)
         }) {
-            "Резерв и технический перенос не редактируются как обычные категории."
+            "Технический перенос и виртуальный буфер нельзя сохранять как категории."
         }
         require(editedRegularShares.keys.all { it.isNotBlank() })
         require(editedRegularShares.values.all { it.isFinite() && it in 0.0..100.0 }) {
             "Каждая доля должна находиться в диапазоне 0–100%."
         }
-        val regularTotal = editedRegularShares.values.sum()
-        require(regularTotal <= 100.000001) {
-            "Сумма обычных категорий не может превышать 100%."
+        val visibleAssignedTotal = editedRegularShares.values.sum()
+        require(visibleAssignedTotal <= 100.000001) {
+            "Сумма распределённых долей не может превышать 100%."
         }
 
-        val effectiveShares = linkedMapOf<String, Double>()
-        editedRegularShares.forEach { (name, percent) -> effectiveShares[name] = percent }
-        effectiveShares[reserveCategoryName] = (100.0 - regularTotal).coerceAtLeast(0.0)
-
-        /*
-         * An edit can set a recipient's visible share below a transfer that has
-         * already been applied in this period. Reversing that transfer literally
-         * would make the stored base percentage negative; clamping only that one
-         * value to zero makes the other base percentages add up to more than 100%
-         * and Room correctly rejects the write.
-         *
-         * Keep every base category large enough that its already-adjusted budget
-         * cannot become negative. If those minimums leave less room than the
-         * requested shares, proportionally scale only the discretionary part of
-         * the base plan. The transfer ledger remains untouched, all base shares
-         * add up to exactly 100%, and the adjusted plan remains non-negative.
-         */
-        val adjustmentPercents = effectiveShares.mapValues { (name, _) ->
+        val adjustmentPercents = editedRegularShares.mapValues { (name, _) ->
             val adjustment = redistributionAdjustments[name] ?: 0.0
             require(adjustment.isFinite()) {
                 "Перераспределение категории содержит некорректную сумму."
@@ -325,16 +315,21 @@ object BudgetRedistributionCalculator {
         val minimumBasePercents = adjustmentPercents.mapValues { (_, adjustmentPercent) ->
             (-adjustmentPercent).coerceAtLeast(0.0)
         }
-        val requestedBasePercents = effectiveShares.mapValues { (name, percent) ->
-            maxOf(
-                minimumBasePercents[name] ?: 0.0,
-                percent - (adjustmentPercents[name] ?: 0.0)
-            )
+        val requestedBasePercents = editedRegularShares.mapValues { (name, percent) ->
+            maxOf(minimumBasePercents[name] ?: 0.0, percent - (adjustmentPercents[name] ?: 0.0))
         }
         val minimumTotal = minimumBasePercents.values.sum()
         require(minimumTotal.isFinite() && minimumTotal <= 100.000001) {
             "Уже выполненные перераспределения превышают доступные 100% бюджета."
         }
+
+        // If the virtual buffer funded an overspend, the sum of real-category
+        // ledger adjustments is positive. Reversing it restores the initial
+        // assigned sum without filling the residual buffer into a real category.
+        val realAdjustmentTotal = adjustmentPercents.values.sum()
+        val minTotal = minimumTotal.coerceAtMost(100.0)
+        val targetAssignedTotal = (visibleAssignedTotal - realAdjustmentTotal)
+            .coerceIn(minTotal, 100.0)
         val discretionaryByName = requestedBasePercents.mapValues { (name, value) ->
             (value - (minimumBasePercents[name] ?: 0.0)).coerceAtLeast(0.0)
         }
@@ -342,24 +337,18 @@ object BudgetRedistributionCalculator {
         require(discretionaryTotal.isFinite()) {
             "Не удалось рассчитать остаток долей после перераспределения."
         }
-        val targetDiscretionary = (100.0 - minimumTotal).coerceAtLeast(0.0)
+        val targetDiscretionary = (targetAssignedTotal - minTotal).coerceAtLeast(0.0)
         val discretionaryScale = if (discretionaryTotal > 0.0) {
             minOf(1.0, targetDiscretionary / discretionaryTotal)
-        } else {
-            0.0
-        }
-        val result = effectiveShares.keys.associateWithTo(linkedMapOf()) { name ->
+        } else 0.0
+        val result = editedRegularShares.keys.associateWithTo(linkedMapOf()) { name ->
             (minimumBasePercents[name] ?: 0.0) +
                 (discretionaryByName[name] ?: 0.0) * discretionaryScale
         }
-        // If a legacy/deleted category left an unmatched ledger offset, keep
-        // the unallocated remainder in the automatic reserve, never in a donor.
-        val correction = 100.0 - result.values.sum()
-        result[reserveCategoryName] = (result[reserveCategoryName] ?: 0.0) + correction
         require(result.values.all { it.isFinite() && it >= -0.000001 } &&
-            kotlin.math.abs(result.values.sum() - 100.0) <= 0.0001
+            result.values.sum() <= 100.0001
         ) {
-            "Не удалось привести доли категорий к 100%."
+            "Не удалось сохранить доли категорий в пределах 100%."
         }
         return result.mapValues { (_, percent) -> percent.coerceAtLeast(0.0) }
     }
@@ -502,9 +491,8 @@ object BudgetRedistributionCalculator {
     private fun normalized(value: String): String =
         value.trim().lowercase(Locale.ROOT).replace('ё', 'е')
 
-    private fun isReserve(name: String): Boolean =
-        normalized(name) == normalized(BudgetAllocationCalculator.RESERVE_CATEGORY) ||
-            normalized(name) == normalized("Непредвиденные расходы")
+    private fun isUnallocatedBuffer(name: String): Boolean =
+        normalized(name) == normalized(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY)
 
     private fun donorTier(freePercent: Double): Int = when {
         freePercent >= 20.0 -> 3

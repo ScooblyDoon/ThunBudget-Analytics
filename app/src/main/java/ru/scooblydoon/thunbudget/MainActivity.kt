@@ -3195,9 +3195,17 @@ private fun ThunBudgetApp() {
     val redistributionPlannedAmounts = redistributionBasePlannedAmounts.mapValues { (name, baseAmount) ->
         (baseAmount + (selectedPeriodRedistributionAdjustments[name] ?: 0.0)).coerceAtLeast(0.0)
     }
+    val redistributionBaseUnallocatedAmount = (
+        redistributionPeriodBudget - redistributionBasePlannedAmounts.values.sum()
+    ).coerceAtLeast(0.0)
+    val redistributionUnallocatedAmount = (
+        redistributionBaseUnallocatedAmount +
+            (selectedPeriodRedistributionAdjustments[BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY] ?: 0.0)
+    ).coerceAtLeast(0.0)
     val currentBudgetRedistributionProposal = remember(
         selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionPeriodBudget,
-        categories, expenses, recurringPayments, redistributionForecast, redistributionPlannedAmounts, today
+        categories, expenses, recurringPayments, redistributionForecast, redistributionPlannedAmounts,
+        redistributionBaseUnallocatedAmount, redistributionUnallocatedAmount, today
     ) {
         val inputs = BudgetRedistributionForecastAssembler.buildInputs(
             periodStart = selectedOverviewPeriodStart,
@@ -3208,7 +3216,8 @@ private fun ThunBudgetApp() {
             recurringPayments = recurringPayments,
             forecasts = redistributionForecast.categories,
             plannedAmounts = redistributionPlannedAmounts,
-            includeStatisticalForecast = false
+            includeStatisticalForecast = false,
+            unallocatedBufferAmount = redistributionUnallocatedAmount
         )
         BudgetRedistributionCalculator.calculate(
             periodStart = selectedOverviewPeriodStart,
@@ -3220,7 +3229,10 @@ private fun ThunBudgetApp() {
             // the very same transfer proposal a second time.
             fingerprintCategories = inputs.map { input ->
                 input.copy(
-                    plannedAmount = redistributionBasePlannedAmounts[input.name] ?: input.plannedAmount
+                    plannedAmount = if (input.name.equals(
+                        BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true
+                    )) redistributionBaseUnallocatedAmount
+                    else redistributionBasePlannedAmounts[input.name] ?: input.plannedAmount
                 )
             }
         )
@@ -5864,9 +5876,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     }
     if (showOverviewSharePlanDialog) {
         OverviewPeriodCategorySharePlanDialog(
-            initialShares = overviewEffectiveCategoryShares.filterNot {
-                it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-            },
+            initialShares = overviewEffectiveCategoryShares,
             periodStart = periodStart,
             periodEnd = periodEnd,
             onDismiss = { showOverviewSharePlanDialog = false },
@@ -7471,20 +7481,6 @@ private fun SettingsDialog(
 
         val updatedCategories = cats.toMutableList()
         updatedCategories[index] = updatedCategories[index].copy(percent = parsed)
-        val reserveIndex = updatedCategories.indexOfFirst {
-            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-        }
-        if (reserveIndex >= 0 && reserveIndex != index) {
-            val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, category ->
-                category.percent.takeIf {
-                    itemIndex != reserveIndex &&
-                        !category.name.equals("Перенос средств", ignoreCase = true)
-                }
-            }.sum()
-            val reserveRemainder = (100.0 - regularTotal).coerceAtLeast(0.0)
-            updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = reserveRemainder)
-            updatedTexts[reserveIndex] = reserveRemainder.toString()
-        }
         cats = updatedCategories
         categoryPercentTexts = updatedTexts
     }
@@ -7532,7 +7528,9 @@ private fun SettingsDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = themedDialogOutlinedTextFieldColors()
                                 )
-                                val alwaysProtected = category.name.trim().lowercase(Locale.ROOT).contains("накоп")
+                                val alwaysProtected =
+                                    category.name.trim().lowercase(Locale.ROOT).contains("накоп") ||
+                                        reserveCategory
                                 val isProtected = category.protectedFromRedistribution
                                     ?: BudgetRedistributionProtectionDefaults.isProtectedByDefault(category.name)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -7580,9 +7578,8 @@ private fun SettingsDialog(
                                     OutlinedTextField(
                                         value = categoryPercentTexts.getOrNull(index).orEmpty(),
                                         onValueChange = { raw -> updateCategoryPercent(index, raw) },
-                                        readOnly = reserveCategory,
                                         label = {
-                                            Text(if (reserveCategory) "Доля резерва, % (остаток)" else "Доля, %")
+                                            Text(if (reserveCategory) "Ручной резерв, %" else "Доля, %")
                                         },
                                         modifier = Modifier.weight(1f),
                                         singleLine = true,
@@ -7593,20 +7590,6 @@ private fun SettingsDialog(
                                         TextButton(onClick = {
                                             val updatedCategories = cats.filterIndexed { idx, _ -> idx != index }.toMutableList()
                                             val updatedTexts = categoryPercentTexts.filterIndexed { idx, _ -> idx != index }.toMutableList()
-                                            val reserveIndex = updatedCategories.indexOfFirst {
-                                                it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-                                            }
-                                            if (reserveIndex >= 0) {
-                                                val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, item ->
-                                                    item.percent.takeIf {
-                                                        itemIndex != reserveIndex &&
-                                                            !item.name.equals("Перенос средств", ignoreCase = true)
-                                                    }
-                                                }.sum()
-                                                val remainder = (100.0 - regularTotal).coerceAtLeast(0.0)
-                                                updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = remainder)
-                                                updatedTexts[reserveIndex] = remainder.toString()
-                                            }
                                             cats = updatedCategories
                                             categoryPercentTexts = updatedTexts
                                             sourceNames = sourceNames.filterIndexed { idx, _ -> idx != index }
@@ -7615,7 +7598,7 @@ private fun SettingsDialog(
                                 }
                                 if (reserveCategory) {
                                     Text(
-                                        "Системная категория: её доля автоматически равна остатку обычных категорий до 100%. Она уже входит в общий бюджет и не создаёт отдельного расхода.",
+                                        "Ручной резерв — явно выделенная доля бюджета. Он защищён от автоматического перераспределения; нераспределённый буфер считается отдельно.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -7646,11 +7629,17 @@ private fun SettingsDialog(
                         },modifier=Modifier.fillMaxWidth()) { Text("Добавить категорию") } }
                         item {
                             val percentTotal = parsedCategoryPercents.sumOf { it ?: 0.0 }
+                            val unallocated = (100.0 - percentTotal).coerceAtLeast(0.0)
                             Text(
-                                "Сумма долей: " + percentTotal.toString() + "% (резерв — автоматически)",
+                                "Распределено по категориям: ${String.format(Locale("ru", "RU"), "%.1f", percentTotal)}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (percentTotal > 100.0) MaterialTheme.colorScheme.error
                                     else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.1f", unallocated)}%. Буфер доступен для автоматического покрытия превышений.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -8086,9 +8075,9 @@ private fun OverviewPeriodCategorySharePlanDialog(
     val allValuesValid = parsedValues.values.all { value ->
         value != null && value.isFinite() && value in 0.0..100.0
     }
-    val regularTotal = parsedValues.values.sumOf { it ?: 0.0 }
-    val reservePercent = (100.0 - regularTotal).coerceAtLeast(0.0)
-    val canSave = allValuesValid && regularTotal <= 100.000001
+    val assignedTotal = parsedValues.values.sumOf { it ?: 0.0 }
+    val unallocatedPercent = (100.0 - assignedTotal).coerceAtLeast(0.0)
+    val canSave = allValuesValid && assignedTotal <= 100.000001
     val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
     val periodLabel = runCatching {
         "${LocalDate.parse(periodStart).format(dateFormatter)} — ${LocalDate.parse(periodEnd).format(dateFormatter)}"
@@ -8108,7 +8097,7 @@ private fun OverviewPeriodCategorySharePlanDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "Измени проценты обычных категорий. Резерв автоматически заполнит остаток до 100%.",
+                    "Измени доли категорий, включая ручной резерв. Свободный остаток останется виртуальным буфером и не будет записан как категория.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -8136,29 +8125,18 @@ private fun OverviewPeriodCategorySharePlanDialog(
                     }
                 }
                 Divider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            BudgetAllocationCalculator.RESERVE_CATEGORY,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            "Автоматический остаток",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        "${String.format(Locale("ru", "RU"), "%.1f", reservePercent)}%",
-                        fontWeight = FontWeight.Bold,
-                        color = if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
-                }
                 Text(
-                    "Сумма долей: ${String.format(Locale("ru", "RU"), "%.1f", regularTotal + reservePercent)}% / 100%",
+                    "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.1f", unallocatedPercent)}%",
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+                Text(
+                    "Ручной резерв входит в распределённые категории и редактируется выше. Буфер не сохраняется как расходная категория.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Распределено: ${String.format(Locale("ru", "RU"), "%.1f", assignedTotal)}% / 100%",
                     fontWeight = FontWeight.SemiBold,
                     color = if (canSave) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                 )
@@ -8168,9 +8146,9 @@ private fun OverviewPeriodCategorySharePlanDialog(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
-                } else if (regularTotal > 100.000001) {
+                } else if (assignedTotal > 100.000001) {
                     Text(
-                        "Сумма обычных категорий превышает 100%. Уменьши одну или несколько долей.",
+                        "Сумма распределённых категорий превышает 100%. Уменьши одну или несколько долей.",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )

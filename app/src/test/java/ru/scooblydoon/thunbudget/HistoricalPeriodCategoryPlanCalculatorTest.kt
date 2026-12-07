@@ -105,7 +105,9 @@ class HistoricalPeriodCategoryPlanCalculatorTest {
 
         assertFalse(result.categoriesWithAnyHistory.contains("Ремонт"))
         assertEquals(10.0, result.percentages["Ремонт"]!!, 0.001)
-        assertEquals(100.0, result.percentages.values.sum(), 0.001)
+        assertEquals(70.0, result.percentages.values.sum(), 0.001)
+        assertEquals(10.0, result.percentages[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.001)
+        assertEquals(30.0, BudgetAllocationCalculator.reservePercent(result.percentages.values.toList()), 0.001)
     }
 
     @Test

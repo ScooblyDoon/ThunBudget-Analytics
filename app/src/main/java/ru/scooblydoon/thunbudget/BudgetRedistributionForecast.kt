@@ -85,7 +85,8 @@ object BudgetRedistributionForecastAssembler {
         recurringPayments: List<RecurringPayment>,
         forecasts: List<CategoryForecast>,
         plannedAmounts: Map<String, Double>,
-        includeStatisticalForecast: Boolean = true
+        includeStatisticalForecast: Boolean = true,
+        unallocatedBufferAmount: Double = 0.0
     ): List<RedistributionCategoryInput> {
         require(!periodEnd.isBefore(periodStart))
         val actualEnd = minOf(today, periodEnd)
@@ -155,7 +156,17 @@ object BudgetRedistributionForecastAssembler {
                     priorityCategory = category.priorityCategory,
                     minimumProtectedRemainingPercent = category.minimumProtectedRemainingPercent
                 )
-            }
+            } + RedistributionCategoryInput(
+                name = BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                plannedAmount = unallocatedBufferAmount.also {
+                    require(it.isFinite() && it >= 0.0) {
+                        "Нераспределённый бюджет должен быть конечной неотрицательной суммой."
+                    }
+                },
+                actualToDate = 0.0,
+                hasEvidence = false,
+                protectedFromRedistribution = false
+            )
     }
 
     private fun normalize(value: String): String =

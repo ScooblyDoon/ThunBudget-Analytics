@@ -1,13 +1,14 @@
 package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BudgetRedistributionEditedSharesTest {
 
     @Test
-    fun screenshotSharePlanKeepsTheAutomaticReserveAtEightPointFourPercent() {
+    fun screenshotSharePlanLeavesEightPointFourPercentInVirtualBuffer() {
         val editedShares = linkedMapOf(
             "Личные расходы" to 6.0,
             "Здоровье" to 10.8,
@@ -27,12 +28,13 @@ class BudgetRedistributionEditedSharesTest {
             totalPeriodBudget = 36_895.0
         )
 
-        assertEquals(8.4, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.0001)
-        assertEquals(100.0, result.values.sum(), 0.0001)
+        assertFalse(result.containsKey(BudgetAllocationCalculator.RESERVE_CATEGORY))
+        assertEquals(91.6, result.values.sum(), 0.0001)
+        assertEquals(8.4, BudgetAllocationCalculator.reservePercent(result.values.toList()), 0.0001)
     }
 
     @Test
-    fun fullyAllocatedPlanKeepsReserveAtZero() {
+    fun fullyAllocatedPlanHasNoUnallocatedBuffer() {
         val editedShares = linkedMapOf(
             "Личные расходы" to 14.4,
             "Здоровье" to 10.8,
@@ -52,8 +54,9 @@ class BudgetRedistributionEditedSharesTest {
             totalPeriodBudget = 36_895.0
         )
 
-        assertEquals(0.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.0001)
+        assertFalse(result.containsKey(BudgetAllocationCalculator.RESERVE_CATEGORY))
         assertEquals(100.0, result.values.sum(), 0.0001)
+        assertEquals(0.0, BudgetAllocationCalculator.reservePercent(result.values.toList()), 0.0001)
     }
 
     @Test
@@ -79,7 +82,7 @@ class BudgetRedistributionEditedSharesTest {
 
         assertEquals(0.0, result["Получатель"]!!, 0.0001)
         assertEquals(100.0, result["Донор"]!!, 0.0001)
-        assertEquals(0.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.0001)
+        assertEquals(0.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY] ?: 0.0, 0.0001)
         assertEquals(100.0, result.values.sum(), 0.0001)
 
         val effectiveAfterApplyingLedger = result.mapValues { (name, percent) ->
