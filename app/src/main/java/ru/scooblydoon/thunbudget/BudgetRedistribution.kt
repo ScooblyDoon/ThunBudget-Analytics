@@ -389,6 +389,59 @@ object BudgetRedistributionCalculator {
             .filterValues { it != 0.0 }
     }
 
+    /**
+     * Builds a one-off user-authorized transfer from the editable manual reserve.
+     * This deliberately bypasses automatic donor eligibility: the user chooses
+     * the destination and amount, while the UI must validate the available balance.
+     */
+    fun manualReserveTransferProposal(
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        destinationCategory: String,
+        amount: Double,
+        createdAt: String
+    ): BudgetRedistributionProposal {
+        require(!periodEnd.isBefore(periodStart)) { "Некорректные даты отчётного периода." }
+        val destination = destinationCategory.trim()
+        require(destination.isNotBlank()) { "Выбери категорию-получателя." }
+        require(!destination.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true) &&
+            !destination.equals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true) &&
+            !destination.equals("Перенос средств", ignoreCase = true)
+        ) { "Ручной резерв можно переводить только в обычную категорию." }
+        require(amount.isFinite() && amount > 0.0) { "Сумма перевода должна быть больше нуля." }
+        require(createdAt.isNotBlank()) { "Не указано время ручного перевода." }
+        val roundedAmount = toCents(amount) / 100.0
+        require(roundedAmount > 0.0) { "Сумма перевода меньше одной копейки." }
+        val canonical = listOf(
+            "manual-reserve-transfer",
+            periodStart.toString(),
+            periodEnd.toString(),
+            normalized(BudgetAllocationCalculator.RESERVE_CATEGORY),
+            normalized(destination),
+            decimal(roundedAmount),
+            createdAt
+        ).joinToString("|")
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(StandardCharsets.UTF_8))
+        val fingerprint = digest.joinToString("") { "%02x".format(Locale.ROOT, it) }
+        return BudgetRedistributionProposal(
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            fingerprint = fingerprint,
+            deficits = emptyList(),
+            transfers = listOf(
+                BudgetRedistributionTransfer(
+                    fromCategory = BudgetAllocationCalculator.RESERVE_CATEGORY,
+                    toCategory = destination,
+                    amount = roundedAmount,
+                    donorFreePercent = 0.0,
+                    availableBeforeTransfer = roundedAmount
+                )
+            ),
+            uncoveredByCategory = emptyMap()
+        )
+    }
+
     fun shouldApplyAutomatically(
         enabled: Boolean,
         proposal: BudgetRedistributionProposal,
