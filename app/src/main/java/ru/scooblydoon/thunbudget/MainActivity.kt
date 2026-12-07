@@ -6103,6 +6103,16 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             }
         )
     }
+    if (showManualReserveTransferDialog) {
+        ManualReserveTransferDialog(
+            categories = categories,
+            availableAmount = manualReserveAvailableAmount,
+            onDismiss = { showManualReserveTransferDialog = false },
+            onConfirm = { destination, amount ->
+                launchManualReserveTransfer(destination, amount)
+            }
+        )
+    }
     selectedCategory?.let { categoryName ->
         val cat=categories.firstOrNull { it.name==categoryName }
         var categorySort by remember(categoryName) { mutableStateOf("Дата") }
@@ -6130,6 +6140,23 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         style = MaterialTheme.typography.labelSmall,
                         color = if ((metrics.remainingPercent ?: 0.0) < 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (categoryName.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)) {
+                    Text(
+                        "Доступно для ручного перевода: ${money(manualReserveAvailableAmount)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            selectedCategory = null
+                            showManualReserveTransferDialog = true
+                        },
+                        enabled = manualReserveAvailableAmount > 0.0,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Перевести в категорию")
+                    }
                 }
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     var sortExpanded by remember { mutableStateOf(false) }
