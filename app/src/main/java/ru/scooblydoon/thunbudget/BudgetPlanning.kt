@@ -39,7 +39,6 @@ fun calculateDailyLimit(
 internal data class BudgetAvailabilitySummary(
     val remainingBudget: Double,
     val upcomingPaymentsAmount: Double,
-    val futurePlannedExpensesAmount: Double,
     val remainingAfterCommitments: Double,
     val amountPerDay: Double,
     val daysRemaining: Long
@@ -50,17 +49,15 @@ internal fun calculateBudgetAvailability(
     upcomingPaymentsAmount: Double,
     periodStart: LocalDate,
     periodEnd: LocalDate,
-    today: LocalDate,
-    futurePlannedExpensesAmount: Double = 0.0
+    today: LocalDate
 ): BudgetAvailabilitySummary {
     val safeUpcomingPayments = upcomingPaymentsAmount
         .takeIf { it.isFinite() }
         ?.coerceAtLeast(0.0) ?: 0.0
-    val safeFutureExpenses = futurePlannedExpensesAmount
-        .takeIf { it.isFinite() }
-        ?.coerceAtLeast(0.0) ?: 0.0
-    val remainingAfterCommitments =
-        remainingBudget - safeUpcomingPayments - safeFutureExpenses
+    // Recorded future-dated expenses are already part of remainingBudget,
+    // because ReportingPeriodBudgetSummaryCalculator includes every saved row.
+    // Only unpaid recurring templates must be deducted separately here.
+    val remainingAfterCommitments = remainingBudget - safeUpcomingPayments
     val dailyLimit = calculateDailyLimit(
         remainingBudget = remainingAfterCommitments,
         periodStart = periodStart,
@@ -70,7 +67,6 @@ internal fun calculateBudgetAvailability(
     return BudgetAvailabilitySummary(
         remainingBudget = remainingBudget,
         upcomingPaymentsAmount = safeUpcomingPayments,
-        futurePlannedExpensesAmount = safeFutureExpenses,
         remainingAfterCommitments = remainingAfterCommitments,
         amountPerDay = dailyLimit.amountPerDay,
         daysRemaining = dailyLimit.daysRemaining

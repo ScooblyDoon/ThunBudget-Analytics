@@ -822,7 +822,8 @@ internal class RoomBudgetRepository(
         paymentId: String,
         month: YearMonth,
         expenseId: Long,
-        today: LocalDate
+        today: LocalDate,
+        allowEarly: Boolean = false
     ): RoomRecurringPaymentConfirmationResult? = database.withTransaction {
         requireMigrationComplete()
         val template = database.recurringPaymentDao().getById(paymentId)
@@ -838,26 +839,40 @@ internal class RoomBudgetRepository(
             listOf(template),
             existingCompletions
         ).single()
-        if (!payment.canConfirm(month, today)) return@withTransaction null
+        val dueDate = payment.dueDate(month)
+        val canConfirmEarly = allowEarly &&
+            payment.active &&
+            !payment.isCompleted(month) &&
+            today.isBefore(dueDate)
+        if (!payment.canConfirm(month, today) && !canConfirmEarly) {
+            return@withTransaction null
+        }
 
-        val dueDate = payment.dueDate(month).toString()
+        val dueDateIso = dueDate.toString()
+        val cycleStartIso = payment.dueDate(month.minusMonths(1)).plusDays(1).toString()
+        val paymentAmountMinorUnits = Money.fromLegacyRubles(payment.amount).minorUnits
+        val existingExpenses = database.expenseDao().getAll()
+        val identicalExpense = existingExpenses
+            .filter { existing ->
+                existing.dateIso >= cycleStartIso &&
+                    existing.dateIso <= dueDateIso &&
+                    existing.title.equals(payment.title, ignoreCase = true) &&
+                    existing.categoryName.equals(payment.category, ignoreCase = true) &&
+                    existing.amountMinorUnits == paymentAmountMinorUnits
+            }
+            .maxByOrNull { it.dateIso }
+
+        val expenseDate = if (allowEarly && today.isBefore(dueDate)) today.toString() else dueDateIso
         val proposedExpense = Expense(
             id = expenseId,
             title = payment.title,
             category = payment.category,
             amount = payment.amount,
-            date = dueDate
+            date = expenseDate
         )
         val proposedExpenseRow = RoomBudgetDomainMapper.toExpenseEntities(
             listOf(proposedExpense)
         ).single()
-
-        val identicalExpense = database.expenseDao().getAll().firstOrNull { existing ->
-            existing.dateIso == proposedExpenseRow.dateIso &&
-                existing.title.equals(proposedExpenseRow.title, ignoreCase = true) &&
-                existing.categoryName.equals(proposedExpenseRow.categoryName, ignoreCase = true) &&
-                existing.amountMinorUnits == proposedExpenseRow.amountMinorUnits
-        }
 
         val createdExpense = if (identicalExpense == null) {
             check(database.expenseDao().getById(expenseId) == null) {

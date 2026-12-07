@@ -34,7 +34,7 @@ internal fun RecurringPaymentsScreen(
     onUpdate: (RecurringPayment) -> Unit,
     onToggle: (RecurringPayment) -> Unit,
     onDelete: (RecurringPayment) -> Unit,
-    onConfirm: (RecurringPayment, YearMonth) -> Unit
+    onConfirm: (RecurringPayment, YearMonth, Boolean) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val uiPrefs = remember(context) {
@@ -158,7 +158,7 @@ internal fun RecurringPaymentsScreen(
                                         Text(recurringPaymentMoney(payment.amount), fontWeight = FontWeight.Bold)
                                     }
                                     Button(
-                                        onClick = { onConfirm(payment, currentMonth) },
+                                        onClick = { onConfirm(payment, currentMonth, false) },
                                         modifier = Modifier.fillMaxWidth()
                                     ) { Text("Подтвердить оплату и внести в расходы") }
                                 }
@@ -276,7 +276,12 @@ internal fun RecurringPaymentsScreen(
                     selectedPaymentId = null
                 },
                 onConfirm = {
-                    onConfirm(selectedPayment, detailsMonth)
+                    onConfirm(selectedPayment, detailsMonth, false)
+                    selectedDate = null
+                    selectedPaymentId = null
+                },
+                onConfirmEarly = {
+                    onConfirm(selectedPayment, detailsMonth, true)
                     selectedDate = null
                     selectedPaymentId = null
                 }
@@ -432,7 +437,8 @@ private fun RecurringPaymentDetailsDialog(
     onEdit: () -> Unit,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
-    onConfirm: () -> Unit
+    onConfirm: () -> Unit,
+    onConfirmEarly: () -> Unit
 ) {
     val today = LocalDate.now()
     val dueDate = payment.dueDate(month)
@@ -466,6 +472,13 @@ private fun RecurringPaymentDetailsDialog(
                     Text("Категория: ${payment.category}", style = MaterialTheme.typography.bodyMedium)
                     Text("Периодичность: ежемесячно, ${payment.dayOfMonth}-е число", style = MaterialTheme.typography.bodyMedium)
                     Text("Статус: $status", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (payment.active && !payment.isCompleted(month) && dueDate.isAfter(today)) {
+                        Text(
+                            "Можно внести платёж заранее. Расход запишется сегодняшним числом, а удержание за этот месяц снимется.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 Row(
@@ -480,15 +493,19 @@ private fun RecurringPaymentDetailsDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onConfirm, enabled = canConfirm) {
-                Text(
-                    when {
-                        payment.isCompleted(month) -> "Оплачен"
-                        !payment.active -> "На паузе"
-                        dueDate.isAfter(today) -> "Ещё рано"
-                        else -> "Подтвердить"
-                    }
-                )
+            when {
+                payment.isCompleted(month) -> {
+                    Button(onClick = onCancel, enabled = false) { Text("Оплачен") }
+                }
+                !payment.active -> {
+                    Button(onClick = onCancel, enabled = false) { Text("На паузе") }
+                }
+                dueDate.isAfter(today) -> {
+                    Button(onClick = onConfirmEarly) { Text("Внести досрочно") }
+                }
+                else -> {
+                    Button(onClick = onConfirm, enabled = canConfirm) { Text("Подтвердить оплату") }
+                }
             }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Закрыть") } }

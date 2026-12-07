@@ -1021,25 +1021,29 @@ internal class BudgetStore(
         paymentId: String,
         month: YearMonth,
         expenseId: Long,
-        today: LocalDate
+        today: LocalDate,
+        allowEarly: Boolean = false
     ): RecurringPaymentWriteConfirmationResult? =
         synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
             requireCanonicalIncomeJournal()
             val currentPayments = loadRecurringPayments()
             val payment = currentPayments.firstOrNull { it.id == paymentId }
                 ?: return@synchronized null
-            if (!payment.canConfirm(month, today)) return@synchronized null
-
-            val dueDate = payment.dueDate(month).toString()
-            val currentExpenses = loadExpenses()
-            val expectedAmountMinorUnits = Money.fromLegacyRubles(payment.amount).minorUnits
-            val matchingExpense = currentExpenses.firstOrNull { expense ->
-                expense.date == dueDate &&
-                    expense.title.equals(payment.title, ignoreCase = true) &&
-                    expense.category.equals(payment.category, ignoreCase = true) &&
-                    runCatching { Money.fromLegacyRubles(expense.amount).minorUnits }
-                        .getOrNull() == expectedAmountMinorUnits
+            val dueDate = payment.dueDate(month)
+            val canConfirmEarly = allowEarly &&
+                payment.active &&
+                !payment.isCompleted(month) &&
+                today.isBefore(dueDate)
+            if (!payment.canConfirm(month, today) && !canConfirmEarly) {
+                return@synchronized null
             }
+
+            val currentExpenses = loadExpenses()
+            val matchingExpense = RecurringPaymentCalculator.matchingExpenseForOccurrence(
+                payment = payment,
+                month = month,
+                expenses = currentExpenses
+            )
             val createdExpense = if (matchingExpense == null) {
                 check(currentExpenses.none { it.id == expenseId }) {
                     "Идентификатор нового расхода уже используется."
@@ -1049,7 +1053,7 @@ internal class BudgetStore(
                     title = payment.title,
                     category = payment.category,
                     amount = payment.amount,
-                    date = dueDate
+                    date = if (allowEarly && today.isBefore(dueDate)) today.toString() else dueDate.toString()
                 )
             } else {
                 null
@@ -3126,19 +3130,12 @@ private fun ThunBudgetApp() {
     val reservedRecurringAmount = unpaidRecurringPayments
         .filter { !it.dueDate.isBefore(today) }
         .sumOf { it.payment.amount.coerceAtLeast(0.0) }
-    val futurePlannedExpensesAmount = RecurringPaymentCalculator.futureDatedExpensesAmount(
-        expenses = expenses,
-        periodStart = overviewPeriodStart,
-        periodEnd = overviewPeriodEnd,
-        today = today
-    )
     val budgetAvailability = calculateBudgetAvailability(
         remainingBudget = remaining,
         upcomingPaymentsAmount = reservedRecurringAmount,
         periodStart = overviewPeriodStart,
         periodEnd = overviewPeriodEnd,
-        today = today,
-        futurePlannedExpensesAmount = futurePlannedExpensesAmount
+        today = today
     )
     val dailyDaysRemaining = budgetAvailability.daysRemaining
     val dailySpendingLimit = budgetAvailability.amountPerDay
@@ -5228,7 +5225,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     onDelete = { payment ->
                         saveRecurringPaymentTemplates(recurringPayments.filterNot { it.id == payment.id })
                     },
-                    onConfirm = { payment, paymentMonth ->
+                    onConfirm = { payment, paymentMonth, allowEarly ->
                         screenDataScope.launch {
                             recurringPaymentWriteMutex.withLock {
                                 runCatching {
@@ -5236,7 +5233,8 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                         paymentId = payment.id,
                                         month = paymentMonth,
                                         expenseId = System.currentTimeMillis(),
-                                        today = LocalDate.now()
+                                        today = LocalDate.now(),
+                                        allowEarly = allowEarly
                                     )
                                 }.onSuccess { result ->
                                     if (result != null) {
@@ -5248,6 +5246,14 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             if (it.id == result.payment.id) result.payment else it
                                         }
                                         canUndo = actionUndoDataSource.hasUndo()
+                                        if (allowEarly) {
+                                            val message = if (result.createdExpense == null) {
+                                                "Ранее внесённый расход найден. Платёж отмечен оплаченным без повторного списания."
+                                            } else {
+                                                "Досрочная оплата внесена в расходы сегодняшним числом."
+                                            }
+                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                        }
                                         result.backupWarning?.let { warning ->
                                             Toast.makeText(
                                                 context,

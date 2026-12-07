@@ -24,7 +24,8 @@ internal interface RecurringPaymentWriteDataSource {
         paymentId: String,
         month: YearMonth,
         expenseId: Long,
-        today: LocalDate
+        today: LocalDate,
+        allowEarly: Boolean = false
     ): RecurringPaymentWriteConfirmationResult?
 }
 
@@ -42,9 +43,10 @@ internal class SharedPreferencesRecurringPaymentWriteDataSource(
         paymentId: String,
         month: YearMonth,
         expenseId: Long,
-        today: LocalDate
+        today: LocalDate,
+        allowEarly: Boolean
     ): RecurringPaymentWriteConfirmationResult? = withContext(Dispatchers.IO) {
-        store.confirmRecurringPaymentAtomically(paymentId, month, expenseId, today)
+        store.confirmRecurringPaymentAtomically(paymentId, month, expenseId, today, allowEarly)
     }
 }
 
@@ -65,7 +67,7 @@ internal class RoomRecurringPaymentWriteDataSource(
         today: LocalDate
     ): RecurringPaymentWriteConfirmationResult? =
         provider.withWriteRepository { repository ->
-            repository.confirmRecurringPayment(paymentId, month, expenseId, today)?.let { result ->
+            repository.confirmRecurringPayment(paymentId, month, expenseId, today, allowEarly)?.let { result ->
                 RecurringPaymentWriteConfirmationResult(
                     createdExpense = result.expense,
                     recordedExpense = result.recordedExpense,

@@ -44,24 +44,36 @@ internal data class UnpaidRecurringPayment(
  */
 internal object RecurringPaymentCalculator {
     /**
-     * Sums dated expenses that are planned later in the selected reporting
-     * period. Technical carryover rows are not consumption commitments.
+     * Finds an already-recorded occurrence for this monthly payment.
+     *
+     * A payment can be made before its nominal due date. Match only a full
+     * cycle (the day after the previous due date through this due date) and
+     * require exact title, category and kopeck amount so unrelated purchases
+     * cannot close a recurring obligation.
      */
-    fun futureDatedExpensesAmount(
-        expenses: List<Expense>,
-        periodStart: LocalDate,
-        periodEnd: LocalDate,
-        today: LocalDate
-    ): Double {
-        if (periodEnd.isBefore(periodStart)) return 0.0
+    fun matchingExpenseForOccurrence(
+        payment: RecurringPayment,
+        month: YearMonth,
+        expenses: List<Expense>
+    ): Expense? {
+        val dueDate = payment.dueDate(month)
+        val cycleStart = payment.dueDate(month.minusMonths(1)).plusDays(1)
+        val expectedAmountMinorUnits = runCatching {
+            Money.fromLegacyRubles(payment.amount).minorUnits
+        }.getOrNull() ?: return null
+
         return expenses.asSequence()
             .filter { expense ->
-                !expense.category.equals("Перенос средств", ignoreCase = true) &&
-                    expense.date > today.toString() &&
-                    expense.date >= periodStart.toString() &&
-                    expense.date <= periodEnd.toString()
+                val expenseDate = runCatching { LocalDate.parse(expense.date) }.getOrNull()
+                    ?: return@filter false
+                !expenseDate.isBefore(cycleStart) &&
+                    !expenseDate.isAfter(dueDate) &&
+                    expense.title.equals(payment.title, ignoreCase = true) &&
+                    expense.category.equals(payment.category, ignoreCase = true) &&
+                    runCatching { Money.fromLegacyRubles(expense.amount).minorUnits }
+                        .getOrNull() == expectedAmountMinorUnits
             }
-            .sumOf { it.amount.coerceAtLeast(0.0) }
+            .maxByOrNull { it.date }
     }
 
     fun unpaidInPeriod(
@@ -83,12 +95,11 @@ internal object RecurringPaymentCalculator {
                     val dueDate = payment.dueDate(month)
                     if (dueDate.isBefore(periodStart) || dueDate.isAfter(periodEnd)) return@forEach
 
-                    val alreadyRecorded = expenses.any { expense ->
-                        expense.date == dueDate.toString() &&
-                            expense.title.equals(payment.title, ignoreCase = true) &&
-                            expense.category.equals(payment.category, ignoreCase = true) &&
-                            kotlin.math.abs(expense.amount - payment.amount) < 0.01
-                    }
+                    val alreadyRecorded = matchingExpenseForOccurrence(
+                        payment = payment,
+                        month = month,
+                        expenses = expenses
+                    ) != null
                     if (!alreadyRecorded) {
                         result += UnpaidRecurringPayment(
                             payment = payment,
