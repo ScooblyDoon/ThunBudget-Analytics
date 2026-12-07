@@ -43,6 +43,27 @@ internal data class UnpaidRecurringPayment(
  * accounted for, so it is never reserved twice.
  */
 internal object RecurringPaymentCalculator {
+    /**
+     * Sums dated expenses that are planned later in the selected reporting
+     * period. Technical carryover rows are not consumption commitments.
+     */
+    fun futureDatedExpensesAmount(
+        expenses: List<Expense>,
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        today: LocalDate
+    ): Double {
+        if (periodEnd.isBefore(periodStart)) return 0.0
+        return expenses.asSequence()
+            .filter { expense ->
+                !expense.category.equals("Перенос средств", ignoreCase = true) &&
+                    expense.date > today.toString() &&
+                    expense.date >= periodStart.toString() &&
+                    expense.date <= periodEnd.toString()
+            }
+            .sumOf { it.amount.coerceAtLeast(0.0) }
+    }
+
     fun unpaidInPeriod(
         payments: List<RecurringPayment>,
         expenses: List<Expense>,
@@ -94,11 +115,15 @@ internal object RecurringPaymentCalculator {
         periodEnd: LocalDate,
         today: LocalDate
     ): Double {
-        if (category.isBlank() || periodEnd.isBefore(periodStart)) return 0.0
+        if (category.isBlank() ||
+            category.equals("Перенос средств", ignoreCase = true) ||
+            periodEnd.isBefore(periodStart)
+        ) return 0.0
 
         val enteredFutureExpenses = expenses.asSequence()
             .filter { expense ->
                 expense.category.equals(category, ignoreCase = true) &&
+                    !expense.category.equals("Перенос средств", ignoreCase = true) &&
                     expense.date > today.toString() &&
                     expense.date >= periodStart.toString() &&
                     expense.date <= periodEnd.toString()
