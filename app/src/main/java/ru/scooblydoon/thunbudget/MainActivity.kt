@@ -1981,6 +1981,9 @@ private fun ThunBudgetApp() {
     val expenseWriteDataSource = mainDataSources.expenses
     val expenseWriteMutex = financialWriteMutex
     var expenseWriteVersion by remember { mutableStateOf(0L) }
+    // Automatic redistribution must react only after an expense write has committed.
+    // The optimistic Compose list changes before persistence and must never trigger a transfer.
+    var successfulExpenseWriteRevision by remember { mutableStateOf(0L) }
     val incomeWriteDataSource = mainDataSources.income
     val incomeWriteMutex = financialWriteMutex
     var incomeWriteVersion by remember { mutableStateOf(0L) }
@@ -2762,6 +2765,7 @@ private fun ThunBudgetApp() {
                         incomeEntries = snapshot.incomeEntries
                         periodIncomes = snapshot.periodIncomes
                         canUndo = actionUndoDataSource.hasUndo()
+                        successfulExpenseWriteRevision += 1L
                     }
                     onSuccess()
                 }.onFailure { error ->
@@ -3432,7 +3436,8 @@ private fun ThunBudgetApp() {
         selectedOverviewPeriodEnd,
         redistributionPeriodBudget,
         categories,
-        expenses,
+        successfulExpenseWriteRevision,
+        redistributionLedger,
         recurringPayments,
         redistributionForecast.categories,
         today
