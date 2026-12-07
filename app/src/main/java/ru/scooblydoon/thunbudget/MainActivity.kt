@@ -7618,6 +7618,118 @@ private fun AddExpenseDialog(categories:List<BudgetCategory>,initialCategory:Str
 }
 
 @Composable
+private fun ManualReserveTransferDialog(
+    categories: List<BudgetCategory>,
+    availableAmount: Double,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Double) -> Unit
+) {
+    val targets = remember(categories) {
+        categories.filterNot { category ->
+            category.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true) ||
+                category.name.equals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true) ||
+                category.name.equals("Перенос средств", ignoreCase = true)
+        }
+    }
+    var selectedTarget by remember(targets) {
+        mutableStateOf(targets.firstOrNull()?.name.orEmpty())
+    }
+    var amountText by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+    val amount = amountText.replace(',', '.').toDoubleOrNull()
+    val canConfirm = targets.isNotEmpty() &&
+        selectedTarget.isNotBlank() &&
+        amount != null &&
+        amount.isFinite() &&
+        amount > 0.0 &&
+        amount <= availableAmount + 0.0001
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Перевод из ручного резерва") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Свободно в ручном резерве: " +
+                        String.format(Locale("ru", "RU"), "%,.2f ₽", availableAmount),
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (targets.isEmpty()) {
+                    Text("Нет доступных категорий для перевода.")
+                } else {
+                    ExposedDropdownMenuBox(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = selectedTarget,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Категория-получатель") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded)
+                            },
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            colors = themedDialogOutlinedTextFieldColors()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            targets.forEach { category ->
+                                DropdownMenuItem(
+                                    text = { Text(category.name) },
+                                    onClick = {
+                                        selectedTarget = category.name
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { char ->
+                            char.isDigit() || char == ',' || char == '.'
+                        } },
+                        label = { Text("Сумма перевода, ₽") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = themedDialogOutlinedTextFieldColors()
+                    )
+                    if (amount != null && amount > availableAmount + 0.0001) {
+                        Text(
+                            "Сумма превышает доступный остаток ручного резерва.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(
+                        "Изменятся только плановые лимиты категорий. Реальные доходы и расходы не создаются. Перевод можно отменить.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val value = amount
+                    if (canConfirm && value != null) onConfirm(selectedTarget, value)
+                },
+                enabled = canConfirm
+            ) {
+                Text("Перевести")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
 private fun SettingsDialog(
     income:Double,savings:Double,categories:List<BudgetCategory>,start:String,end:String,
     darkTheme:Boolean,
