@@ -255,13 +255,26 @@ object BudgetAllocationCalculator {
         }) {
             "«$UNALLOCATED_BUFFER_CATEGORY» — виртуальная системная сумма, её нельзя сохранять как обычную категорию."
         }
-        val withManualReserve = if (assigned.any {
-                it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
-            }) assigned else assigned + (RESERVE_CATEGORY to 0.0)
-        val total = withManualReserve.sumOf { it.second }
-        val normalized = if (total > 100.0) {
-            withManualReserve.map { (name, percent) -> name to (percent * 100.0 / total) }
-        } else withManualReserve
+        val manualReserve = assigned.firstOrNull {
+            it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
+        } ?: (RESERVE_CATEGORY to 0.0)
+        require(manualReserve.second <= 100.0) {
+            "Доля ручного резерва не может превышать 100%."
+        }
+        // The manual reserve is an explicit user choice. When regular shares
+        // exceed the remaining allocation, normalize only those regular shares;
+        // never silently rewrite the manually assigned reserve percentage.
+        val regularCategories = assigned.filterNot {
+            it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
+        }
+        val regularCapacity = (100.0 - manualReserve.second).coerceAtLeast(0.0)
+        val regularTotal = regularCategories.sumOf { it.second }
+        val normalizedRegular = if (regularTotal > regularCapacity && regularTotal > 0.0) {
+            regularCategories.map { (name, percent) ->
+                name to (percent * regularCapacity / regularTotal)
+            }
+        } else regularCategories
+        val normalized = normalizedRegular + manualReserve
         return if (categoryPercents.any { it.first.equals("Перенос средств", ignoreCase = true) }) {
             normalized + ("Перенос средств" to 0.0)
         } else normalized
