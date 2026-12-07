@@ -7651,6 +7651,7 @@ private fun AddExpenseDialog(categories:List<BudgetCategory>,initialCategory:Str
     },confirmButton={ Button(onClick={ val v=amount.replace(',','.').toDoubleOrNull(); if(title.isNotBlank() && v!=null && v>0 && parseUserDate(date)!=null) onSave(title,category,v,parseUserDate(date)!!.toString()) },enabled=title.isNotBlank() && (amount.replace(',','.').toDoubleOrNull() ?: 0.0)>0 && parseUserDate(date)!=null) { Text("Сохранить") } },dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualReserveTransferDialog(
     categories: List<BudgetCategory>,
