@@ -309,6 +309,60 @@ class BudgetRedistributionEngineTest {
 
 
     @Test
+    fun manualReserveTransferCreatesUndoableLedgerProposalToSelectedCategory() {
+        val proposal = BudgetRedistributionCalculator.manualReserveTransferProposal(
+            periodStart = start,
+            periodEnd = end,
+            destinationCategory = "Личные расходы",
+            amount = 125.505,
+            createdAt = "2026-12-07T18:00:00Z"
+        )
+
+        val transfer = proposal.transfers.single()
+        assertEquals(BudgetAllocationCalculator.RESERVE_CATEGORY, transfer.fromCategory)
+        assertEquals("Личные расходы", transfer.toCategory)
+        assertEquals(125.51, transfer.amount, 0.001)
+        assertEquals(64, proposal.fingerprint.length)
+
+        val ledger = BudgetRedistributionCalculator.appendAppliedTransfers(
+            proposal, emptyList(), "2026-12-07T18:00:00Z"
+        )
+        assertEquals(1, ledger.size)
+        assertEquals(BudgetAllocationCalculator.RESERVE_CATEGORY, ledger.single().fromCategory)
+        assertEquals("Личные расходы", ledger.single().toCategory)
+        assertEquals(125.51, ledger.single().amount, 0.001)
+
+        val secondAction = BudgetRedistributionCalculator.manualReserveTransferProposal(
+            periodStart = start,
+            periodEnd = end,
+            destinationCategory = "Личные расходы",
+            amount = 125.51,
+            createdAt = "2026-12-07T18:00:01Z"
+        )
+        assertTrue(secondAction.fingerprint != proposal.fingerprint)
+    }
+
+    @Test
+    fun manualReserveTransferCannotTargetSystemOrReserveCategories() {
+        listOf(
+            BudgetAllocationCalculator.RESERVE_CATEGORY,
+            BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+            "Перенос средств"
+        ).forEach { destination ->
+            val error = runCatching {
+                BudgetRedistributionCalculator.manualReserveTransferProposal(
+                    periodStart = start,
+                    periodEnd = end,
+                    destinationCategory = destination,
+                    amount = 100.0,
+                    createdAt = "2026-12-07T18:00:00Z"
+                )
+            }.exceptionOrNull()
+            assertTrue(error is IllegalArgumentException)
+        }
+    }
+
+    @Test
     fun automaticApplyRequiresEnabledSwitchAndAnUnappliedTransferProposal() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 1_000.0,
