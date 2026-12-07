@@ -57,48 +57,61 @@ class RecurringPaymentCalculatorTest {
 
 
     @Test
-    fun futureDatedExpenseTotalIncludesOnlyNonTransferExpensesInsideTheSelectedPeriod() {
-        val amount = RecurringPaymentCalculator.futureDatedExpensesAmount(
-            expenses = listOf(
-                Expense(1L, "Будущая покупка", "Жильё и ЖКХ", 1_000.0, "2026-12-08"),
-                Expense(2L, "Уже потрачено", "Жильё и ЖКХ", 400.0, "2026-12-07"),
-                Expense(3L, "Другой период", "Жильё и ЖКХ", 700.0, "2026-12-09"),
-                Expense(4L, "Перенос остатка", "Перенос средств", 2_000.0, "2026-12-08")
-            ),
-            periodStart = LocalDate.parse("2026-11-24"),
-            periodEnd = LocalDate.parse("2026-12-08"),
-            today = LocalDate.parse("2026-12-07")
+    fun manuallyRecordedExpenseBeforeDueDateClosesTheMatchingRecurringPayment() {
+        val today = LocalDate.parse("2026-12-07")
+        val payment = RecurringPayment(
+            id = "mobile-internet",
+            title = "Мобильный интернет",
+            amount = 1_000.0,
+            category = "Жильё и ЖКХ",
+            dayOfMonth = 8
+        )
+        val alreadyEnteredExpense = Expense(
+            20L,
+            "Мобильный интернет",
+            "Жильё и ЖКХ",
+            1_000.0,
+            "2026-12-07"
         )
 
-        assertEquals(1_000.0, amount, 0.001)
+        val unpaid = RecurringPaymentCalculator.unpaidInPeriod(
+            payments = listOf(payment),
+            expenses = listOf(alreadyEnteredExpense),
+            periodStart = LocalDate.parse("2026-11-24"),
+            periodEnd = LocalDate.parse("2026-12-08"),
+            today = today
+        )
+
+        assertTrue(unpaid.isEmpty())
     }
 
     @Test
-    fun futureDatedExpenseTotalDoesNotAddAnExactlyMatchedRecurringBillTwice() {
+    fun matchingEarlyPaymentRequiresTheSameTitleCategoryAndExactAmount() {
         val payment = RecurringPayment(
-            id = "internet", title = "Мобильный интернет", amount = 1_000.0,
-            category = "Жильё и ЖКХ", dayOfMonth = 8
+            id = "mobile-internet",
+            title = "Мобильный интернет",
+            amount = 1_000.0,
+            category = "Жильё и ЖКХ",
+            dayOfMonth = 8
         )
-        val matchingExpense = Expense(
-            20L, "Мобильный интернет", "Жильё и ЖКХ", 1_000.0, "2026-12-08"
+        val unrelatedExpense = Expense(
+            21L,
+            "Покупка в магазине",
+            "Жильё и ЖКХ",
+            1_000.0,
+            "2026-12-07"
         )
+
         val unpaid = RecurringPaymentCalculator.unpaidInPeriod(
             payments = listOf(payment),
-            expenses = listOf(matchingExpense),
+            expenses = listOf(unrelatedExpense),
             periodStart = LocalDate.parse("2026-11-24"),
             periodEnd = LocalDate.parse("2026-12-08"),
             today = LocalDate.parse("2026-12-07")
         )
-        val futureExpenses = RecurringPaymentCalculator.futureDatedExpensesAmount(
-            expenses = listOf(matchingExpense),
-            periodStart = LocalDate.parse("2026-11-24"),
-            periodEnd = LocalDate.parse("2026-12-08"),
-            today = LocalDate.parse("2026-12-07")
-        )
-        val total = futureExpenses + unpaid.sumOf { it.payment.amount }
 
-        assertTrue(unpaid.isEmpty())
-        assertEquals(1_000.0, total, 0.001)
+        assertEquals(1, unpaid.size)
+        assertEquals(payment.id, unpaid.single().payment.id)
     }
 
     @Test

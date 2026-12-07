@@ -1175,6 +1175,85 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun earlyRecurringPaymentReusesManualExpenseOrRecordsTodayWithoutDuplicates() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            val month = java.time.YearMonth.of(2026, 12)
+            val today = LocalDate.parse("2026-12-07")
+            val manualPayment = RecurringPayment(
+                id = "manual-mobile-internet",
+                title = "Мобильный интернет",
+                amount = 1_000.0,
+                category = "Жильё и ЖКХ",
+                dayOfMonth = 8
+            )
+            val newPayment = RecurringPayment(
+                id = "early-rent",
+                title = "Аренда",
+                amount = 12_000.0,
+                category = "Жильё и ЖКХ",
+                dayOfMonth = 25
+            )
+            val existingExpense = Expense(
+                3081L,
+                "Мобильный интернет",
+                "Жильё и ЖКХ",
+                1_000.0,
+                "2026-12-07"
+            )
+            repository.replaceRecurringPayments(listOf(manualPayment, newPayment))
+            repository.replaceExpenses(listOf(existingExpense))
+
+            val matched = repository.confirmRecurringPayment(
+                paymentId = manualPayment.id,
+                month = month,
+                expenseId = 3082L,
+                today = today,
+                allowEarly = true
+            )
+            assertNull(matched?.expense)
+            assertEquals(existingExpense, matched?.recordedExpense)
+            assertTrue(matched?.payment?.isCompleted(month) == true)
+            assertEquals(1, database.expenseDao().getAll().size)
+
+            val created = repository.confirmRecurringPayment(
+                paymentId = newPayment.id,
+                month = month,
+                expenseId = 3083L,
+                today = today,
+                allowEarly = true
+            )
+            assertEquals(
+                Expense(3083L, "Аренда", "Жильё и ЖКХ", 12_000.0, "2026-12-07"),
+                created?.expense
+            )
+            assertTrue(created?.payment?.isCompleted(month) == true)
+            assertEquals(2, database.expenseDao().getAll().size)
+
+            assertNull(
+                repository.confirmRecurringPayment(
+                    paymentId = newPayment.id,
+                    month = month,
+                    expenseId = 3084L,
+                    today = today,
+                    allowEarly = true
+                )
+            )
+            assertEquals(2, database.expenseDao().getAll().size)
+            assertEquals(2, database.recurringPaymentCompletionDao().getAll().size)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun recurringConfirmationReusesMatchingManualExpenseAndPreservesCompletionOnTemplateEdit() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(

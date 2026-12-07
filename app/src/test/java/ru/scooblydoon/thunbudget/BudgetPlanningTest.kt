@@ -85,18 +85,20 @@ class BudgetPlanningTest {
     }
 
     @Test
-    fun futureDatedExpensesAreAlsoReservedBeforeDailyAllowanceIsShown() {
+    fun alreadyRecordedFutureExpenseIsNotDeductedAgainFromRemainingBudget() {
+        // The headline summary has already subtracted this dated expense.
+        // Only a separate, still-unpaid recurring template is deducted here.
         val result = calculateBudgetAvailability(
-            remainingBudget = 3_000.0,
-            upcomingPaymentsAmount = 500.0,
+            remainingBudget = 2_500.0,
+            upcomingPaymentsAmount = 0.0,
             periodStart = LocalDate.parse("2026-12-07"),
             periodEnd = LocalDate.parse("2026-12-08"),
-            today = LocalDate.parse("2026-12-07"),
-            futurePlannedExpensesAmount = 500.0
+            today = LocalDate.parse("2026-12-07")
         )
 
-        assertEquals(2_000.0, result.remainingAfterCommitments, 0.001)
-        assertEquals(1_000.0, result.amountPerDay, 0.001)
+        assertEquals(2_500.0, result.remainingBudget, 0.001)
+        assertEquals(2_500.0, result.remainingAfterCommitments, 0.001)
+        assertEquals(1_250.0, result.amountPerDay, 0.001)
     }
 
 }

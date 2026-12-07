@@ -183,7 +183,7 @@ class BudgetWidgetSizingTest {
         assertEquals(8_003.0, summary.remaining, 0.001)
     }
 
-    @Test fun widgetSummaryUsesTheSameReportingSnapshotAndKeepsPendingPaymentsInformational() {
+    @Test fun widgetSummaryKeepsHeadlineBalanceAndSubtractsPendingPaymentsFromDailyAllowance() {
         val today = LocalDate.parse("2026-09-10")
         val snapshot = BudgetScreenDataSnapshot(
             expenses = listOf(
@@ -239,7 +239,7 @@ class BudgetWidgetSizingTest {
         assertEquals(16_000.0, summary.remaining, 0.001)
         assertEquals(5_000.0, summary.upcomingPaymentsAmount, 0.001)
         assertEquals(14L, summary.daysRemaining)
-        assertEquals(16_000.0 / 14.0, summary.dailyAvailableAmount, 0.001)
+        assertEquals(11_000.0 / 14.0, summary.dailyAvailableAmount, 0.001)
         assertEquals(20, summary.progressPercent)
         assertEquals(1, summary.categoryRisks.size)
         assertEquals("Продукты", summary.categoryRisks.single().name)
