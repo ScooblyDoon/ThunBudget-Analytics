@@ -2168,6 +2168,7 @@ private fun ThunBudgetApp() {
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showManualReserveTransferDialog by remember { mutableStateOf(false) }
     var hasAutomaticBackup by remember { mutableStateOf(false) }
     var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
     LaunchedEffect(showSettings, automaticBackupDataSource) {
@@ -3300,12 +3301,12 @@ private fun ThunBudgetApp() {
         redistributionBaseUnallocatedAmount +
             (selectedPeriodRedistributionAdjustments[BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY] ?: 0.0)
     ).coerceAtLeast(0.0)
-    val currentBudgetRedistributionProposal = remember(
-        selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionPeriodBudget,
-        categories, expenses, recurringPayments, redistributionForecast, redistributionPlannedAmounts,
-        redistributionBaseUnallocatedAmount, redistributionUnallocatedAmount, today
+    val currentRedistributionInputs = remember(
+        selectedOverviewPeriodStart, selectedOverviewPeriodEnd, today,
+        categories, expenses, recurringPayments, redistributionForecast.categories,
+        redistributionPlannedAmounts, redistributionUnallocatedAmount
     ) {
-        val inputs = BudgetRedistributionForecastAssembler.buildInputs(
+        BudgetRedistributionForecastAssembler.buildInputs(
             periodStart = selectedOverviewPeriodStart,
             periodEnd = selectedOverviewPeriodEnd,
             today = today,
@@ -3317,15 +3318,29 @@ private fun ThunBudgetApp() {
             includeStatisticalForecast = false,
             unallocatedBufferAmount = redistributionUnallocatedAmount
         )
+    }
+    val manualReserveAvailableAmount = currentRedistributionInputs
+        .firstOrNull {
+            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }?.let { reserve ->
+            (reserve.plannedAmount - reserve.actualToDate -
+                reserve.knownFutureExpenses - reserve.unpaidRecurringPayments
+            ).coerceAtLeast(0.0)
+        } ?: 0.0
+    val currentBudgetRedistributionProposal = remember(
+        selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionPeriodBudget,
+        currentRedistributionInputs, redistributionBasePlannedAmounts,
+        redistributionBaseUnallocatedAmount
+    ) {
         BudgetRedistributionCalculator.calculate(
             periodStart = selectedOverviewPeriodStart,
             periodEnd = selectedOverviewPeriodEnd,
             periodIncome = redistributionPeriodBudget,
-            categories = inputs,
+            categories = currentRedistributionInputs,
             // Calculate against the effective (already adjusted) budgets, but
             // fingerprint the original period plan so a restart cannot apply
             // the very same transfer proposal a second time.
-            fingerprintCategories = inputs.map { input ->
+            fingerprintCategories = currentRedistributionInputs.map { input ->
                 input.copy(
                     plannedAmount = if (input.name.equals(
                         BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true
