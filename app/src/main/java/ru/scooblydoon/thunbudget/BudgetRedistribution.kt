@@ -302,66 +302,13 @@ object BudgetRedistributionCalculator {
         editedRegularShares.forEach { (name, percent) -> effectiveShares[name] = percent }
         effectiveShares[reserveCategoryName] = (100.0 - regularTotal).coerceAtLeast(0.0)
 
-        /*
-         * An edit can set a recipient's visible share below a transfer that has
-         * already been applied in this period. Reversing that transfer literally
-         * would make the stored base percentage negative; clamping only that one
-         * value to zero makes the other base percentages add up to more than 100%
-         * and Room correctly rejects the write.
-         *
-         * Keep every base category large enough that its already-adjusted budget
-         * cannot become negative. If those minimums leave less room than the
-         * requested shares, proportionally scale only the discretionary part of
-         * the base plan. The transfer ledger remains untouched, all base shares
-         * add up to exactly 100%, and the adjusted plan remains non-negative.
-         */
-        val adjustmentPercents = effectiveShares.mapValues { (name, _) ->
-            val adjustment = redistributionAdjustments[name] ?: 0.0
-            require(adjustment.isFinite()) {
-                "Перераспределение категории содержит некорректную сумму."
-            }
-            if (totalPeriodBudget > 0.0) adjustment / totalPeriodBudget * 100.0 else 0.0
-        }
-        val minimumBasePercents = adjustmentPercents.mapValues { (_, adjustmentPercent) ->
-            (-adjustmentPercent).coerceAtLeast(0.0)
-        }
-        val requestedBasePercents = effectiveShares.mapValues { (name, percent) ->
-            maxOf(
-                minimumBasePercents[name] ?: 0.0,
-                percent - (adjustmentPercents[name] ?: 0.0)
+        return effectiveShares.mapValues { (name, percent) ->
+            planPercentForEditedEffectivePercent(
+                editedEffectivePercent = percent,
+                redistributionAdjustment = redistributionAdjustments[name] ?: 0.0,
+                totalPeriodBudget = totalPeriodBudget
             )
         }
-        val minimumTotal = minimumBasePercents.values.sum()
-        require(minimumTotal.isFinite() && minimumTotal <= 100.000001) {
-            "Уже выполненные перераспределения превышают доступные 100% бюджета."
-        }
-        val discretionaryByName = requestedBasePercents.mapValues { (name, value) ->
-            (value - (minimumBasePercents[name] ?: 0.0)).coerceAtLeast(0.0)
-        }
-        val discretionaryTotal = discretionaryByName.values.sum()
-        require(discretionaryTotal.isFinite()) {
-            "Не удалось рассчитать остаток долей после перераспределения."
-        }
-        val targetDiscretionary = (100.0 - minimumTotal).coerceAtLeast(0.0)
-        val discretionaryScale = if (discretionaryTotal > 0.0) {
-            minOf(1.0, targetDiscretionary / discretionaryTotal)
-        } else {
-            0.0
-        }
-        val result = effectiveShares.keys.associateWithTo(linkedMapOf()) { name ->
-            (minimumBasePercents[name] ?: 0.0) +
-                (discretionaryByName[name] ?: 0.0) * discretionaryScale
-        }
-        // If a legacy/deleted category left an unmatched ledger offset, keep
-        // the unallocated remainder in the automatic reserve, never in a donor.
-        val correction = 100.0 - result.values.sum()
-        result[reserveCategoryName] = (result[reserveCategoryName] ?: 0.0) + correction
-        require(result.values.all { it.isFinite() && it >= -0.000001 } &&
-            kotlin.math.abs(result.values.sum() - 100.0) <= 0.0001
-        ) {
-            "Не удалось привести доли категорий к 100%."
-        }
-        return result.mapValues { (_, percent) -> percent.coerceAtLeast(0.0) }
     }
 
     fun netAdjustmentsForPeriods(

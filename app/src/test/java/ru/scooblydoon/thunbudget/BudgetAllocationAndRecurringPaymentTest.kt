@@ -189,6 +189,31 @@ class BudgetAllocationTest {
         assertEquals(2, BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0)).size)
     }
 
+    @Test fun existingReserveIsReplacedByOneAutomaticRemainderAndNeverAddedTwice() {
+        val result = BudgetAllocationCalculator.withReserve(
+            listOf(
+                "Продукты" to 31.0,
+                "Транспорт" to 11.5,
+                "Жильё и ЖКХ" to 5.0,
+                BudgetAllocationCalculator.RESERVE_CATEGORY to 5.9,
+                "Непредвиденные расходы" to 12.2,
+                "Перенос средств" to 0.0
+            )
+        )
+
+        assertEquals(1, result.count {
+            it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        })
+        assertEquals(100.0, result.filterNot {
+            it.first.equals("Перенос средств", ignoreCase = true)
+        }.sumOf { it.second }, 0.001)
+        assertEquals(
+            100.0 - (31.0 + 11.5 + 5.0 + 12.2),
+            result.single { it.first == BudgetAllocationCalculator.RESERVE_CATEGORY }.second,
+            0.001
+        )
+    }
+
     @Test fun overAllocatedCategorySharesAreNormalizedWithoutIncreasingTheIncomeBase() {
         val normalized = BudgetAllocationCalculator.withReserve(
             listOf("Продукты" to 90.0, "Транспорт" to 20.0)
