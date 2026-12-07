@@ -191,8 +191,12 @@ class BudgetAllocationTest {
     @Test fun unallocatedRemainderIsVirtualAndNotPersistedAsReserve() {
         assertEquals(15.0, BudgetAllocationCalculator.reservePercent(listOf(40.0, 45.0)), 0.001)
         assertEquals(0.0, BudgetAllocationCalculator.reservePercent(listOf(40.0, 60.0)), 0.001)
-        assertEquals(1, BudgetAllocationCalculator.withReserve(listOf("Еда" to 100.0)).size)
-        assertEquals(1, BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0)).size)
+        val fullyAssigned = BudgetAllocationCalculator.withReserve(listOf("Еда" to 100.0))
+        val partlyAssigned = BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0))
+        assertEquals(2, fullyAssigned.size)
+        assertEquals(2, partlyAssigned.size)
+        assertEquals(0.0, fullyAssigned.single { it.first == BudgetAllocationCalculator.RESERVE_CATEGORY }.second, 0.001)
+        assertEquals(0.0, partlyAssigned.single { it.first == BudgetAllocationCalculator.RESERVE_CATEGORY }.second, 0.001)
         assertEquals(15.0, BudgetAllocationCalculator.reservePercent(
             BudgetAllocationCalculator.withReserve(listOf("Еда" to 85.0)).map { it.second }
         ), 0.001)

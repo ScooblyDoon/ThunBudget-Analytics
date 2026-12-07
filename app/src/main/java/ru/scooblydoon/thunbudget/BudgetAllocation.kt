@@ -250,10 +250,18 @@ object BudgetAllocationCalculator {
             .map { (name, percent) ->
                 name to (percent.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0)
             }
-        val total = assigned.sumOf { it.second }
+        require(assigned.none {
+            it.first.equals(UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true)
+        }) {
+            "«$UNALLOCATED_BUFFER_CATEGORY» — виртуальная системная сумма, её нельзя сохранять как обычную категорию."
+        }
+        val withManualReserve = if (assigned.any {
+                it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
+            }) assigned else assigned + (RESERVE_CATEGORY to 0.0)
+        val total = withManualReserve.sumOf { it.second }
         val normalized = if (total > 100.0) {
-            assigned.map { (name, percent) -> name to (percent * 100.0 / total) }
-        } else assigned
+            withManualReserve.map { (name, percent) -> name to (percent * 100.0 / total) }
+        } else withManualReserve
         return if (categoryPercents.any { it.first.equals("Перенос средств", ignoreCase = true) }) {
             normalized + ("Перенос средств" to 0.0)
         } else normalized

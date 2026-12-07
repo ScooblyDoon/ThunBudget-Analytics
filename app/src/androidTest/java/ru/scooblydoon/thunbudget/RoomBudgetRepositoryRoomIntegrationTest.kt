@@ -735,7 +735,11 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             val after = repository.readDomainSnapshot()
 
             assertEquals(
-                mapOf("Транспорт" to 50.0, "Развлечения" to 30.0),
+                mapOf(
+                    "Транспорт" to 50.0,
+                    "Развлечения" to 30.0,
+                    BudgetAllocationCalculator.RESERVE_CATEGORY to 0.0
+                ),
                 after.categories.associate { it.name to it.percent }
             )
             assertEquals("Продукты", after.expenses.single().category)
@@ -748,7 +752,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             val activePlan = after.reportingPeriodCategoryPlans["2026-11-24" to "2026-12-08"]
             assertEquals(50.0, activePlan?.get("Транспорт") ?: 0.0, 0.0001)
             assertEquals(30.0, activePlan?.get("Развлечения") ?: 0.0, 0.0001)
-            assertFalse(activePlan?.containsKey(BudgetAllocationCalculator.RESERVE_CATEGORY) == true)
+            assertEquals(0.0, activePlan?.get(BudgetAllocationCalculator.RESERVE_CATEGORY) ?: 0.0, 0.0001)
             assertEquals(updated.migrationMarkers, after.migrationMarkers)
         } finally {
             database.close()
@@ -1948,6 +1952,20 @@ class RoomBudgetRepositoryRoomIntegrationTest {
         try {
             database.legacyMigrationMarkerDao().upsert(migrationMarker())
             val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 3_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-09",
+                    currentPeriodEndIso = "2026-11-23",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = true
+                )
+            )
             val legacyCategories = listOf(
                 BudgetCategory("Продукты", 35.0),
                 BudgetCategory(BudgetAllocationCalculator.RESERVE_CATEGORY, 45.0),

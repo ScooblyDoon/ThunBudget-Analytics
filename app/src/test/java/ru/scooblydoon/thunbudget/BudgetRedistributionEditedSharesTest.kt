@@ -28,7 +28,7 @@ class BudgetRedistributionEditedSharesTest {
             totalPeriodBudget = 36_895.0
         )
 
-        assertFalse(result.containsKey(BudgetAllocationCalculator.RESERVE_CATEGORY))
+        assertEquals(0.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY] ?: 0.0, 0.0001)
         assertEquals(91.6, result.values.sum(), 0.0001)
         assertEquals(8.4, BudgetAllocationCalculator.reservePercent(result.values.toList()), 0.0001)
     }
@@ -54,7 +54,7 @@ class BudgetRedistributionEditedSharesTest {
             totalPeriodBudget = 36_895.0
         )
 
-        assertFalse(result.containsKey(BudgetAllocationCalculator.RESERVE_CATEGORY))
+        assertEquals(0.0, result[BudgetAllocationCalculator.RESERVE_CATEGORY] ?: 0.0, 0.0001)
         assertEquals(100.0, result.values.sum(), 0.0001)
         assertEquals(0.0, BudgetAllocationCalculator.reservePercent(result.values.toList()), 0.0001)
     }
