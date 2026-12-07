@@ -3491,6 +3491,66 @@ private fun ThunBudgetApp() {
         }
     }
 
+    fun launchManualReserveTransfer(destinationCategory: String, amount: Double) {
+        if (!amount.isFinite() || amount <= 0.0 ||
+            amount > manualReserveAvailableAmount + 0.0001
+        ) {
+            Toast.makeText(
+                context,
+                "Недостаточно свободных средств в ручном резерве. Доступно: ${money(manualReserveAvailableAmount)}.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val appliedAt = java.time.Instant.now().toString()
+        val proposal = runCatching {
+            BudgetRedistributionCalculator.manualReserveTransferProposal(
+                periodStart = selectedOverviewPeriodStart,
+                periodEnd = selectedOverviewPeriodEnd,
+                destinationCategory = destinationCategory,
+                amount = amount,
+                createdAt = appliedAt
+            )
+        }.getOrElse { error ->
+            Toast.makeText(
+                context,
+                error.message ?: "Не удалось подготовить ручной перевод.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        screenDataScope.launch {
+            runCatching {
+                financialWriteMutex.withLock {
+                    budgetRedistributionWriteDataSource.applyManual(proposal, appliedAt)
+                }
+            }.onSuccess { result ->
+                redistributionLedger = result.snapshot.budgetRedistributionTransfers
+                canUndo = actionUndoDataSource.hasUndo()
+                showManualReserveTransferDialog = false
+                selectedCategory = null
+                Toast.makeText(
+                    context,
+                    "Переведено ${money(amount)} из ручного резерва в «$destinationCategory». Действие можно отменить.",
+                    Toast.LENGTH_LONG
+                ).show()
+                result.backupWarning?.let { warning ->
+                    Toast.makeText(
+                        context,
+                        "Перевод сохранён, но резервная копия не обновлена: $warning",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }.onFailure { error ->
+                Toast.makeText(
+                    context,
+                    error.message ?: "Не удалось выполнить перевод из ручного резерва.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
     fun handleAssistantPhrase(phrase: String) {
         val normalizedPhrase = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
 
