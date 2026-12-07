@@ -992,6 +992,96 @@ internal class BudgetStore(
         if (planStart != null && planEnd != null) saveReportingPeriodCategoryPlan(planStart, planEnd, items)
     }
 
+    /**
+     * Converts the old read-only remainder category to the new virtual pool.
+     * Financial preferences are transformed in one commit. The completion
+     * marker is written only after the updated automatic backup is created,
+     * so a failed backup safely retries this idempotent conversion.
+     */
+    fun migrateLegacyAutomaticReserveToVirtualBuffer(): Boolean =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            val marker = BudgetAllocationModelMigration.PREFERENCE_KEY
+            if (prefs.getBoolean(marker, false)) return@synchronized false
+
+            val categoriesRaw = prefs.getString("categories", null)
+            val categories = loadCategories()
+            if (categoriesRaw != null) {
+                val rawCount = JSONArray(categoriesRaw).length()
+                require(categories.size == rawCount) {
+                    "Сохранённые категории повреждены. Миграция долей остановлена без изменения данных."
+                }
+                BudgetAllocationModelMigration.requireNoVirtualCategoryCollision(categories)
+            }
+
+            val manualRaw = prefs.getString("analytics_manual_allocation_snapshot", null)
+            val manualSnapshot = if (manualRaw != null) {
+                loadManualAllocationSnapshot() ?: throw IllegalStateException(
+                    "Ручной снимок распределения повреждён. Миграция остановлена без изменения данных."
+                )
+            } else null
+            BudgetAllocationModelMigration.requireNoVirtualCategoryCollision(manualSnapshot.orEmpty())
+
+            val plansRaw = prefs.getString("reporting_period_category_plans_v1", null)
+            val plans = if (plansRaw != null) loadReportingPeriodCategoryPlansForMigration() else emptyMap()
+            val ledgerRaw = prefs.getString(REDISTRIBUTION_LEDGER_KEY, null)
+            val ledger = if (ledgerRaw != null) BudgetRedistributionLedgerCodec.decode(ledgerRaw) else emptyList()
+
+            fun encodeCategories(items: List<BudgetCategory>): String = JSONArray().apply {
+                items.forEach { item ->
+                    val row = JSONObject().put("name", item.name).put("percent", item.percent)
+                    item.protectedFromRedistribution?.let { row.put("protectedFromRedistribution", it) }
+                    row.put("priorityCategory", item.priorityCategory)
+                        .put("minimumProtectedRemainingPercent", item.minimumProtectedRemainingPercent)
+                    put(row)
+                }
+            }.toString()
+
+            fun encodePlans(values: Map<Pair<String, String>, Map<String, Double>>): String =
+                JSONArray().apply {
+                    values.entries.sortedBy { it.key.first }.forEach { (range, shares) ->
+                        val shareArray = JSONArray()
+                        shares.forEach { (name, percent) ->
+                            shareArray.put(JSONObject().put("name", name).put("percent", percent))
+                        }
+                        put(
+                            JSONObject()
+                                .put("start", range.first)
+                                .put("end", range.second)
+                                .put("shares", shareArray)
+                        )
+                    }
+                }.toString()
+
+            val migratedCategories = BudgetAllocationModelMigration.migrateCategories(categories)
+            val migratedManual = BudgetAllocationModelMigration.migrateManualAllocationSnapshot(manualSnapshot)
+            val migratedPlans = BudgetAllocationModelMigration.migratePeriodPlans(plans)
+            val migratedLedger = BudgetAllocationModelMigration.migrateTransfers(ledger)
+            BudgetRedistributionLedgerCodec.validate(migratedLedger)
+
+            val editor = prefs.edit()
+            if (categoriesRaw != null) editor.putString("categories", encodeCategories(migratedCategories))
+            if (manualRaw != null && migratedManual != null) {
+                editor.putString("analytics_manual_allocation_snapshot", encodeCategories(migratedManual))
+            }
+            if (plansRaw != null) {
+                editor.putString("reporting_period_category_plans_v1", encodePlans(migratedPlans))
+            }
+            if (ledgerRaw != null) {
+                editor.putString(REDISTRIBUTION_LEDGER_KEY, BudgetRedistributionLedgerCodec.encode(migratedLedger))
+            }
+            check(editor.commit()) {
+                "Не удалось атомарно преобразовать старые доли резерва. Исходные данные сохранены."
+            }
+
+            // If backup creation fails, leave the marker absent so that the
+            // next launch retries the idempotent update and backup creation.
+            saveAutomaticBackup()
+            check(prefs.edit().putBoolean(marker, true).commit()) {
+                "Данные преобразованы, но не удалось зафиксировать маркер миграции."
+            }
+            true
+        }
+
     private fun persistCategories(items: List<BudgetCategory>) {
         val a = JSONArray()
         items.forEach { item ->
@@ -2351,6 +2441,9 @@ private fun ThunBudgetApp() {
                     try {
                         // One IO-bound load hydrates all financial state on both the first launch
                         // and subsequent returns to the foreground.
+                        financialWriteMutex.withLock {
+                            categoryWriteDataSource.migrateLegacyAutomaticReserveToVirtualBuffer()
+                        }
                         val snapshot = screenDataSource.load()
                         applyScreenDataSnapshot(snapshot)
                         canUndo = actionUndoDataSource.hasUndo()
@@ -7467,6 +7560,12 @@ private fun SettingsDialog(
         parsedCategoryPercents.all { it != null && it.isFinite() && it >= 0.0 } &&
         cats.all { it.name.isNotBlank() } &&
         cats.map { it.name.trim().lowercase() }.distinct().size == cats.size &&
+        cats.none {
+            it.name.trim().equals(
+                BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                ignoreCase = true
+            )
+        } &&
         parsedCategoryPercents.sumOf { it ?: 0.0 } <= 100.0 &&
         validPriorityFloors
 
@@ -7522,7 +7621,7 @@ private fun SettingsDialog(
                                     { value -> cats = cats.toMutableList().also { it[index] = it[index].copy(name = value) } },
                                     readOnly = reserveCategory,
                                     label = {
-                                        Text(if (reserveCategory) "Системная категория" else "Название категории")
+                                        Text(if (reserveCategory) "Резервная категория" else "Название категории")
                                     },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
@@ -7605,7 +7704,11 @@ private fun SettingsDialog(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        if (alwaysProtected) "Накопления всегда защищены" else "Не передавать остаток другим категориям",
+                                        when {
+                                            reserveCategory -> "Ручной резерв всегда защищён"
+                                            alwaysProtected -> "Накопления всегда защищены"
+                                            else -> "Не передавать остаток другим категориям"
+                                        },
                                         modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
