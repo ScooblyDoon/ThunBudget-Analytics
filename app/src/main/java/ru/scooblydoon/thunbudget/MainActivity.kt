@@ -2169,6 +2169,7 @@ private fun ThunBudgetApp() {
     var showResetConfirmation by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showManualReserveTransferDialog by remember { mutableStateOf(false) }
+    var manualReserveTransferInProgress by remember { mutableStateOf(false) }
     var hasAutomaticBackup by remember { mutableStateOf(false) }
     var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
     LaunchedEffect(showSettings, automaticBackupDataSource) {
@@ -3531,34 +3532,40 @@ private fun ThunBudgetApp() {
             ).show()
             return
         }
+        if (manualReserveTransferInProgress) return
+        manualReserveTransferInProgress = true
         screenDataScope.launch {
-            runCatching {
-                financialWriteMutex.withLock {
-                    budgetRedistributionWriteDataSource.applyManual(proposal, appliedAt)
-                }
-            }.onSuccess { result ->
-                redistributionLedger = result.snapshot.budgetRedistributionTransfers
-                canUndo = actionUndoDataSource.hasUndo()
-                showManualReserveTransferDialog = false
-                selectedCategory = null
-                Toast.makeText(
-                    context,
-                    "Переведено ${money(amount)} из ручного резерва в «$destinationCategory». Действие можно отменить.",
-                    Toast.LENGTH_LONG
-                ).show()
-                result.backupWarning?.let { warning ->
+            try {
+                runCatching {
+                    financialWriteMutex.withLock {
+                        budgetRedistributionWriteDataSource.applyManual(proposal, appliedAt)
+                    }
+                }.onSuccess { result ->
+                    redistributionLedger = result.snapshot.budgetRedistributionTransfers
+                    canUndo = actionUndoDataSource.hasUndo()
+                    showManualReserveTransferDialog = false
+                    selectedCategory = null
                     Toast.makeText(
                         context,
-                        "Перевод сохранён, но резервная копия не обновлена: $warning",
+                        "Переведено ${money(amount)} из ручного резерва в «$destinationCategory». Действие можно отменить.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    result.backupWarning?.let { warning ->
+                        Toast.makeText(
+                            context,
+                            "Перевод сохранён, но резервная копия не обновлена: $warning",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }.onFailure { error ->
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Не удалось выполнить перевод из ручного резерва.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
-            }.onFailure { error ->
-                Toast.makeText(
-                    context,
-                    error.message ?: "Не удалось выполнить перевод из ручного резерва.",
-                    Toast.LENGTH_LONG
-                ).show()
+            } finally {
+                manualReserveTransferInProgress = false
             }
         }
     }
@@ -6133,7 +6140,8 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         ManualReserveTransferDialog(
             categories = categories,
             availableAmount = manualReserveAvailableAmount,
-            onDismiss = { showManualReserveTransferDialog = false },
+            isSaving = manualReserveTransferInProgress,
+            onDismiss = { if (!manualReserveTransferInProgress) showManualReserveTransferDialog = false },
             onConfirm = { destination, amount ->
                 launchManualReserveTransfer(destination, amount)
             }
@@ -7647,6 +7655,7 @@ private fun AddExpenseDialog(categories:List<BudgetCategory>,initialCategory:Str
 private fun ManualReserveTransferDialog(
     categories: List<BudgetCategory>,
     availableAmount: Double,
+    isSaving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (String, Double) -> Unit
 ) {
@@ -7744,13 +7753,13 @@ private fun ManualReserveTransferDialog(
                     val value = amount
                     if (canConfirm && value != null) onConfirm(selectedTarget, value)
                 },
-                enabled = canConfirm
+                enabled = canConfirm && !isSaving
             ) {
-                Text("Перевести")
+                Text(if (isSaving) "Перевод…" else "Перевести")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Отмена") }
         }
     )
 }
