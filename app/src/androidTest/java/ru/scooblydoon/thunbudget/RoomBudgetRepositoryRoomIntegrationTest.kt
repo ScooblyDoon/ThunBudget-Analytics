@@ -334,7 +334,19 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 )
             )
 
-            assertEquals(categories, updated.categories)
+            assertEquals(
+                categories,
+                updated.categories.filterNot {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }
+            )
+            assertEquals(
+                0.0,
+                updated.categories.single {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }.percent,
+                0.0001
+            )
             assertEquals(manualBaseline, updated.manualCategoryAllocations)
             assertEquals(listOf(importedExpense), updated.expenses)
             assertEquals(12_000_000L, updated.budgetSettings?.baseIncomeMinorUnits ?: 0L)
@@ -631,7 +643,16 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             assertEquals(
                 listOf("Продукты и быт", "Транспорт"),
-                domain.categories.map { it.name }
+                domain.categories.filterNot {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }.map { it.name }
+            )
+            assertEquals(
+                0.0,
+                domain.categories.single {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }.percent,
+                0.0001
             )
             assertEquals("Продукты и быт", domain.expenses.single { it.id == 811L }.category)
             assertEquals("Транспорт", domain.expenses.single { it.id == 812L }.category)
