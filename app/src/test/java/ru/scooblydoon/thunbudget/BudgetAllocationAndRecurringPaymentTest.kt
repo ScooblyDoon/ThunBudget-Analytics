@@ -228,6 +228,23 @@ class BudgetAllocationTest {
         ), 0.001)
     }
 
+    @Test fun manualReserveShareDoesNotChangeWhenRegularCategoriesAreOverAllocated() {
+        val normalized = BudgetAllocationCalculator.withReserve(
+            listOf(
+                "Продукты" to 90.0,
+                "Транспорт" to 20.0,
+                BudgetAllocationCalculator.RESERVE_CATEGORY to 5.9
+            )
+        ).toMap()
+
+        assertEquals(5.9, normalized[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.001)
+        assertEquals(94.1, normalized.filterKeys {
+            !it.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }.values.sum(), 0.001)
+        assertEquals(100.0, normalized.values.sum(), 0.001)
+        assertEquals(0.0, BudgetAllocationCalculator.reservePercent(normalized.values.toList()), 0.001)
+    }
+
     @Test fun overAllocatedCategorySharesAreNormalizedWithoutIncreasingTheIncomeBase() {
         val normalized = BudgetAllocationCalculator.withReserve(
             listOf("Продукты" to 90.0, "Транспорт" to 20.0)
