@@ -3475,6 +3475,18 @@ private fun ThunBudgetApp() {
         }.onSuccess { result ->
             redistributionLedger = result.snapshot.budgetRedistributionTransfers
             canUndo = actionUndoDataSource.hasUndo()
+            Toast.makeText(
+                context,
+                "Автокомпенсация: перераспределено ${money(currentBudgetRedistributionProposal.totalTransferred)}.",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (currentBudgetRedistributionProposal.totalUncovered > 0.0001) {
+                Toast.makeText(
+                    context,
+                    "Не удалось покрыть ${money(currentBudgetRedistributionProposal.totalUncovered)} перерасхода: свободного бюджета недостаточно.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             result.backupWarning?.let { warning ->
                 Toast.makeText(
                     context,
@@ -4751,6 +4763,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text("Автоматическая компенсация новых превышений", fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Пересчёт выполняется после успешного сохранения расхода. Сначала используется нераспределённый буфер; ручной резерв защищён.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                         Switch(
                                             checked = autoRedistributionEnabled,
@@ -4762,6 +4779,15 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                     )
                                                 )
                                             }
+                                        )
+                                    }
+                                    if (autoRedistributionEnabled &&
+                                        currentBudgetRedistributionProposal.totalUncovered > 0.0001
+                                    ) {
+                                        Text(
+                                            "Не покрыто перераспределением: ${money(currentBudgetRedistributionProposal.totalUncovered)}. Нет доступного буфера или подходящих категорий-доноров.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
                                         )
                                     }
                                     Divider()
