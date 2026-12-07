@@ -99,7 +99,7 @@ object BudgetRedistributionForecastAssembler {
         )
         val forecastByCategory = forecasts.associateBy { normalize(it.category) }
 
-        return categories
+        val categoryInputs = categories
             .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
             .map { category ->
                 val normalizedCategory = normalize(category.name)
@@ -156,17 +156,19 @@ object BudgetRedistributionForecastAssembler {
                     priorityCategory = category.priorityCategory,
                     minimumProtectedRemainingPercent = category.minimumProtectedRemainingPercent
                 )
-            } + RedistributionCategoryInput(
+            }
+        require(unallocatedBufferAmount.isFinite() && unallocatedBufferAmount >= 0.0) {
+            "Нераспределённый бюджет должен быть конечной неотрицательной суммой."
+        }
+        return if (unallocatedBufferAmount > 0.0001) {
+            categoryInputs + RedistributionCategoryInput(
                 name = BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
-                plannedAmount = unallocatedBufferAmount.also {
-                    require(it.isFinite() && it >= 0.0) {
-                        "Нераспределённый бюджет должен быть конечной неотрицательной суммой."
-                    }
-                },
+                plannedAmount = unallocatedBufferAmount,
                 actualToDate = 0.0,
                 hasEvidence = false,
                 protectedFromRedistribution = false
             )
+        } else categoryInputs
     }
 
     private fun normalize(value: String): String =

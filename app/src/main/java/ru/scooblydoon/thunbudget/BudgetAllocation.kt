@@ -45,7 +45,11 @@ object BudgetAllocationCalculator {
     ): List<AllocationSuggestion> {
         val consumptionExpenses = expenses.filterNot { it.category.equals("Перенос средств", ignoreCase = true) }
         val window = windowFor(asOf, consumptionExpenses)
-        val knownCategories = categories.filterNot { it.equals(RESERVE_CATEGORY, ignoreCase = true) || it.equals("Перенос средств", ignoreCase = true) }
+        val knownCategories = categories.filterNot {
+            it.equals(RESERVE_CATEGORY, ignoreCase = true) ||
+                it.equals(UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true) ||
+                it.equals("Перенос средств", ignoreCase = true)
+        }
         val totals = knownCategories.associateWith { category ->
             consumptionExpenses.asSequence()
                 .filter { it.category.equals(category, ignoreCase = true) }
@@ -86,8 +90,9 @@ object BudgetAllocationCalculator {
     }
 
     /**
-     * Covers actual overspending from reserve categories first, then from categories
-     * whose forecast remains safely below their planned limit.
+     * Covers actual overspending from the virtual unallocated pool first, then
+     * from categories whose forecast remains safely below their planned limit.
+     * The explicitly assigned manual reserve is protected from automatic use.
      *
      * forecastSpentByCategory is the expected total spend for the selected period
      * (actual spend to date plus the forecast for its remaining days). Ordinary
@@ -231,7 +236,6 @@ object BudgetAllocationCalculator {
         else -> 0
     }
 
-    /** The reserve always absorbs the unallocated remainder and is hidden at exactly 100%. */
     /** Unassigned percentage outside the explicitly configured category shares. */
     fun reservePercent(categoryPercents: List<Double>): Double =
         (100.0 - categoryPercents.filter { it.isFinite() }.sum()).coerceIn(0.0, 100.0)

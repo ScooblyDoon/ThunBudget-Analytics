@@ -139,10 +139,14 @@ class BudgetAllocationTest {
     }
 
     @Test fun forecastDonorKeepsTwoPercentSafetyMargin() {
-        val categories = listOf("Кафе" to 10.0, "Транспорт" to 10.0)
+        val categories = listOf(
+            "Кафе" to 10.0,
+            "Транспорт" to 10.0,
+            "Накопления" to 80.0
+        )
         val result = BudgetAllocationCalculator.redistribute(
             categories = categories,
-            spentByCategory = mapOf("Кафе" to 13000.0, "Транспорт" to 0.0),
+            spentByCategory = mapOf("Кафе" to 13000.0, "Транспорт" to 0.0, "Накопления" to 0.0),
             budgetPerPercent = 1000.0,
             forecastSpentByCategory = mapOf("Транспорт" to 5000.0),
             safetyBufferPercent = 2.0
@@ -160,7 +164,8 @@ class BudgetAllocationTest {
             "Перерасход" to 10.0,
             "Запас15" to 20.0,
             "Запас20" to 20.0,
-            "Запас10" to 20.0
+            "Запас10" to 20.0,
+            "Накопления" to 30.0
         )
         val result = BudgetAllocationCalculator.redistribute(
             categories,
@@ -168,7 +173,8 @@ class BudgetAllocationTest {
                 "Перерасход" to 150.0,
                 "Запас15" to 170.0,
                 "Запас20" to 160.0,
-                "Запас10" to 180.0
+                "Запас10" to 180.0,
+                "Накопления" to 0.0
             ),
             10.0
         )

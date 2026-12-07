@@ -121,12 +121,14 @@ class BudgetAllocationReportingCycleTest {
             categories = listOf(
                 "Транспорт" to 10.0,
                 "Донор A" to 25.0,
-                "Донор B" to 25.0
+                "Донор B" to 25.0,
+                "Накопления" to 40.0
             ),
             spentByCategory = mapOf(
                 "Транспорт" to 17000.0,
                 "Донор A" to 20000.0,
-                "Донор B" to 20000.0
+                "Донор B" to 20000.0,
+                "Накопления" to 0.0
             ),
             budgetPerPercent = 1000.0,
             safetyBufferPercent = 2.0
