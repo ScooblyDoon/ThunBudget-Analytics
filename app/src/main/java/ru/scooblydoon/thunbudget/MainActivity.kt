@@ -3123,22 +3123,13 @@ private fun ThunBudgetApp() {
         overviewPeriodEnd,
         today
     )
-    val reservedRecurringAmount = unpaidRecurringPayments
-        .filter { !it.dueDate.isBefore(today) }
-        .sumOf { it.payment.amount.coerceAtLeast(0.0) }
-    val futurePlannedExpensesAmount = RecurringPaymentCalculator.futureDatedExpensesAmount(
-        expenses = expenses,
-        periodStart = overviewPeriodStart,
-        periodEnd = overviewPeriodEnd,
-        today = today
-    )
+    val reservedRecurringAmount = unpaidRecurringPayments.sumOf { it.payment.amount.coerceAtLeast(0.0) }
     val budgetAvailability = calculateBudgetAvailability(
         remainingBudget = remaining,
         upcomingPaymentsAmount = reservedRecurringAmount,
         periodStart = overviewPeriodStart,
         periodEnd = overviewPeriodEnd,
-        today = today,
-        futurePlannedExpensesAmount = futurePlannedExpensesAmount
+        today = today
     )
     val dailyDaysRemaining = budgetAvailability.daysRemaining
     val dailySpendingLimit = budgetAvailability.amountPerDay
@@ -4292,23 +4283,13 @@ private fun ThunBudgetApp() {
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
                                         Text(
-                                            "Остаток после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
-                                            color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
-                                                MaterialTheme.colorScheme.error
+                                            if (remaining > 0.0) {
+                                                "Средний возможный расход в день: ${money(dailySpendingLimit)}"
                                             } else {
-                                                visualPalette.budgetCardContent.copy(alpha = .92f)
+                                                "Бюджет периода исчерпан"
                                             },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            if (budgetAvailability.remainingAfterCommitments > 0.0) {
-                                                "Средний свободный расход в день: ${money(dailySpendingLimit)}"
-                                            } else {
-                                                "Свободный расход в день: 0 ₽"
-                                            },
-                                            color = visualPalette.budgetCardContent.copy(alpha = .92f),
-                                            style = MaterialTheme.typography.bodyMedium
+                                            color=visualPalette.budgetCardContent.copy(alpha=.92f),
+                                            style=MaterialTheme.typography.bodyMedium
                                         )
                                         if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
                                             Row(
@@ -4316,12 +4297,9 @@ private fun ThunBudgetApp() {
                                                 verticalAlignment=Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    "Платежи: " + unpaidRecurringPayments
-                                                        .filter { !it.dueDate.isBefore(today) }
-                                                        .take(2)
-                                                        .joinToString(" · ") {
-                                                            "${it.payment.title} — ${money(it.payment.amount)}"
-                                                        },
+                                                    "Платежи: " + unpaidRecurringPayments.take(2).joinToString(" · ") {
+                                                        "${it.payment.title} — ${money(it.payment.amount)}"
+                                                    },
                                                     modifier=Modifier.weight(1f),
                                                     color=visualPalette.budgetCardContent.copy(alpha=.72f),
                                                     style=MaterialTheme.typography.labelSmall,
@@ -4487,17 +4465,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                             )
                                                         }
                                                         Text("${String.format(Locale("ru", "RU"), "%.1f", planPercent)}% · ${money(cap)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
-                                                        if (!cat.name.equals(
-                                                                BudgetAllocationCalculator.RESERVE_CATEGORY,
-                                                                ignoreCase = true
-                                                            )
+                                                        IconButton(
+                                                            onClick = { editingOverviewCategory = cat.name to planPercent },
+                                                            modifier = Modifier.size(32.dp)
                                                         ) {
-                                                            IconButton(
-                                                                onClick = { editingOverviewCategory = cat.name to planPercent },
-                                                                modifier = Modifier.size(32.dp)
-                                                            ) {
-                                                                Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
-                                                            }
+                                                            Icon(Icons.Outlined.Edit, contentDescription = "Изменить категорию", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                                                         }
 if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategoryDragHandle(cat.name)
                                                     }
@@ -4509,7 +4481,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                     )
                                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                                         Text(
-                                                            "Факт: ${money(spent)} · Обязательства: ${money(futurePlanned)}",
+                                                            "Факт: ${money(spent)} · Будущие: ${money(futurePlanned)}",
                                                             style=MaterialTheme.typography.labelSmall,
                                                             color=MaterialTheme.colorScheme.onSurfaceVariant,
                                                             maxLines=1
@@ -5770,19 +5742,12 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             }
         },
         onDelete = { cat ->
-            if (!cat.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)) {
-                launchCategoryWrite(
-                    categories.filterNot { it.name == cat.name },
-                    onSuccess = { showCategoryManager = false }
-                )
-            }
+            launchCategoryWrite(
+                categories.filterNot { it.name == cat.name },
+                onSuccess = { showCategoryManager = false }
+            )
         },
-        onEdit = { cat ->
-            if (!cat.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)) {
-                editingCategory = cat
-                showCategoryManager = false
-            }
-        }
+        onEdit = { cat -> editingCategory = cat; showCategoryManager = false }
     )
     editingCategory?.let { oldCat ->
         CategoryEditDialog(oldCat,onDismiss={editingCategory=null},onSave={name,percent->
@@ -7510,21 +7475,18 @@ private fun SettingsDialog(
                         item { Text("Категории бюджета",fontWeight=FontWeight.Bold) }
                         items(cats.size) { index ->
                             Column(verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                OutlinedTextField(
+                                    cats[index].name,
+                                    { value -> cats = cats.toMutableList().also { it[index] = it[index].copy(name = value) } },
+                                    label = { Text("Название категории") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = themedDialogOutlinedTextFieldColors()
+                                )
                                 val category = cats[index]
                                 val reserveCategory = category.name.equals(
                                     BudgetAllocationCalculator.RESERVE_CATEGORY,
                                     ignoreCase = true
-                                )
-                                OutlinedTextField(
-                                    category.name,
-                                    { value -> cats = cats.toMutableList().also { it[index] = it[index].copy(name = value) } },
-                                    readOnly = reserveCategory,
-                                    label = {
-                                        Text(if (reserveCategory) "Системная категория" else "Название категории")
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = themedDialogOutlinedTextFieldColors()
                                 )
                                 val alwaysProtected = category.name.trim().lowercase(Locale.ROOT).contains("накоп")
                                 val isProtected = category.protectedFromRedistribution
@@ -7583,33 +7545,31 @@ private fun SettingsDialog(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         colors = themedDialogOutlinedTextFieldColors()
                                     )
-                                    if (!reserveCategory) {
-                                        TextButton(onClick = {
-                                            val updatedCategories = cats.filterIndexed { idx, _ -> idx != index }.toMutableList()
-                                            val updatedTexts = categoryPercentTexts.filterIndexed { idx, _ -> idx != index }.toMutableList()
-                                            val reserveIndex = updatedCategories.indexOfFirst {
-                                                it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-                                            }
-                                            if (reserveIndex >= 0) {
-                                                val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, item ->
-                                                    item.percent.takeIf {
-                                                        itemIndex != reserveIndex &&
-                                                            !item.name.equals("Перенос средств", ignoreCase = true)
-                                                    }
-                                                }.sum()
-                                                val remainder = (100.0 - regularTotal).coerceAtLeast(0.0)
-                                                updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = remainder)
-                                                updatedTexts[reserveIndex] = remainder.toString()
-                                            }
-                                            cats = updatedCategories
-                                            categoryPercentTexts = updatedTexts
-                                            sourceNames = sourceNames.filterIndexed { idx, _ -> idx != index }
-                                        }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
-                                    }
+                                    TextButton(onClick = {
+                                        val updatedCategories = cats.filterIndexed { idx, _ -> idx != index }.toMutableList()
+                                        val updatedTexts = categoryPercentTexts.filterIndexed { idx, _ -> idx != index }.toMutableList()
+                                        val reserveIndex = updatedCategories.indexOfFirst {
+                                            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                                        }
+                                        if (reserveIndex >= 0) {
+                                            val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, item ->
+                                                item.percent.takeIf {
+                                                    itemIndex != reserveIndex &&
+                                                        !item.name.equals("Перенос средств", ignoreCase = true)
+                                                }
+                                            }.sum()
+                                            val remainder = (100.0 - regularTotal).coerceAtLeast(0.0)
+                                            updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = remainder)
+                                            updatedTexts[reserveIndex] = remainder.toString()
+                                        }
+                                        cats = updatedCategories
+                                        categoryPercentTexts = updatedTexts
+                                        sourceNames = sourceNames.filterIndexed { idx, _ -> idx != index }
+                                    }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
                                 }
                                 if (reserveCategory) {
                                     Text(
-                                        "Системная категория: её доля автоматически равна остатку обычных категорий до 100%. Она уже входит в общий бюджет и не создаёт отдельного расхода.",
+                                        "Рассчитывается автоматически как остаток долей обычных категорий до 100%.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -7836,12 +7796,8 @@ private fun CategoryManagerDialog(
                     modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())
                 ) {
                     categories.forEach { cat ->
-                        val automaticReserve = cat.name.equals(
-                            BudgetAllocationCalculator.RESERVE_CATEGORY,
-                            ignoreCase = true
-                        )
                         Surface(
-                            modifier = Modifier.fillMaxWidth().height(if (automaticReserve) 54.dp else 42.dp),
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
@@ -7849,47 +7805,33 @@ private fun CategoryManagerDialog(
                                 modifier = Modifier.fillMaxSize().padding(start = 14.dp, end = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
+                                Text(
+                                    cat.name,
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.Center
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1
+                                )
+                                IconButton(
+                                    onClick = { onEdit(cat) },
+                                    modifier = Modifier.size(36.dp)
                                 ) {
-                                    Text(
-                                        cat.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1
+                                    Icon(
+                                        Icons.Outlined.Edit,
+                                        contentDescription = "Изменить категорию",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    if (automaticReserve) {
-                                        Text(
-                                            "Автоматический остаток · ${String.format(Locale("ru", "RU"), "%.1f", cat.percent)}%",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                    }
                                 }
-                                if (!automaticReserve) {
-                                    IconButton(
-                                        onClick = { onEdit(cat) },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Edit,
-                                            contentDescription = "Изменить категорию",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onDelete(cat) },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = "Удалить категорию",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { onDelete(cat) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "Удалить категорию",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                             }
                         }

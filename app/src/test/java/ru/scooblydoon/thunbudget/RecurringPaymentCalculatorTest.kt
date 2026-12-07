@@ -2,6 +2,7 @@ package ru.scooblydoon.thunbudget
 
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecurringPaymentCalculatorTest {

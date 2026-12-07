@@ -32,15 +32,13 @@ fun calculateDailyLimit(
 
 
 /**
- * Budget availability separates the amount left after recorded transactions
- * from the amount that remains spendable after unpaid bills and dated future
- * expenses have been reserved. The headline balance is never silently changed.
+ * Values shown as immediately available budget.
+ * Pending recurring payments remain informational obligations and are not deducted
+ * from the balance or daily allowance; forecasting can still include them separately.
  */
 internal data class BudgetAvailabilitySummary(
     val remainingBudget: Double,
     val upcomingPaymentsAmount: Double,
-    val futurePlannedExpensesAmount: Double,
-    val remainingAfterCommitments: Double,
     val amountPerDay: Double,
     val daysRemaining: Long
 )
@@ -50,28 +48,17 @@ internal fun calculateBudgetAvailability(
     upcomingPaymentsAmount: Double,
     periodStart: LocalDate,
     periodEnd: LocalDate,
-    today: LocalDate,
-    futurePlannedExpensesAmount: Double = 0.0
+    today: LocalDate
 ): BudgetAvailabilitySummary {
-    val safeUpcomingPayments = upcomingPaymentsAmount
-        .takeIf { it.isFinite() }
-        ?.coerceAtLeast(0.0) ?: 0.0
-    val safeFutureExpenses = futurePlannedExpensesAmount
-        .takeIf { it.isFinite() }
-        ?.coerceAtLeast(0.0) ?: 0.0
-    val remainingAfterCommitments =
-        remainingBudget - safeUpcomingPayments - safeFutureExpenses
     val dailyLimit = calculateDailyLimit(
-        remainingBudget = remainingAfterCommitments,
+        remainingBudget = remainingBudget,
         periodStart = periodStart,
         periodEnd = periodEnd,
         today = today
     )
     return BudgetAvailabilitySummary(
         remainingBudget = remainingBudget,
-        upcomingPaymentsAmount = safeUpcomingPayments,
-        futurePlannedExpensesAmount = safeFutureExpenses,
-        remainingAfterCommitments = remainingAfterCommitments,
+        upcomingPaymentsAmount = upcomingPaymentsAmount.coerceAtLeast(0.0),
         amountPerDay = dailyLimit.amountPerDay,
         daysRemaining = dailyLimit.daysRemaining
     )

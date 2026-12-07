@@ -52,7 +52,7 @@ class BudgetPlanningTest {
         assertEquals(0.0, result.amountPerDay, 0.001)
     }
     @Test
-    fun upcomingPaymentsReduceSpendableDailyAllowanceButNotTheHeadlineRemainder() {
+    fun upcomingPaymentsAreDisplayedSeparatelyAndDoNotReduceDailyAllowance() {
         val result = calculateBudgetAvailability(
             remainingBudget = 11_961.0,
             upcomingPaymentsAmount = 1_500.0,
@@ -63,40 +63,8 @@ class BudgetPlanningTest {
 
         assertEquals(11_961.0, result.remainingBudget, 0.001)
         assertEquals(1_500.0, result.upcomingPaymentsAmount, 0.001)
-        assertEquals(10_461.0, result.remainingAfterCommitments, 0.001)
         assertEquals(9L, result.daysRemaining)
-        assertEquals(1_162.333333, result.amountPerDay, 0.001)
-    }
-
-    @Test
-    fun screenshotBalanceMatchesCategoryNetAfterOneThousandRublePayment() {
-        val result = calculateBudgetAvailability(
-            remainingBudget = 866.0,
-            upcomingPaymentsAmount = 1_000.0,
-            periodStart = LocalDate.parse("2026-12-07"),
-            periodEnd = LocalDate.parse("2026-12-08"),
-            today = LocalDate.parse("2026-12-07")
-        )
-
-        assertEquals(866.0, result.remainingBudget, 0.001)
-        assertEquals(-134.0, result.remainingAfterCommitments, 0.001)
-        assertEquals(0.0, result.amountPerDay, 0.001)
-        assertEquals(2L, result.daysRemaining)
-    }
-
-    @Test
-    fun futureDatedExpensesAreAlsoReservedBeforeDailyAllowanceIsShown() {
-        val result = calculateBudgetAvailability(
-            remainingBudget = 3_000.0,
-            upcomingPaymentsAmount = 500.0,
-            periodStart = LocalDate.parse("2026-12-07"),
-            periodEnd = LocalDate.parse("2026-12-08"),
-            today = LocalDate.parse("2026-12-07"),
-            futurePlannedExpensesAmount = 500.0
-        )
-
-        assertEquals(2_000.0, result.remainingAfterCommitments, 0.001)
-        assertEquals(1_000.0, result.amountPerDay, 0.001)
+        assertEquals(1_329.0, result.amountPerDay, 0.001)
     }
 
 }

@@ -223,23 +223,14 @@ internal object BudgetWidgetSummaryFactory {
                 isOverdue = pending.isOverdue
             )
         }
-        val upcomingPaymentsAmount = recurring
-            .filter { !it.isOverdue }
-            .sumOf { it.amount.coerceAtLeast(0.0) }
-        val futurePlannedExpensesAmount = RecurringPaymentCalculator.futureDatedExpensesAmount(
-            expenses = periodExpenses,
-            periodStart = start,
-            periodEnd = end,
-            today = today
-        )
-        // Overview and every widget size share one net-of-commitments daily allowance.
+        val upcomingPaymentsAmount = recurring.sumOf { it.amount.coerceAtLeast(0.0) }
+        // Overview and every widget size share one calculation. Pending payments remain separate.
         val availability = calculateBudgetAvailability(
             remainingBudget = remaining,
             upcomingPaymentsAmount = upcomingPaymentsAmount,
             periodStart = start,
             periodEnd = end,
-            today = today,
-            futurePlannedExpensesAmount = futurePlannedExpensesAmount
+            today = today
         )
         val daysRemaining = availability.daysRemaining
         val dailyAvailableAmount = availability.amountPerDay
