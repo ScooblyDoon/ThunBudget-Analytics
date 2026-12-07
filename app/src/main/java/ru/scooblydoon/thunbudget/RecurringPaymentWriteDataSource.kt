@@ -64,7 +64,8 @@ internal class RoomRecurringPaymentWriteDataSource(
         paymentId: String,
         month: YearMonth,
         expenseId: Long,
-        today: LocalDate
+        today: LocalDate,
+        allowEarly: Boolean
     ): RecurringPaymentWriteConfirmationResult? =
         provider.withWriteRepository { repository ->
             repository.confirmRecurringPayment(paymentId, month, expenseId, today, allowEarly)?.let { result ->
