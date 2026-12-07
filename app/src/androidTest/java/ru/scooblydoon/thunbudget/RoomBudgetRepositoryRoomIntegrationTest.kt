@@ -2171,6 +2171,36 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { repository.removeBudgetRedistributionProposal(proposal.fingerprint) }
             }
+
+            val manualProposal = BudgetRedistributionCalculator.manualReserveTransferProposal(
+                periodStart = LocalDate.parse("2026-11-09"),
+                periodEnd = LocalDate.parse("2026-11-23"),
+                destinationCategory = "Личные расходы",
+                amount = 175.25,
+                createdAt = "2026-12-07T18:30:00Z"
+            )
+            val afterManualTransfer = repository.applyBudgetRedistribution(
+                proposal = manualProposal,
+                appliedAt = "2026-12-07T18:30:00Z"
+            )
+            assertEquals(2, afterManualTransfer.size)
+            assertTrue(afterManualTransfer.any {
+                it.fromCategory == BudgetAllocationCalculator.RESERVE_CATEGORY &&
+                    it.toCategory == "Личные расходы" &&
+                    it.amount == 175.25
+            })
+            assertEquals(
+                2,
+                repository.readDomainSnapshot().budgetRedistributionTransfers.size
+            )
+            val afterManualUndo = repository.removeBudgetRedistributionProposal(
+                manualProposal.fingerprint
+            )
+            assertEquals(listOf(preserved), afterManualUndo)
+            assertEquals(
+                listOf(preserved),
+                repository.readDomainSnapshot().budgetRedistributionTransfers
+            )
         } finally {
             database.close()
         }
