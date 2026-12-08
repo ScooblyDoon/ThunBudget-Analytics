@@ -475,7 +475,7 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
-    fun proposalExposesTransferableAmountAfterGlobalSafetyBuffer() {
+    fun proposalExposesFullDonorBalanceAfterActualSpendAndCommitments() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 10_000.0,
             listOf(
@@ -487,7 +487,7 @@ class BudgetRedistributionEngineTest {
         assertEquals("Покупки", transfer.fromCategory)
         assertEquals("Продукты", transfer.toCategory)
         assertEquals(200.0, transfer.amount, 0.001)
-        assertEquals(400.0, transfer.availableBeforeTransfer, 0.001)
+        assertEquals(600.0, transfer.availableBeforeTransfer, 0.001)
         assertEquals(30.0, transfer.donorFreePercent, 0.001)
     }
 
