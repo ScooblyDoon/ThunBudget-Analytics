@@ -1,6 +1,6 @@
 # Automatic Reporting-Period Budget Redistribution
 
-**Status:** Approved implementation direction for ThunBudget Analytics 1.3.45.
+**Status:** Updated implementation direction for ThunBudget Analytics 1.3.81 / versionCode 94.
 
 ## Intent
 
@@ -67,7 +67,7 @@ Existing categories whose names clearly represent housing/rent, utilities, loans
 
 1. **Represent budget moves as synthetic expense transactions — rejected.** This would pollute actual spending, category charts, history and Excel exports and could be confused with real cash transfers.
 2. **Rewrite category percentages when the switch is toggled — rejected.** This couples saved period shares to automation, makes repeated toggles destructive and can restore an outdated plan.
-3. **Separate period-scoped budget-transfer ledger with preview and confirmation — selected.** It changes only category budget availability, leaves real transactions immutable, supports repeat-safe application, Undo, backup/restore and reconciliation across views.
+3. **Separate period-scoped budget-transfer ledger with automatic application after a successful expense write — selected.** It changes only category budget availability, leaves real transactions immutable, supports repeat-safe application, Undo, backup/restore and reconciliation across views.
 
 ## Acceptance criteria
 
