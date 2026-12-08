@@ -153,6 +153,28 @@ class MerchantCategoryRuleStoreLearningIntegrationTest {
         }
     }
 
+    @Test
+    fun genericBankOperationLabelsAreNotPersistedAsManualMerchantRules() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        val originalManual = preferences.getString(KEY, null)
+        val originalHistory = preferences.getString(HISTORY_KEY, null)
+
+        try {
+            preferences.edit().remove(KEY).remove(HISTORY_KEY).commit()
+            val store = MerchantCategoryRuleStore(context)
+
+            store.save("Перевод на карту 1234", "Покупки")
+            store.save("Снятие наличных", "Транспорт")
+            store.save("Комиссия за обслуживание", "Покупки")
+
+            assertEquals(0, store.load().size)
+        } finally {
+            restore(preferences, KEY, originalManual)
+            restore(preferences, HISTORY_KEY, originalHistory)
+        }
+    }
+
     private fun restore(
         preferences: android.content.SharedPreferences,
         key: String,
