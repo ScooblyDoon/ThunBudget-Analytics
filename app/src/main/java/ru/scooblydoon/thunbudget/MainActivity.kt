@@ -1990,7 +1990,10 @@ private fun ThunBudgetApp() {
     val categoryWriteDataSource = mainDataSources.categories
     var categoryWriteVersion by remember { mutableStateOf(0L) }
     val budgetRedistributionWriteDataSource = mainDataSources.redistribution
-    val screenDataScope = rememberCoroutineScope()
+    // Financial writes and lifecycle refreshes must outlive transient Compose
+    // recompositions. A composition-owned scope can already be cancelled when
+    // ON_RESUME or a delayed UI callback tries to launch a persistence operation.
+    val screenDataScope = lifecycleOwner.lifecycleScope
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
     var screenDataReady by remember { mutableStateOf(false) }
@@ -4770,11 +4773,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text("Автоматическая компенсация новых превышений", fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                "Пересчёт выполняется после успешного сохранения расхода. Сначала используется нераспределённый буфер; ручной резерв защищён.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                         Switch(
                                             checked = autoRedistributionEnabled,
@@ -4792,7 +4790,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                         currentBudgetRedistributionProposal.totalUncovered > 0.0001
                                     ) {
                                         Text(
-                                            "Не покрыто перераспределением: ${money(currentBudgetRedistributionProposal.totalUncovered)}. Нет доступного буфера или подходящих категорий-доноров.",
+                                            "Не покрыто перераспределением: ${money(currentBudgetRedistributionProposal.totalUncovered)}. Нет свободных остатков после учёта обязательств и защиты категорий.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.error
                                         )
@@ -4804,11 +4802,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text("Рассчитывать доли по истории периодов", fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                "Для нового периода анализируются завершённые периоды того же типа. Доли можно изменить карандашом у категории.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                         Switch(checked = autoAllocationEnabled, onCheckedChange = { enabled ->
                                             if (enabled) {
