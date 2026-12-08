@@ -66,6 +66,10 @@ data class AppliedBudgetRedistributionTransfer(
 
 object BudgetRedistributionCalculator {
     private const val EPSILON_CENTS = 0L
+    // Changes to donor eligibility or allocation order must invalidate proposals
+    // produced by older engines, so a partially compensated deficit can be retried
+    // using the remaining effective category balances without repeating old transfers.
+    private const val FINGERPRINT_MODEL_VERSION = "pooled-donors-pro-rata-v2"
 
     private data class Donor(
         val name: String,
@@ -585,6 +589,7 @@ object BudgetRedistributionCalculator {
         categories: List<RedistributionCategoryInput>
     ): String {
         val canonical = buildString {
+            append(FINGERPRINT_MODEL_VERSION).append('|')
             append(periodStart).append('|').append(periodEnd).append('|')
             append(decimal(periodIncome)).append('\n')
             categories.sortedBy { normalized(it.name) }.forEach { input ->
