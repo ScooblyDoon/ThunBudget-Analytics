@@ -6396,8 +6396,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     }
     if(showSettings) SettingsDialog(
         income, savingsGoal, categories, periodStart, periodEnd,
-        selectedPeriodAllocatedPercent = overviewCategoryBudgetReconciliation.allocatedPercent,
-        selectedPeriodBudgetDifference = overviewCategoryBudgetReconciliation.variance.toLegacyRubles(),
         darkTheme=darkTheme,
         bankNotificationAccessEnabled=bankNotificationAccessEnabled,
         bankListenerDiagnostics=bankListenerDiagnostics,
@@ -8011,8 +8009,6 @@ private fun ManualReserveTransferDialog(
 @Composable
 private fun SettingsDialog(
     income:Double,savings:Double,categories:List<BudgetCategory>,start:String,end:String,
-    selectedPeriodAllocatedPercent: Double,
-    selectedPeriodBudgetDifference: Double,
     darkTheme:Boolean,
     bankNotificationAccessEnabled:Boolean,
     bankListenerDiagnostics:NotificationListenerDiagnostics,
@@ -8053,18 +8049,6 @@ private fun SettingsDialog(
     val parsedTo = parseUserDate(to)
     val validDates = parsedFrom != null && parsedTo != null && !parsedTo.isBefore(parsedFrom)
     val parsedCategoryPercents = categoryPercentTexts.map { it.replace(',', '.').toDoubleOrNull() }
-    val safeSelectedPeriodAllocatedPercent = selectedPeriodAllocatedPercent
-        .takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-    val selectedPeriodUnallocatedPercent =
-        (100.0 - safeSelectedPeriodAllocatedPercent).coerceAtLeast(0.0)
-    val selectedPeriodOverAllocatedPercent =
-        (safeSelectedPeriodAllocatedPercent - 100.0).coerceAtLeast(0.0)
-    val safeSelectedPeriodBudgetDifference = selectedPeriodBudgetDifference
-        .takeIf { it.isFinite() } ?: 0.0
-    val selectedPeriodLabel = runCatching {
-        val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
-        "${LocalDate.parse(start).format(dateFormatter)} — ${LocalDate.parse(end).format(dateFormatter)}"
-    }.getOrDefault("$start — $end")
     val validPriorityFloors = cats.all {
         it.minimumProtectedRemainingPercent.isFinite() &&
             it.minimumProtectedRemainingPercent in 0.0..95.0
@@ -8163,8 +8147,7 @@ private fun SettingsDialog(
                                 }
                                 if (category.priorityCategory) {
                                     Text(
-                                        "Сохранять не менее " + category.minimumProtectedRemainingPercent.toInt() +
-                                            "% свободного лимита при перераспределении",
+                                        "Минимальный остаток: ${category.minimumProtectedRemainingPercent.toInt()}%",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -8179,11 +8162,6 @@ private fun SettingsDialog(
                                         },
                                         valueRange = 0f..95f,
                                         steps = 94
-                                    )
-                                    Text(
-                                        "Влияет только на передачу средств: категория по-прежнему может получать компенсацию.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -8207,13 +8185,6 @@ private fun SettingsDialog(
                                             sourceNames = sourceNames.filterIndexed { idx, _ -> idx != index }
                                         }) { Text("Удалить", color = MaterialTheme.colorScheme.error) }
                                     }
-                                }
-                                if (reserveCategory) {
-                                    Text(
-                                        "Ручной резерв — явно выделенная доля бюджета. Он защищён от автоматического перераспределения; нераспределённый буфер считается отдельно.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Text(
@@ -8245,49 +8216,13 @@ private fun SettingsDialog(
                         },modifier=Modifier.fillMaxWidth()) { Text("Добавить категорию") } }
                         item {
                             val percentTotal = parsedCategoryPercents.sumOf { it ?: 0.0 }
-                            val unallocated = (100.0 - percentTotal).coerceAtLeast(0.0)
-                            Text(
-                                "Общие настройки категорий: распределено ${String.format(Locale("ru", "RU"), "%.1f", percentTotal)}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (percentTotal > 100.0) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                "Базовый виртуальный буфер: ${String.format(Locale("ru", "RU"), "%.1f", unallocated)}%. Это разница в общей конфигурации категорий, а не доступный остаток буфера текущего периода.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Divider()
-                            Text(
-                                "План выбранного периода ($selectedPeriodLabel)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                "Распределено: ${String.format(Locale("ru", "RU"), "%.2f", safeSelectedPeriodAllocatedPercent)}% / 100%",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (selectedPeriodOverAllocatedPercent > 0.000001) {
-                                    MaterialTheme.colorScheme.error
-                                } else MaterialTheme.colorScheme.primary
-                            )
-                            if (selectedPeriodOverAllocatedPercent > 0.000001) {
+                            if (percentTotal > 100.0) {
                                 Text(
-                                    "Лимиты периода превышают общий бюджет на ${moneyWithKopecks(safeSelectedPeriodBudgetDifference.coerceAtLeast(0.0))}. Проверь ранее применённые перераспределения.",
+                                    "Сумма долей не должна превышать 100%.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error
                                 )
-                            } else {
-                                Text(
-                                    "Нераспределённые средства выбранного периода: ${String.format(Locale("ru", "RU"), "%.2f", selectedPeriodUnallocatedPercent)}%.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                            Text(
-                                "На странице «Обзор» показан этот периодный план с учётом сохранённых долей и уже выполненных переносов. Он может отличаться от общих настроек категорий.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                     "bank" -> Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {

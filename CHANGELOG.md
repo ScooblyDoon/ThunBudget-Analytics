@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.88
+- Simplify the Categories tab in Settings by removing duplicated general and selected-period allocation summaries.
+- Remove explanatory paragraphs from the physical reserve and priority-minimum controls; retain concise control labels.
+- Keep only a short validation message when configured category shares exceed 100%.
+- No changes to category allocation, redistribution, migration, or persistence logic.
+
+
 ## 1.3.87
 - Remove the default redistribution protection from the built-in "Другое" category.
 - Replace the repeated startup catch-all bootstrap with a persistent one-time compatibility migration.

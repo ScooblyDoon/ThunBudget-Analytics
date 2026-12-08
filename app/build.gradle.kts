@@ -8,16 +8,16 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Release artifact: ThunBudget Analytics 1.3.87 (versionCode 100), signed with the established release key.
-    // Automatically balances category limits and removes the hard-coded protection/recreation of "Другое".
-    // Category catch-all compatibility migration now runs once and preserves user edits. [final-apk]
+    // Release artifact: ThunBudget Analytics 1.3.88 (versionCode 101), signed with the established release key.
+    // Simplifies category settings: removes explanatory paragraphs and duplicated period summaries.
+    // Retains controls, concise labels, and validation; calculation and migration behavior unchanged. [final-apk]
 
     defaultConfig {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 100
-        versionName = "1.3.87"
+        versionCode = 101
+        versionName = "1.3.88"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
