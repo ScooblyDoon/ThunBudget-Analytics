@@ -1,5 +1,6 @@
 package ru.scooblydoon.thunbudget
 
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -202,6 +203,9 @@ internal object CategoryBudgetReconciliationCalculator {
         require(categoryBudgetAmounts.values.all { it.isFinite() }) {
             "Лимит категории должен быть конечным числом."
         }
+        require(preferredReductionAmounts.values.all { it.isFinite() }) {
+            "Корректировка переноса должна быть конечным числом."
+        }
 
         val total = Money.fromLegacyRubles(totalPeriodBudget.coerceAtLeast(0.0))
         val amounts = categoryBudgetAmounts.mapValuesTo(linkedMapOf()) { (_, amount) ->
@@ -226,9 +230,10 @@ internal object CategoryBudgetReconciliationCalculator {
             // could not be funded by the non-negative buffer balance.
             val preferredCapacities = preferredReductionAmounts.mapNotNull { (name, preferred) ->
                 val available = amounts[name] ?: 0L
+                val isProtected = normalizeCategoryName(name) in protectedNames
                 val preferredCents = Money.fromLegacyRubles(preferred.coerceAtLeast(0.0)).minorUnits
                 val capacity = minOf(available, preferredCents)
-                if (capacity > 0L) name to capacity else null
+                if (capacity > 0L && !isProtected) name to capacity else null
             }.toMap()
             reduceFrom(preferredCapacities, overage)
             overage = (currentAllocated() - total.minorUnits).coerceAtLeast(0L)

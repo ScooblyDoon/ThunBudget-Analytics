@@ -3165,9 +3165,6 @@ private fun ThunBudgetApp() {
             end = selectedOverviewPeriodEnd,
             periodIncomeIsDefined = periodIncomeRow != null || carryoverIncome != 0.0
         )
-    fun overviewCategoryBudgetBeforeReconciliation(categoryName: String): Double =
-        overviewCategoryBaseBudget(categoryName) +
-            (selectedPeriodRedistributionAdjustments[categoryName] ?: 0.0)
     val analyticsCycleCategoryPlan = ReportingPeriodCategoryPlanCalculator.cyclePlan(
         currentShares = currentCategoryShares,
         savedPlans = plansForAnalytics,
