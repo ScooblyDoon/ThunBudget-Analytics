@@ -145,3 +145,46 @@ internal object ReportingPeriodBudgetSummaryCalculator {
         )
     }
 }
+
+
+/**
+ * Reconciles the sum of all visible category limits (including the physical
+ * manual-reserve category) against the single reporting-period budget.
+ * Values are converted to kopecks before aggregation so card-level display
+ * rounding cannot hide an over-allocation.
+ */
+internal data class CategoryBudgetReconciliation(
+    val totalPeriodBudget: Money,
+    val allocatedCategoryBudget: Money
+) {
+    val variance: Money
+        get() = allocatedCategoryBudget - totalPeriodBudget
+
+    val overallocatedAmount: Money
+        get() = Money(variance.minorUnits.coerceAtLeast(0L))
+
+    val unallocatedAmount: Money
+        get() = Money((-variance.minorUnits).coerceAtLeast(0L))
+
+    val allocatedPercent: Double
+        get() = if (totalPeriodBudget.minorUnits > 0L) {
+            allocatedCategoryBudget.minorUnits.toDouble() * 100.0 /
+                totalPeriodBudget.minorUnits.toDouble()
+        } else 0.0
+}
+
+internal object CategoryBudgetReconciliationCalculator {
+    fun calculate(
+        totalPeriodBudget: Double,
+        categoryBudgetAmounts: List<Double>
+    ): CategoryBudgetReconciliation {
+        val total = Money.fromLegacyRubles(totalPeriodBudget)
+        val allocated = categoryBudgetAmounts.fold(Money(0L)) { sum, amount ->
+            sum + Money.fromLegacyRubles(amount)
+        }
+        return CategoryBudgetReconciliation(
+            totalPeriodBudget = total,
+            allocatedCategoryBudget = allocated
+        )
+    }
+}

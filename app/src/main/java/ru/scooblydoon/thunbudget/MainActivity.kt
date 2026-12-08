@@ -14,6 +14,8 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -3225,6 +3227,12 @@ private fun ThunBudgetApp() {
                 fallbackPercent = overviewCategoryPercent(category.name)
             )
         }
+    val overviewCategoryBudgetReconciliation = CategoryBudgetReconciliationCalculator.calculate(
+        totalPeriodBudget = planned,
+        categoryBudgetAmounts = orderedOverviewCategories
+            .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+            .map { category -> overviewCategoryBudget(category.name) }
+    )
     val overviewPeriodStart = LocalDate.parse(periodStart)
     val overviewPeriodEnd = LocalDate.parse(periodEnd)
     val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
@@ -3305,10 +3313,12 @@ private fun ThunBudgetApp() {
     val redistributionBaseUnallocatedAmount = (
         redistributionPeriodBudget - redistributionBasePlannedAmounts.values.sum()
     ).coerceAtLeast(0.0)
-    val redistributionUnallocatedAmount = (
+    val redistributionRawUnallocatedAmount =
         redistributionBaseUnallocatedAmount +
             (selectedPeriodRedistributionAdjustments[BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY] ?: 0.0)
-    ).coerceAtLeast(0.0)
+    val redistributionUnallocatedShortfallAmount =
+        (-redistributionRawUnallocatedAmount).coerceAtLeast(0.0)
+    val redistributionUnallocatedAmount = redistributionRawUnallocatedAmount.coerceAtLeast(0.0)
     val currentRedistributionInputs = remember(
         selectedOverviewPeriodStart, selectedOverviewPeriodEnd, today,
         categories, expenses, recurringPayments, redistributionForecast.categories,
@@ -4601,8 +4611,10 @@ private fun ThunBudgetApp() {
                                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                                     ) {
                                         Text(
-                                            "${String.format(Locale("ru", "RU"), "%.1f", overviewEffectiveCategoryShares.sumOf { it.second })}%",
-                                            color = visualPalette.positive,
+                                            "${String.format(Locale("ru", "RU"), "%.2f", overviewCategoryBudgetReconciliation.allocatedPercent)}%",
+                                            color = if (overviewCategoryBudgetReconciliation.overallocatedAmount.minorUnits > 0L) {
+                                                MaterialTheme.colorScheme.error
+                                            } else visualPalette.positive,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
@@ -4623,6 +4635,26 @@ private fun ThunBudgetApp() {
                                     IconButton(onClick={showCategoryManager=true}) {
                                         Icon(Icons.Outlined.Add, contentDescription = "Управление категориями", tint = MaterialTheme.colorScheme.primary)
                                     }
+                                }
+                                if (overviewCategoryBudgetReconciliation.overallocatedAmount.minorUnits > 0L) {
+                                    Text(
+                                        "Сумма лимитов категорий превышает общий бюджет на ${moneyWithKopecks(overviewCategoryBudgetReconciliation.overallocatedAmount.toLegacyRubles())}. Проверь применённые перераспределения.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else if (overviewCategoryBudgetReconciliation.unallocatedAmount.minorUnits > 0L) {
+                                    Text(
+                                        "Нераспределённый остаток лимитов: ${moneyWithKopecks(overviewCategoryBudgetReconciliation.unallocatedAmount.toLegacyRubles())}.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (redistributionUnallocatedShortfallAmount > 0.005) {
+                                    Text(
+                                        "После применённых переносов виртуальный буфер имеет дефицит ${moneyWithKopecks(redistributionUnallocatedShortfallAmount)}. Он не должен отображаться как нулевой без предупреждения.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
                                 }
                                 if (showOverviewCategories) {
                                     val categoryMetrics = orderedOverviewCategories.associate { category ->
@@ -6111,6 +6143,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     if (showOverviewSharePlanDialog) {
         OverviewPeriodCategorySharePlanDialog(
             initialShares = overviewEffectiveCategoryShares,
+            totalPeriodBudget = planned,
             periodStart = periodStart,
             periodEnd = periodEnd,
             onDismiss = { showOverviewSharePlanDialog = false },
@@ -6359,7 +6392,8 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     }
     if(showSettings) SettingsDialog(
         income, savingsGoal, categories, periodStart, periodEnd,
-        selectedPeriodAllocatedPercent = overviewEffectiveCategoryShares.sumOf { it.second },
+        selectedPeriodAllocatedPercent = overviewCategoryBudgetReconciliation.allocatedPercent,
+        selectedPeriodBudgetDifference = overviewCategoryBudgetReconciliation.variance.toLegacyRubles(),
         darkTheme=darkTheme,
         bankNotificationAccessEnabled=bankNotificationAccessEnabled,
         bankListenerDiagnostics=bankListenerDiagnostics,
@@ -7974,6 +8008,7 @@ private fun ManualReserveTransferDialog(
 private fun SettingsDialog(
     income:Double,savings:Double,categories:List<BudgetCategory>,start:String,end:String,
     selectedPeriodAllocatedPercent: Double,
+    selectedPeriodBudgetDifference: Double,
     darkTheme:Boolean,
     bankNotificationAccessEnabled:Boolean,
     bankListenerDiagnostics:NotificationListenerDiagnostics,
@@ -8015,9 +8050,13 @@ private fun SettingsDialog(
     val validDates = parsedFrom != null && parsedTo != null && !parsedTo.isBefore(parsedFrom)
     val parsedCategoryPercents = categoryPercentTexts.map { it.replace(',', '.').toDoubleOrNull() }
     val safeSelectedPeriodAllocatedPercent = selectedPeriodAllocatedPercent
-        .takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0
+        .takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
     val selectedPeriodUnallocatedPercent =
         (100.0 - safeSelectedPeriodAllocatedPercent).coerceAtLeast(0.0)
+    val selectedPeriodOverAllocatedPercent =
+        (safeSelectedPeriodAllocatedPercent - 100.0).coerceAtLeast(0.0)
+    val safeSelectedPeriodBudgetDifference = selectedPeriodBudgetDifference
+        .takeIf { it.isFinite() } ?: 0.0
     val selectedPeriodLabel = runCatching {
         val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
         "${LocalDate.parse(start).format(dateFormatter)} — ${LocalDate.parse(end).format(dateFormatter)}"
@@ -8221,10 +8260,25 @@ private fun SettingsDialog(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                "Распределено: ${String.format(Locale("ru", "RU"), "%.1f", safeSelectedPeriodAllocatedPercent)}% · Нераспределено: ${String.format(Locale("ru", "RU"), "%.1f", selectedPeriodUnallocatedPercent)}%",
+                                "Распределено: ${String.format(Locale("ru", "RU"), "%.2f", safeSelectedPeriodAllocatedPercent)}% / 100%",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (selectedPeriodOverAllocatedPercent > 0.000001) {
+                                    MaterialTheme.colorScheme.error
+                                } else MaterialTheme.colorScheme.primary
                             )
+                            if (selectedPeriodOverAllocatedPercent > 0.000001) {
+                                Text(
+                                    "Лимиты периода превышают общий бюджет на ${moneyWithKopecks(safeSelectedPeriodBudgetDifference.coerceAtLeast(0.0))}. Проверь ранее применённые перераспределения.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            } else {
+                                Text(
+                                    "Нераспределённые средства выбранного периода: ${String.format(Locale("ru", "RU"), "%.2f", selectedPeriodUnallocatedPercent)}%.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
                                 "На странице «Обзор» показан этот периодный план с учётом сохранённых долей и уже выполненных переносов. Он может отличаться от общих настроек категорий.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -8597,7 +8651,7 @@ private fun OverviewPeriodCategoryShareEditDialog(
     onSave: (Double) -> Unit
 ) {
     var percent by remember(categoryName, periodStart, periodEnd, initialPercent) {
-        mutableStateOf(initialPercent.toString())
+        mutableStateOf(formatPercentInput(initialPercent))
     }
     val value = percent.replace(',', '.').toDoubleOrNull()
     val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
@@ -8648,6 +8702,7 @@ private fun OverviewPeriodCategoryShareEditDialog(
 @Composable
 private fun OverviewPeriodCategorySharePlanDialog(
     initialShares: List<Pair<String, Double>>,
+    totalPeriodBudget: Double,
     periodStart: String,
     periodEnd: String,
     onDismiss: () -> Unit,
@@ -8655,7 +8710,7 @@ private fun OverviewPeriodCategorySharePlanDialog(
 ) {
     var values by remember(initialShares, periodStart, periodEnd) {
         mutableStateOf(initialShares.associate {
-            it.first to String.format(Locale.US, "%.1f", it.second)
+            it.first to formatPercentInput(it.second)
         })
     }
     val parsedValues = values.mapValues { (_, text) ->
@@ -8666,6 +8721,8 @@ private fun OverviewPeriodCategorySharePlanDialog(
     }
     val assignedTotal = parsedValues.values.sumOf { it ?: 0.0 }
     val unallocatedPercent = (100.0 - assignedTotal).coerceAtLeast(0.0)
+    val overAllocatedPercent = (assignedTotal - 100.0).coerceAtLeast(0.0)
+    val overAllocatedAmount = totalPeriodBudget.coerceAtLeast(0.0) * overAllocatedPercent / 100.0
     val canSave = allValuesValid && assignedTotal <= 100.000001
     val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
     val periodLabel = runCatching {
@@ -8714,11 +8771,19 @@ private fun OverviewPeriodCategorySharePlanDialog(
                     }
                 }
                 Divider()
-                Text(
-                    "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.1f", unallocatedPercent)}%",
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                )
+                if (overAllocatedPercent > 0.000001) {
+                    Text(
+                        "Превышение общего лимита: ${String.format(Locale("ru", "RU"), "%.3f", overAllocatedPercent)}% · ${moneyWithKopecks(overAllocatedAmount)}",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                } else {
+                    Text(
+                        "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.3f", unallocatedPercent)}%",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Text(
                     "Ручной резерв входит в распределённые категории и редактируется выше. Буфер не сохраняется как расходная категория.",
                     style = MaterialTheme.typography.bodySmall,
@@ -8737,7 +8802,7 @@ private fun OverviewPeriodCategorySharePlanDialog(
                     )
                 } else if (assignedTotal > 100.000001) {
                     Text(
-                        "Сумма распределённых категорий превышает 100%. Уменьши одну или несколько долей.",
+                        "Сумма лимитов категорий превышает общий бюджет на ${moneyWithKopecks(overAllocatedAmount)}. Уменьши доли или сначала проверь применённые переносы.",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -8786,6 +8851,15 @@ private fun plannedForPeriod(income: Double, percent: Double, start: String, end
     )
 
 private fun money(value:Double):String = String.format(Locale("ru","RU"),"%,.0f ₽",value)
+
+private fun moneyWithKopecks(value: Double): String =
+    String.format(Locale("ru", "RU"), "%,.2f ₽", value)
+
+private fun formatPercentInput(value: Double): String =
+    BigDecimal.valueOf(value)
+        .setScale(6, RoundingMode.HALF_UP)
+        .stripTrailingZeros()
+        .toPlainString()
 
 
 @OptIn(ExperimentalMaterial3Api::class)

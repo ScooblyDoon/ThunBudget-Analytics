@@ -101,4 +101,37 @@ class BudgetPlanningTest {
         assertEquals(1_250.0, result.amountPerDay, 0.001)
     }
 
+
+    @Test
+    fun categoryBudgetReconciliationDetectsElevenRublesBeyondWholePeriodBudget() {
+        val result = CategoryBudgetReconciliationCalculator.calculate(
+            totalPeriodBudget = 36_895.0,
+            categoryBudgetAmounts = listOf(
+                11_289.87,
+                4_261.3725,
+                1_789.0,
+                5_555.0,
+                2_512.0,
+                3_989.0,
+                4_500.0,
+                3_000.0, // Physical transfer category: "Резервные средства".
+                10.0
+            )
+        )
+
+        assertEquals(11.24, result.overallocatedAmount.toLegacyRubles(), 0.001)
+        assertEquals(0L, result.unallocatedAmount.minorUnits)
+        assertEquals(100.03047, result.allocatedPercent, 0.0001)
+    }
+
+    @Test
+    fun categoryBudgetReconciliationKeepsOneKopeckPrecisionWhenBudgetMatches() {
+        val result = CategoryBudgetReconciliationCalculator.calculate(
+            totalPeriodBudget = 100.0,
+            categoryBudgetAmounts = listOf(33.33, 33.33, 33.34)
+        )
+
+        assertEquals(0L, result.variance.minorUnits)
+        assertEquals(100.0, result.allocatedPercent, 0.000001)
+    }
 }

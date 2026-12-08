@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.85
+- Reconcile the sum of all Overview category limits against the exact reporting-period budget in kopecks.
+- Display any over-allocation in rubles and show when the post-transfer virtual buffer would otherwise be negative.
+- Keep period-share editor precision to six decimal places and expose over-allocation instead of rounding it away to 100.0%.
+- Format single-category share values without binary floating-point tails.
+- Keep the physical "Резервные средства" category separate from the virtual unallocated buffer.
+
+
 ## 1.3.84
 - Clarify that the category Settings buffer is the remainder of the overall category configuration, not the current selected-period buffer balance.
 - Show the selected reporting-period allocation and its unallocated percentage alongside the overall configuration in Settings.
