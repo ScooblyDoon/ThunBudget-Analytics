@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.82
+- Add an end-to-end screenshot regression test through the production forecast assembler and category protection rules.
+- Add per-category diagnostics showing planned amount, actual spending, future commitments, protected floor, eligible donor balance and the exact exclusion reason.
+- Include the redistribution algorithm version in proposal fingerprints so a newer algorithm can retry a still-uncovered deficit after an older partial transfer without duplicating already-covered funds.
+- Key automatic application on the calculated proposal itself so expense/plan refreshes cannot update the UI without re-running the apply decision.
+- Record the last automatic transfer persistence error and show it in the on-demand diagnostics dialog.
+- Keep the 316 ₽ screenshot target: five small donor balances combine to cover the deficit, leaving 227 ₽.
+
 ## 1.3.81
 - Pool positive unused balances across ordinary categories to compensate overspending, including balances below 5%.
 - Preserve the 20% / 15% / 10% donor priority bands and split transfers proportionally among donors in the same band, with exact kopeck rounding.
