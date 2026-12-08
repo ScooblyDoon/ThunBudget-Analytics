@@ -54,7 +54,10 @@ internal class MerchantCategoryRuleStore(context: Context) {
         val safeMerchant = ExpenseHistoryCategoryLearning.cleanMerchantName(merchant).take(100)
         val normalizedMerchant = ExpenseHistoryCategoryLearning.normalize(safeMerchant)
         val safeCategory = categoryName.trim().take(80)
-        require(normalizedMerchant.length >= 3 && safeCategory.isNotBlank())
+        // Operation labels such as "Перевод" or "Комиссия" are not merchants
+        // and must never become global manual rules for unrelated notifications.
+        if (!ExpenseHistoryCategoryLearning.isTrainableMerchantName(safeMerchant)) return
+        require(safeCategory.isNotBlank())
 
         val rows = readRows(MANUAL_KEY)
             .filterNot {
@@ -95,7 +98,7 @@ internal class MerchantCategoryRuleStore(context: Context) {
                 // operation prefix, amount/currency suffix or masked card tail.
                 val merchant = ExpenseHistoryCategoryLearning.cleanMerchantName(row.optString("merchant")).take(100)
                 val category = row.optString("category").trim()
-                if (ExpenseHistoryCategoryLearning.normalize(merchant).length < 3 || category.isBlank()) null
+                if (!ExpenseHistoryCategoryLearning.isTrainableMerchantName(merchant) || category.isBlank()) null
                 else StoredRule(merchant, category)
             }
         }.getOrDefault(emptyList())
