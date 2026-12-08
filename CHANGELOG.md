@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.81
+- Pool positive unused balances across ordinary categories to compensate overspending, including balances below 5%.
+- Preserve the 20% / 15% / 10% donor priority bands and split transfers proportionally among donors in the same band, with exact kopeck rounding.
+- Remove the additional global 2% of period income holdback; donor balances already account for actual spending, future expenses, recurring commitments and configured protection floors.
+- Keep the virtual unallocated buffer as the first funding source and protect the separately configured manual reserve from automatic transfers.
+- Run financial persistence operations in the Activity lifecycle scope; do not display normal Compose effect cancellation as an application error.
+- Remove static explanatory paragraphs beneath the Analytics switches.
+- Add regression coverage for the Pixel 8 screenshot case: a 316 ₽ overspend is covered from several small category balances.
+
 ## 1.3.14
 - Parse expense title independently from category in voice input (for example, “автобус 100 рублей в транспорт”).
 - Add rollback for applied dynamic allocations, restoring the previous manually configured category shares.
