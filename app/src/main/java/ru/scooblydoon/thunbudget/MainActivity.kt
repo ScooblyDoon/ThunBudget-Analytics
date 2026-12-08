@@ -521,7 +521,8 @@ internal class BudgetStore(
             BudgetCategory("Продукты", 25.0), BudgetCategory("Транспорт", 10.0),
             BudgetCategory("Жильё и ЖКХ", 20.0), BudgetCategory("Кафе и развлечения", 10.0),
             BudgetCategory("Покупки", 10.0), BudgetCategory("Здоровье", 5.0),
-            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0, protectedFromRedistribution = true)
+            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0, protectedFromRedistribution = true),
+            BudgetCategory(BudgetAllocationCalculator.RESERVE_CATEGORY, 0.0)
         )
         return runCatching {
             val a = JSONArray(raw); (0 until a.length()).map { val o=a.getJSONObject(it)
@@ -991,6 +992,96 @@ internal class BudgetStore(
         persistCategories(items)
         if (planStart != null && planEnd != null) saveReportingPeriodCategoryPlan(planStart, planEnd, items)
     }
+
+    /**
+     * Converts the old read-only remainder category to the new virtual pool.
+     * Financial preferences are transformed in one commit. The completion
+     * marker is written only after the updated automatic backup is created,
+     * so a failed backup safely retries this idempotent conversion.
+     */
+    fun migrateLegacyAutomaticReserveToVirtualBuffer(): Boolean =
+        synchronized(LEGACY_FINANCIAL_MUTATION_LOCK) {
+            val marker = BudgetAllocationModelMigration.PREFERENCE_KEY
+            if (prefs.getBoolean(marker, false)) return@synchronized false
+
+            val categoriesRaw = prefs.getString("categories", null)
+            val categories = loadCategories()
+            if (categoriesRaw != null) {
+                val rawCount = JSONArray(categoriesRaw).length()
+                require(categories.size == rawCount) {
+                    "Сохранённые категории повреждены. Миграция долей остановлена без изменения данных."
+                }
+                BudgetAllocationModelMigration.requireNoVirtualCategoryCollision(categories)
+            }
+
+            val manualRaw = prefs.getString("analytics_manual_allocation_snapshot", null)
+            val manualSnapshot = if (manualRaw != null) {
+                loadManualAllocationSnapshot() ?: throw IllegalStateException(
+                    "Ручной снимок распределения повреждён. Миграция остановлена без изменения данных."
+                )
+            } else null
+            BudgetAllocationModelMigration.requireNoVirtualCategoryCollision(manualSnapshot.orEmpty())
+
+            val plansRaw = prefs.getString("reporting_period_category_plans_v1", null)
+            val plans = if (plansRaw != null) loadReportingPeriodCategoryPlansForMigration() else emptyMap()
+            val ledgerRaw = prefs.getString(REDISTRIBUTION_LEDGER_KEY, null)
+            val ledger = if (ledgerRaw != null) BudgetRedistributionLedgerCodec.decode(ledgerRaw) else emptyList()
+
+            fun encodeCategories(items: List<BudgetCategory>): String = JSONArray().apply {
+                items.forEach { item ->
+                    val row = JSONObject().put("name", item.name).put("percent", item.percent)
+                    item.protectedFromRedistribution?.let { row.put("protectedFromRedistribution", it) }
+                    row.put("priorityCategory", item.priorityCategory)
+                        .put("minimumProtectedRemainingPercent", item.minimumProtectedRemainingPercent)
+                    put(row)
+                }
+            }.toString()
+
+            fun encodePlans(values: Map<Pair<String, String>, Map<String, Double>>): String =
+                JSONArray().apply {
+                    values.entries.sortedBy { it.key.first }.forEach { (range, shares) ->
+                        val shareArray = JSONArray()
+                        shares.forEach { (name, percent) ->
+                            shareArray.put(JSONObject().put("name", name).put("percent", percent))
+                        }
+                        put(
+                            JSONObject()
+                                .put("start", range.first)
+                                .put("end", range.second)
+                                .put("shares", shareArray)
+                        )
+                    }
+                }.toString()
+
+            val migratedCategories = BudgetAllocationModelMigration.migrateCategories(categories)
+            val migratedManual = BudgetAllocationModelMigration.migrateManualAllocationSnapshot(manualSnapshot)
+            val migratedPlans = BudgetAllocationModelMigration.migratePeriodPlans(plans)
+            val migratedLedger = BudgetAllocationModelMigration.migrateTransfers(ledger)
+            BudgetRedistributionLedgerCodec.validate(migratedLedger)
+
+            val editor = prefs.edit()
+            if (categoriesRaw != null) editor.putString("categories", encodeCategories(migratedCategories))
+            if (manualRaw != null && migratedManual != null) {
+                editor.putString("analytics_manual_allocation_snapshot", encodeCategories(migratedManual))
+            }
+            if (plansRaw != null) {
+                editor.putString("reporting_period_category_plans_v1", encodePlans(migratedPlans))
+            }
+            if (ledgerRaw != null) {
+                editor.putString(REDISTRIBUTION_LEDGER_KEY, BudgetRedistributionLedgerCodec.encode(migratedLedger))
+            }
+            check(editor.commit()) {
+                "Не удалось атомарно преобразовать старые доли резерва. Исходные данные сохранены."
+            }
+
+            // If backup creation fails, leave the marker absent so that the
+            // next launch retries the idempotent update and backup creation.
+            saveAutomaticBackup()
+            check(prefs.edit().putBoolean(marker, true).commit()) {
+                "Данные преобразованы, но не удалось зафиксировать маркер миграции."
+            }
+            true
+        }
 
     private fun persistCategories(items: List<BudgetCategory>) {
         val a = JSONArray()
@@ -1890,13 +1981,19 @@ private fun ThunBudgetApp() {
     val expenseWriteDataSource = mainDataSources.expenses
     val expenseWriteMutex = financialWriteMutex
     var expenseWriteVersion by remember { mutableStateOf(0L) }
+    // Automatic redistribution must react only after an expense write has committed.
+    // The optimistic Compose list changes before persistence and must never trigger a transfer.
+    var successfulExpenseWriteRevision by remember { mutableStateOf(0L) }
     val incomeWriteDataSource = mainDataSources.income
     val incomeWriteMutex = financialWriteMutex
     var incomeWriteVersion by remember { mutableStateOf(0L) }
     val categoryWriteDataSource = mainDataSources.categories
     var categoryWriteVersion by remember { mutableStateOf(0L) }
     val budgetRedistributionWriteDataSource = mainDataSources.redistribution
-    val screenDataScope = rememberCoroutineScope()
+    // Financial writes and lifecycle refreshes must outlive transient Compose
+    // recompositions. A composition-owned scope can already be cancelled when
+    // ON_RESUME or a delayed UI callback tries to launch a persistence operation.
+    val screenDataScope = lifecycleOwner.lifecycleScope
     var screenDataRefreshJob by remember { mutableStateOf<Job?>(null) }
     var screenDataRefreshing by remember { mutableStateOf(true) }
     var screenDataReady by remember { mutableStateOf(false) }
@@ -2074,6 +2171,10 @@ private fun ThunBudgetApp() {
     var showUndoConfirmation by remember { mutableStateOf(false) }
     var showResetConfirmation by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showManualReserveTransferDialog by remember { mutableStateOf(false) }
+    var manualReserveTransferInProgress by remember { mutableStateOf(false) }
+    var showBudgetRedistributionDiagnostics by remember { mutableStateOf(false) }
+    var lastBudgetRedistributionError by remember { mutableStateOf<String?>(null) }
     var hasAutomaticBackup by remember { mutableStateOf(false) }
     var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
     LaunchedEffect(showSettings, automaticBackupDataSource) {
@@ -2351,6 +2452,9 @@ private fun ThunBudgetApp() {
                     try {
                         // One IO-bound load hydrates all financial state on both the first launch
                         // and subsequent returns to the foreground.
+                        financialWriteMutex.withLock {
+                            categoryWriteDataSource.migrateLegacyAutomaticReserveToVirtualBuffer()
+                        }
                         val snapshot = screenDataSource.load()
                         applyScreenDataSnapshot(snapshot)
                         canUndo = actionUndoDataSource.hasUndo()
@@ -2668,6 +2772,7 @@ private fun ThunBudgetApp() {
                         incomeEntries = snapshot.incomeEntries
                         periodIncomes = snapshot.periodIncomes
                         canUndo = actionUndoDataSource.hasUndo()
+                        successfulExpenseWriteRevision += 1L
                     }
                     onSuccess()
                 }.onFailure { error ->
@@ -3195,11 +3300,19 @@ private fun ThunBudgetApp() {
     val redistributionPlannedAmounts = redistributionBasePlannedAmounts.mapValues { (name, baseAmount) ->
         (baseAmount + (selectedPeriodRedistributionAdjustments[name] ?: 0.0)).coerceAtLeast(0.0)
     }
-    val currentBudgetRedistributionProposal = remember(
-        selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionPeriodBudget,
-        categories, expenses, recurringPayments, redistributionForecast, redistributionPlannedAmounts, today
+    val redistributionBaseUnallocatedAmount = (
+        redistributionPeriodBudget - redistributionBasePlannedAmounts.values.sum()
+    ).coerceAtLeast(0.0)
+    val redistributionUnallocatedAmount = (
+        redistributionBaseUnallocatedAmount +
+            (selectedPeriodRedistributionAdjustments[BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY] ?: 0.0)
+    ).coerceAtLeast(0.0)
+    val currentRedistributionInputs = remember(
+        selectedOverviewPeriodStart, selectedOverviewPeriodEnd, today,
+        categories, expenses, recurringPayments, redistributionForecast.categories,
+        redistributionPlannedAmounts, redistributionUnallocatedAmount
     ) {
-        val inputs = BudgetRedistributionForecastAssembler.buildInputs(
+        BudgetRedistributionForecastAssembler.buildInputs(
             periodStart = selectedOverviewPeriodStart,
             periodEnd = selectedOverviewPeriodEnd,
             today = today,
@@ -3208,19 +3321,37 @@ private fun ThunBudgetApp() {
             recurringPayments = recurringPayments,
             forecasts = redistributionForecast.categories,
             plannedAmounts = redistributionPlannedAmounts,
-            includeStatisticalForecast = false
+            includeStatisticalForecast = false,
+            unallocatedBufferAmount = redistributionUnallocatedAmount
         )
+    }
+    val manualReserveAvailableAmount = currentRedistributionInputs
+        .firstOrNull {
+            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }?.let { reserve ->
+            (reserve.plannedAmount - reserve.actualToDate -
+                reserve.knownFutureExpenses - reserve.unpaidRecurringPayments
+            ).coerceAtLeast(0.0)
+        } ?: 0.0
+    val currentBudgetRedistributionProposal = remember(
+        selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionPeriodBudget,
+        currentRedistributionInputs, redistributionBasePlannedAmounts,
+        redistributionBaseUnallocatedAmount
+    ) {
         BudgetRedistributionCalculator.calculate(
             periodStart = selectedOverviewPeriodStart,
             periodEnd = selectedOverviewPeriodEnd,
             periodIncome = redistributionPeriodBudget,
-            categories = inputs,
+            categories = currentRedistributionInputs,
             // Calculate against the effective (already adjusted) budgets, but
             // fingerprint the original period plan so a restart cannot apply
             // the very same transfer proposal a second time.
-            fingerprintCategories = inputs.map { input ->
+            fingerprintCategories = currentRedistributionInputs.map { input ->
                 input.copy(
-                    plannedAmount = redistributionBasePlannedAmounts[input.name] ?: input.plannedAmount
+                    plannedAmount = if (input.name.equals(
+                        BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true
+                    )) redistributionBaseUnallocatedAmount
+                    else redistributionBasePlannedAmounts[input.name] ?: input.plannedAmount
                 )
             }
         )
@@ -3321,12 +3452,18 @@ private fun ThunBudgetApp() {
         screenDataReady,
         autoRedistributionEnabled,
         autoAllocationEnabled,
+        // The proposal depends on the fully assembled period inputs, including
+        // persisted expense rows and plan/ledger reconciliation. Key the effect
+        // on the proposal itself so no data refresh can update the screen without
+        // re-running the automatic apply decision.
+        currentBudgetRedistributionProposal,
         selectedOverviewPeriodCategoryPlan,
         selectedOverviewPeriodStart,
         selectedOverviewPeriodEnd,
         redistributionPeriodBudget,
         categories,
-        expenses,
+        successfulExpenseWriteRevision,
+        redistributionLedger,
         recurringPayments,
         redistributionForecast.categories,
         today
@@ -3339,16 +3476,28 @@ private fun ThunBudgetApp() {
             )
         ) return@LaunchedEffect
 
-        runCatching {
-            financialWriteMutex.withLock {
+        try {
+            val result = financialWriteMutex.withLock {
                 budgetRedistributionWriteDataSource.apply(
                     currentBudgetRedistributionProposal,
                     java.time.Instant.now().toString()
                 )
             }
-        }.onSuccess { result ->
             redistributionLedger = result.snapshot.budgetRedistributionTransfers
             canUndo = actionUndoDataSource.hasUndo()
+            lastBudgetRedistributionError = null
+            Toast.makeText(
+                context,
+                "Автокомпенсация: перераспределено ${money(currentBudgetRedistributionProposal.totalTransferred)}.",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (currentBudgetRedistributionProposal.totalUncovered > 0.0001) {
+                Toast.makeText(
+                    context,
+                    "Не удалось покрыть ${money(currentBudgetRedistributionProposal.totalUncovered)} перерасхода: свободного бюджета недостаточно.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             result.backupWarning?.let { warning ->
                 Toast.makeText(
                     context,
@@ -3356,12 +3505,83 @@ private fun ThunBudgetApp() {
                     Toast.LENGTH_LONG
                 ).show()
             }
-        }.onFailure { error ->
+        } catch (error: Exception) {
+            // Compose cancels an effect when its keys change or it leaves the
+            // composition. That normal cancellation must never be shown as an
+            // application failure toast.
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            lastBudgetRedistributionError = error.message ?: "Неизвестная ошибка сохранения переноса."
             Toast.makeText(
                 context,
                 error.message ?: "Не удалось автоматически перераспределить бюджет.",
                 Toast.LENGTH_LONG
             ).show()
+        }
+    }
+
+    fun launchManualReserveTransfer(destinationCategory: String, amount: Double) {
+        if (!amount.isFinite() || amount <= 0.0 ||
+            amount > manualReserveAvailableAmount + 0.0001
+        ) {
+            Toast.makeText(
+                context,
+                "Недостаточно свободных средств в ручном резерве. Доступно: ${money(manualReserveAvailableAmount)}.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val appliedAt = java.time.Instant.now().toString()
+        val proposal = runCatching {
+            BudgetRedistributionCalculator.manualReserveTransferProposal(
+                periodStart = selectedOverviewPeriodStart,
+                periodEnd = selectedOverviewPeriodEnd,
+                destinationCategory = destinationCategory,
+                amount = amount,
+                createdAt = appliedAt
+            )
+        }.getOrElse { error ->
+            Toast.makeText(
+                context,
+                error.message ?: "Не удалось подготовить ручной перевод.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        if (manualReserveTransferInProgress) return
+        manualReserveTransferInProgress = true
+        screenDataScope.launch {
+            try {
+                runCatching {
+                    financialWriteMutex.withLock {
+                        budgetRedistributionWriteDataSource.applyManual(proposal, appliedAt)
+                    }
+                }.onSuccess { result ->
+                    redistributionLedger = result.snapshot.budgetRedistributionTransfers
+                    canUndo = actionUndoDataSource.hasUndo()
+                    showManualReserveTransferDialog = false
+                    selectedCategory = null
+                    Toast.makeText(
+                        context,
+                        "Переведено ${money(amount)} из ручного резерва в «$destinationCategory». Действие можно отменить.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    result.backupWarning?.let { warning ->
+                        Toast.makeText(
+                            context,
+                            "Перевод сохранён, но резервная копия не обновлена: $warning",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }.onFailure { error ->
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Не удалось выполнить перевод из ручного резерва.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } finally {
+                manualReserveTransferInProgress = false
+            }
         }
     }
 
@@ -4578,6 +4798,23 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             }
                                         )
                                     }
+                                    if (autoRedistributionEnabled &&
+                                        currentBudgetRedistributionProposal.totalUncovered > 0.0001
+                                    ) {
+                                        Text(
+                                            "Не покрыто перераспределением: ${money(currentBudgetRedistributionProposal.totalUncovered)}.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (autoRedistributionEnabled) {
+                                        TextButton(
+                                            onClick = { showBudgetRedistributionDiagnostics = true },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("Диагностика распределения")
+                                        }
+                                    }
                                     Divider()
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Column(
@@ -4585,11 +4822,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             Text("Рассчитывать доли по истории периодов", fontWeight = FontWeight.SemiBold)
-                                            Text(
-                                                "Для нового периода анализируются завершённые периоды того же типа. Доли можно изменить карандашом у категории.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
                                         }
                                         Switch(checked = autoAllocationEnabled, onCheckedChange = { enabled ->
                                             if (enabled) {
@@ -5864,9 +6096,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     }
     if (showOverviewSharePlanDialog) {
         OverviewPeriodCategorySharePlanDialog(
-            initialShares = overviewEffectiveCategoryShares.filterNot {
-                it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-            },
+            initialShares = overviewEffectiveCategoryShares,
             periodStart = periodStart,
             periodEnd = periodEnd,
             onDismiss = { showOverviewSharePlanDialog = false },
@@ -5919,6 +6149,29 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             }
         )
     }
+    if (showBudgetRedistributionDiagnostics) {
+        BudgetRedistributionDiagnosticsDialog(
+            periodStart = selectedOverviewPeriodStart,
+            periodEnd = selectedOverviewPeriodEnd,
+            periodIncome = redistributionPeriodBudget,
+            enabled = autoRedistributionEnabled,
+            proposal = currentBudgetRedistributionProposal,
+            existingLedger = redistributionLedger,
+            lastApplyError = lastBudgetRedistributionError,
+            onDismiss = { showBudgetRedistributionDiagnostics = false }
+        )
+    }
+    if (showManualReserveTransferDialog) {
+        ManualReserveTransferDialog(
+            categories = categories,
+            availableAmount = manualReserveAvailableAmount,
+            isSaving = manualReserveTransferInProgress,
+            onDismiss = { if (!manualReserveTransferInProgress) showManualReserveTransferDialog = false },
+            onConfirm = { destination, amount ->
+                launchManualReserveTransfer(destination, amount)
+            }
+        )
+    }
     selectedCategory?.let { categoryName ->
         val cat=categories.firstOrNull { it.name==categoryName }
         var categorySort by remember(categoryName) { mutableStateOf("Дата") }
@@ -5946,6 +6199,23 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         style = MaterialTheme.typography.labelSmall,
                         color = if ((metrics.remainingPercent ?: 0.0) < 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (categoryName.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)) {
+                    Text(
+                        "Доступно для ручного перевода: ${money(manualReserveAvailableAmount)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            selectedCategory = null
+                            showManualReserveTransferDialog = true
+                        },
+                        enabled = manualReserveAvailableAmount > 0.0,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Перевести в категорию")
+                    }
                 }
                 Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     var sortExpanded by remember { mutableStateOf(false) }
@@ -7407,6 +7677,285 @@ private fun AddExpenseDialog(categories:List<BudgetCategory>,initialCategory:Str
 }
 
 @Composable
+private fun BudgetRedistributionDiagnosticsDialog(
+    periodStart: LocalDate,
+    periodEnd: LocalDate,
+    periodIncome: Double,
+    enabled: Boolean,
+    proposal: BudgetRedistributionProposal,
+    existingLedger: List<AppliedBudgetRedistributionTransfer>,
+    lastApplyError: String?,
+    onDismiss: () -> Unit
+) {
+    val matchingTransfers = remember(proposal.fingerprint, existingLedger) {
+        existingLedger.filter { it.proposalFingerprint == proposal.fingerprint }
+    }
+    val eligibleDonors = proposal.donorDiagnostics.filter { it.eligibleAsDonor }
+    val eligibleTotal = eligibleDonors.sumOf { it.transferableAmount }
+    val applyAllowed = BudgetRedistributionCalculator.shouldApplyAutomatically(
+        enabled = enabled,
+        proposal = proposal,
+        existingLedger = existingLedger
+    )
+    val statusText = when {
+        !lastApplyError.isNullOrBlank() ->
+            "Последняя попытка записи переноса завершилась ошибкой: $lastApplyError"
+        !enabled -> "Автоматическая компенсация выключена."
+        proposal.deficits.isEmpty() ->
+            "Калькулятор не обнаружил перерасхода в выбранном отчётном периоде."
+        matchingTransfers.isNotEmpty() ->
+            "Предложение с таким отпечатком уже записано в журнале. Повторное применение заблокировано."
+        proposal.transfers.isEmpty() ->
+            "Перерасход найден, но источники для компенсации не прошли условия допуска."
+        proposal.totalUncovered > 0.0001 ->
+            "Компенсация рассчитана частично: доступных средств недостаточно для полного покрытия."
+        applyAllowed ->
+            "Источник средств найден. Предложение ожидает автоматической записи."
+        else ->
+            "Предложение не будет применено автоматически. Проверьте переключатель и журнал переносов."
+    }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Диагностика распределения") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "${periodStart.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))} — " +
+                        periodEnd.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text("Доход для расчёта: ${money(periodIncome)}")
+                Text("Перерасходов найдено: ${proposal.deficits.size}")
+                Text("Доступно у доноров: ${money(eligibleTotal)}")
+                Text("Предлагается перенести: ${money(proposal.totalTransferred)}")
+                Text(
+                    "Не покрыто: ${money(proposal.totalUncovered)}",
+                    color = if (proposal.totalUncovered > 0.0001) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    statusText,
+                    color = if (applyAllowed || matchingTransfers.isNotEmpty()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (matchingTransfers.isNotEmpty()) {
+                    Text("Совпадающих записей в журнале: ${matchingTransfers.size}")
+                    matchingTransfers.forEach { transfer ->
+                        Text(
+                            "${transfer.fromCategory} → ${transfer.toCategory}: ${money(transfer.amount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (proposal.deficits.isNotEmpty()) {
+                    Divider()
+                    Text("Категории с перерасходом", fontWeight = FontWeight.SemiBold)
+                    proposal.deficits.forEach { deficit ->
+                        Text(
+                            "${deficit.category}: ${money(deficit.actualSpend)} из " +
+                                "${money(deficit.plannedAmount)}, не хватает ${money(deficit.amount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (proposal.transfers.isNotEmpty()) {
+                    Divider()
+                    Text("Распределённые переводы", fontWeight = FontWeight.SemiBold)
+                    proposal.transfers.forEach { transfer ->
+                        Text(
+                            "${transfer.fromCategory} → ${transfer.toCategory}: ${money(transfer.amount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Divider()
+                Text("Проверка каждой категории", fontWeight = FontWeight.SemiBold)
+                proposal.donorDiagnostics.forEach { item ->
+                    val status = when {
+                        item.isVirtualBuffer && item.transferableAmount > 0.0 -> "Первый источник"
+                        item.eligibleAsDonor -> "Донор"
+                        item.deficit > 0.0 -> "Получатель перерасхода"
+                        else -> "Исключена"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "${item.category} · $status",
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                item.eligibleAsDonor -> MaterialTheme.colorScheme.primary
+                                item.deficit > 0.0 -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            "Лимит: ${money(item.plannedAmount)} · факт: ${money(item.actualToDate)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Будущие расходы: ${money(item.knownFutureExpenses)} · " +
+                                "регулярные платежи: ${money(item.unpaidRecurringPayments)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Остаток: ${money(item.remainingAmount)} · " +
+                                "защищённый минимум: ${money(item.protectedMinimum)} · " +
+                                "доступно: ${money(item.transferableAmount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            item.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (item.eligibleAsDonor) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            }
+                        )
+                    }
+                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                Text(
+                    "Отпечаток предложения: ${proposal.fingerprint.take(16)}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualReserveTransferDialog(
+    categories: List<BudgetCategory>,
+    availableAmount: Double,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String, Double) -> Unit
+) {
+    val targets = remember(categories) {
+        categories.filterNot { category ->
+            category.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true) ||
+                category.name.equals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true) ||
+                category.name.equals("Перенос средств", ignoreCase = true)
+        }
+    }
+    var selectedTarget by remember(targets) {
+        mutableStateOf(targets.firstOrNull()?.name.orEmpty())
+    }
+    var amountText by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+    val amount = amountText.replace(',', '.').toDoubleOrNull()
+    val canConfirm = targets.isNotEmpty() &&
+        selectedTarget.isNotBlank() &&
+        amount != null &&
+        amount.isFinite() &&
+        amount > 0.0 &&
+        amount <= availableAmount + 0.0001
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Перевод из ручного резерва") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Свободно в ручном резерве: " +
+                        String.format(Locale("ru", "RU"), "%,.2f ₽", availableAmount),
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (targets.isEmpty()) {
+                    Text("Нет доступных категорий для перевода.")
+                } else {
+                    ExposedDropdownMenuBox(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = it }
+                    ) {
+                        OutlinedTextField(
+                            value = selectedTarget,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Категория-получатель") },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded)
+                            },
+                            modifier = Modifier.menuAnchor().fillMaxWidth(),
+                            colors = themedDialogOutlinedTextFieldColors()
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            targets.forEach { category ->
+                                DropdownMenuItem(
+                                    text = { Text(category.name) },
+                                    onClick = {
+                                        selectedTarget = category.name
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { char ->
+                            char.isDigit() || char == ',' || char == '.'
+                        } },
+                        label = { Text("Сумма перевода, ₽") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        colors = themedDialogOutlinedTextFieldColors()
+                    )
+                    if (amount != null && amount > availableAmount + 0.0001) {
+                        Text(
+                            "Сумма превышает доступный остаток ручного резерва.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Text(
+                        "Изменятся только плановые лимиты категорий. Реальные доходы и расходы не создаются. Перевод можно отменить.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val value = amount
+                    if (canConfirm && value != null) onConfirm(selectedTarget, value)
+                },
+                enabled = canConfirm && !isSaving
+            ) {
+                Text(if (isSaving) "Перевод…" else "Перевести")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Отмена") }
+        }
+    )
+}
+
+@Composable
 private fun SettingsDialog(
     income:Double,savings:Double,categories:List<BudgetCategory>,start:String,end:String,
     darkTheme:Boolean,
@@ -7457,6 +8006,12 @@ private fun SettingsDialog(
         parsedCategoryPercents.all { it != null && it.isFinite() && it >= 0.0 } &&
         cats.all { it.name.isNotBlank() } &&
         cats.map { it.name.trim().lowercase() }.distinct().size == cats.size &&
+        cats.none {
+            it.name.trim().equals(
+                BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                ignoreCase = true
+            )
+        } &&
         parsedCategoryPercents.sumOf { it ?: 0.0 } <= 100.0 &&
         validPriorityFloors
 
@@ -7471,20 +8026,6 @@ private fun SettingsDialog(
 
         val updatedCategories = cats.toMutableList()
         updatedCategories[index] = updatedCategories[index].copy(percent = parsed)
-        val reserveIndex = updatedCategories.indexOfFirst {
-            it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-        }
-        if (reserveIndex >= 0 && reserveIndex != index) {
-            val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, category ->
-                category.percent.takeIf {
-                    itemIndex != reserveIndex &&
-                        !category.name.equals("Перенос средств", ignoreCase = true)
-                }
-            }.sum()
-            val reserveRemainder = (100.0 - regularTotal).coerceAtLeast(0.0)
-            updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = reserveRemainder)
-            updatedTexts[reserveIndex] = reserveRemainder.toString()
-        }
         cats = updatedCategories
         categoryPercentTexts = updatedTexts
     }
@@ -7526,13 +8067,15 @@ private fun SettingsDialog(
                                     { value -> cats = cats.toMutableList().also { it[index] = it[index].copy(name = value) } },
                                     readOnly = reserveCategory,
                                     label = {
-                                        Text(if (reserveCategory) "Системная категория" else "Название категории")
+                                        Text(if (reserveCategory) "Резервная категория" else "Название категории")
                                     },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = themedDialogOutlinedTextFieldColors()
                                 )
-                                val alwaysProtected = category.name.trim().lowercase(Locale.ROOT).contains("накоп")
+                                val alwaysProtected =
+                                    category.name.trim().lowercase(Locale.ROOT).contains("накоп") ||
+                                        reserveCategory
                                 val isProtected = category.protectedFromRedistribution
                                     ?: BudgetRedistributionProtectionDefaults.isProtectedByDefault(category.name)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -7580,9 +8123,8 @@ private fun SettingsDialog(
                                     OutlinedTextField(
                                         value = categoryPercentTexts.getOrNull(index).orEmpty(),
                                         onValueChange = { raw -> updateCategoryPercent(index, raw) },
-                                        readOnly = reserveCategory,
                                         label = {
-                                            Text(if (reserveCategory) "Доля резерва, % (остаток)" else "Доля, %")
+                                            Text(if (reserveCategory) "Ручной резерв, %" else "Доля, %")
                                         },
                                         modifier = Modifier.weight(1f),
                                         singleLine = true,
@@ -7593,20 +8135,6 @@ private fun SettingsDialog(
                                         TextButton(onClick = {
                                             val updatedCategories = cats.filterIndexed { idx, _ -> idx != index }.toMutableList()
                                             val updatedTexts = categoryPercentTexts.filterIndexed { idx, _ -> idx != index }.toMutableList()
-                                            val reserveIndex = updatedCategories.indexOfFirst {
-                                                it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
-                                            }
-                                            if (reserveIndex >= 0) {
-                                                val regularTotal = updatedCategories.mapIndexedNotNull { itemIndex, item ->
-                                                    item.percent.takeIf {
-                                                        itemIndex != reserveIndex &&
-                                                            !item.name.equals("Перенос средств", ignoreCase = true)
-                                                    }
-                                                }.sum()
-                                                val remainder = (100.0 - regularTotal).coerceAtLeast(0.0)
-                                                updatedCategories[reserveIndex] = updatedCategories[reserveIndex].copy(percent = remainder)
-                                                updatedTexts[reserveIndex] = remainder.toString()
-                                            }
                                             cats = updatedCategories
                                             categoryPercentTexts = updatedTexts
                                             sourceNames = sourceNames.filterIndexed { idx, _ -> idx != index }
@@ -7615,14 +8143,18 @@ private fun SettingsDialog(
                                 }
                                 if (reserveCategory) {
                                     Text(
-                                        "Системная категория: её доля автоматически равна остатку обычных категорий до 100%. Она уже входит в общий бюджет и не создаёт отдельного расхода.",
+                                        "Ручной резерв — явно выделенная доля бюджета. Он защищён от автоматического перераспределения; нераспределённый буфер считается отдельно.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Text(
-                                        if (alwaysProtected) "Накопления всегда защищены" else "Не передавать остаток другим категориям",
+                                        when {
+                                            reserveCategory -> "Ручной резерв всегда защищён"
+                                            alwaysProtected -> "Накопления всегда защищены"
+                                            else -> "Не передавать остаток другим категориям"
+                                        },
                                         modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -7646,11 +8178,17 @@ private fun SettingsDialog(
                         },modifier=Modifier.fillMaxWidth()) { Text("Добавить категорию") } }
                         item {
                             val percentTotal = parsedCategoryPercents.sumOf { it ?: 0.0 }
+                            val unallocated = (100.0 - percentTotal).coerceAtLeast(0.0)
                             Text(
-                                "Сумма долей: " + percentTotal.toString() + "% (резерв — автоматически)",
+                                "Распределено по категориям: ${String.format(Locale("ru", "RU"), "%.1f", percentTotal)}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (percentTotal > 100.0) MaterialTheme.colorScheme.error
                                     else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.1f", unallocated)}%. Буфер доступен для автоматического покрытия превышений.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -8086,9 +8624,9 @@ private fun OverviewPeriodCategorySharePlanDialog(
     val allValuesValid = parsedValues.values.all { value ->
         value != null && value.isFinite() && value in 0.0..100.0
     }
-    val regularTotal = parsedValues.values.sumOf { it ?: 0.0 }
-    val reservePercent = (100.0 - regularTotal).coerceAtLeast(0.0)
-    val canSave = allValuesValid && regularTotal <= 100.000001
+    val assignedTotal = parsedValues.values.sumOf { it ?: 0.0 }
+    val unallocatedPercent = (100.0 - assignedTotal).coerceAtLeast(0.0)
+    val canSave = allValuesValid && assignedTotal <= 100.000001
     val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
     val periodLabel = runCatching {
         "${LocalDate.parse(periodStart).format(dateFormatter)} — ${LocalDate.parse(periodEnd).format(dateFormatter)}"
@@ -8108,7 +8646,7 @@ private fun OverviewPeriodCategorySharePlanDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "Измени проценты обычных категорий. Резерв автоматически заполнит остаток до 100%.",
+                    "Измени доли категорий, включая ручной резерв. Свободный остаток останется виртуальным буфером и не будет записан как категория.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -8136,29 +8674,18 @@ private fun OverviewPeriodCategorySharePlanDialog(
                     }
                 }
                 Divider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            BudgetAllocationCalculator.RESERVE_CATEGORY,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            "Автоматический остаток",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        "${String.format(Locale("ru", "RU"), "%.1f", reservePercent)}%",
-                        fontWeight = FontWeight.Bold,
-                        color = if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
-                }
                 Text(
-                    "Сумма долей: ${String.format(Locale("ru", "RU"), "%.1f", regularTotal + reservePercent)}% / 100%",
+                    "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.1f", unallocatedPercent)}%",
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (canSave) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+                Text(
+                    "Ручной резерв входит в распределённые категории и редактируется выше. Буфер не сохраняется как расходная категория.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Распределено: ${String.format(Locale("ru", "RU"), "%.1f", assignedTotal)}% / 100%",
                     fontWeight = FontWeight.SemiBold,
                     color = if (canSave) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                 )
@@ -8168,9 +8695,9 @@ private fun OverviewPeriodCategorySharePlanDialog(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
-                } else if (regularTotal > 100.000001) {
+                } else if (assignedTotal > 100.000001) {
                     Text(
-                        "Сумма обычных категорий превышает 100%. Уменьши одну или несколько долей.",
+                        "Сумма распределённых категорий превышает 100%. Уменьши одну или несколько долей.",
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )

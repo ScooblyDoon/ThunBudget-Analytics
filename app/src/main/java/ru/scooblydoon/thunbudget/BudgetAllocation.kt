@@ -20,6 +20,7 @@ data class AllocationWindow(val from: LocalDate, val to: LocalDate)
 
 object BudgetAllocationCalculator {
     const val RESERVE_CATEGORY = "Резервные средства"
+    const val UNALLOCATED_BUFFER_CATEGORY = "Нераспределённые средства"
 
     fun windowFor(asOf: LocalDate, expenses: List<AllocationExpense> = emptyList()): AllocationWindow {
         val lastCompletedMonth = YearMonth.from(asOf).minusMonths(1)
@@ -44,7 +45,11 @@ object BudgetAllocationCalculator {
     ): List<AllocationSuggestion> {
         val consumptionExpenses = expenses.filterNot { it.category.equals("Перенос средств", ignoreCase = true) }
         val window = windowFor(asOf, consumptionExpenses)
-        val knownCategories = categories.filterNot { it.equals(RESERVE_CATEGORY, ignoreCase = true) || it.equals("Перенос средств", ignoreCase = true) }
+        val knownCategories = categories.filterNot {
+            it.equals(RESERVE_CATEGORY, ignoreCase = true) ||
+                it.equals(UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true) ||
+                it.equals("Перенос средств", ignoreCase = true)
+        }
         val totals = knownCategories.associateWith { category ->
             consumptionExpenses.asSequence()
                 .filter { it.category.equals(category, ignoreCase = true) }
@@ -85,8 +90,9 @@ object BudgetAllocationCalculator {
     }
 
     /**
-     * Covers actual overspending from reserve categories first, then from categories
-     * whose forecast remains safely below their planned limit.
+     * Covers actual overspending from the virtual unallocated pool first, then
+     * from categories whose forecast remains safely below their planned limit.
+     * The explicitly assigned manual reserve is protected from automatic use.
      *
      * forecastSpentByCategory is the expected total spend for the selected period
      * (actual spend to date plus the forecast for its remaining days). Ordinary
@@ -111,13 +117,20 @@ object BudgetAllocationCalculator {
 
         // "Перенос средств" is a technical period-closing entry, never a
         // spending category, deficit, reserve or donor in redistribution.
-        val budgetCategories = categories.filterNot {
+        val configuredCategories = categories.filterNot {
             it.first.equals("Перенос средств", ignoreCase = true)
         }
+        val unallocatedPercent = (
+            100.0 - configuredCategories.sumOf { it.second.coerceAtLeast(0.0) }
+        ).coerceIn(0.0, 100.0)
+        val budgetCategories = if (unallocatedPercent > 0.0001) {
+            configuredCategories + (UNALLOCATED_BUFFER_CATEGORY to unallocatedPercent)
+        } else configuredCategories
 
         fun isReserve(name: String): Boolean =
-            name.equals(RESERVE_CATEGORY, ignoreCase = true) ||
-                name.equals("Непредвиденные расходы", ignoreCase = true)
+            name.equals(UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true)
+        fun isManualReserve(name: String): Boolean =
+            name.equals(RESERVE_CATEGORY, ignoreCase = true)
         val protectedNames = protectedDonorCategories.mapTo(mutableSetOf()) {
             it.trim().lowercase(java.util.Locale.ROOT)
         }
@@ -125,13 +138,16 @@ object BudgetAllocationCalculator {
             it.trim().lowercase(java.util.Locale.ROOT)
         }
         fun isProtected(name: String): Boolean =
-            name.equals("Накопления", ignoreCase = true) ||
+            isManualReserve(name) ||
+                name.equals("Накопления", ignoreCase = true) ||
                 name.trim().lowercase(java.util.Locale.ROOT) in protectedNames ||
                 BudgetRedistributionProtectionDefaults.isProtectedByDefault(name)
         fun hasEvidence(name: String): Boolean =
             evidenceNames == null || name.trim().lowercase(java.util.Locale.ROOT) in evidenceNames
 
-        val updated = categories.toMap().toMutableMap()
+        val updated = categories.toMap().toMutableMap().also {
+            if (unallocatedPercent > 0.0001) it[UNALLOCATED_BUFFER_CATEGORY] = unallocatedPercent
+        }
         val caps = budgetCategories.associate { it.first to it.second.coerceAtLeast(0.0) * budgetPerPercent }
         val actual = budgetCategories.associate { (name, _) -> name to (spentByCategory[name] ?: 0.0).coerceAtLeast(0.0) }
         val projected = budgetCategories.associate { (name, _) ->
@@ -220,34 +236,48 @@ object BudgetAllocationCalculator {
         else -> 0
     }
 
-    /** The reserve always absorbs the unallocated remainder and is hidden at exactly 100%. */
+    /** Unassigned percentage outside the explicitly configured category shares. */
     fun reservePercent(categoryPercents: List<Double>): Double =
-        (100.0 - categoryPercents.sum()).coerceIn(0.0, 100.0)
+        (100.0 - categoryPercents.filter { it.isFinite() }.sum()).coerceIn(0.0, 100.0)
 
+    /**
+     * Persists explicitly assigned shares only. The remainder is a virtual
+     * unallocated pool; the manual reserve stays an explicit category.
+     */
     fun withReserve(categoryPercents: List<Pair<String, Double>>): List<Pair<String, Double>> {
-        val regular = categoryPercents
-            .filterNot {
-                it.first.equals(RESERVE_CATEGORY, ignoreCase = true) ||
-                    it.first.equals("Перенос средств", ignoreCase = true)
-            }
+        val assigned = categoryPercents
+            .filterNot { it.first.equals("Перенос средств", ignoreCase = true) }
             .map { (name, percent) ->
                 name to (percent.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0)
             }
-
-        val rawTotal = regular.sumOf { it.second }
-        val normalized = if (rawTotal > 100.0) {
-            regular.map { (name, percent) -> name to (percent * 100.0 / rawTotal) }
-        } else {
-            regular
+        require(assigned.none {
+            it.first.equals(UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true)
+        }) {
+            "«$UNALLOCATED_BUFFER_CATEGORY» — виртуальная системная сумма, её нельзя сохранять как обычную категорию."
         }
-        val reserve = (100.0 - normalized.sumOf { it.second }).coerceAtLeast(0.0)
-        val result = if (reserve > 0.0001) normalized + (RESERVE_CATEGORY to reserve) else normalized
-
+        val manualReserve = assigned.firstOrNull {
+            it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
+        } ?: (RESERVE_CATEGORY to 0.0)
+        require(manualReserve.second <= 100.0) {
+            "Доля ручного резерва не может превышать 100%."
+        }
+        // The manual reserve is an explicit user choice. When regular shares
+        // exceed the remaining allocation, normalize only those regular shares;
+        // never silently rewrite the manually assigned reserve percentage.
+        val regularCategories = assigned.filterNot {
+            it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
+        }
+        val regularCapacity = (100.0 - manualReserve.second).coerceAtLeast(0.0)
+        val regularTotal = regularCategories.sumOf { it.second }
+        val normalizedRegular = if (regularTotal > regularCapacity && regularTotal > 0.0) {
+            regularCategories.map { (name, percent) ->
+                name to (percent * regularCapacity / regularTotal)
+            }
+        } else regularCategories
+        val normalized = normalizedRegular + manualReserve
         return if (categoryPercents.any { it.first.equals("Перенос средств", ignoreCase = true) }) {
-            result + ("Перенос средств" to 0.0)
-        } else {
-            result
-        }
+            normalized + ("Перенос средств" to 0.0)
+        } else normalized
     }
 }
 

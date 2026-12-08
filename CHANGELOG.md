@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.82
+- Add an end-to-end screenshot regression test through the production forecast assembler and category protection rules.
+- Add per-category diagnostics showing planned amount, actual spending, future commitments, protected floor, eligible donor balance and the exact exclusion reason.
+- Include the redistribution algorithm version in proposal fingerprints so a newer algorithm can retry a still-uncovered deficit after an older partial transfer without duplicating already-covered funds.
+- Key automatic application on the calculated proposal itself so expense/plan refreshes cannot update the UI without re-running the apply decision.
+- Record the last automatic transfer persistence error and show it in the on-demand diagnostics dialog.
+- Keep the 316 ₽ screenshot target: five small donor balances combine to cover the deficit, leaving 227 ₽.
+
+## 1.3.81
+- Pool positive unused balances across ordinary categories to compensate overspending, including balances below 5%.
+- Preserve the 20% / 15% / 10% donor priority bands and split transfers proportionally among donors in the same band, with exact kopeck rounding.
+- Remove the additional global 2% of period income holdback; donor balances already account for actual spending, future expenses, recurring commitments and configured protection floors.
+- Keep the virtual unallocated buffer as the first funding source and protect the separately configured manual reserve from automatic transfers.
+- Run financial persistence operations in the Activity lifecycle scope; do not display normal Compose effect cancellation as an application error.
+- Remove static explanatory paragraphs beneath the Analytics switches.
+- Add regression coverage for the Pixel 8 screenshot case: a 316 ₽ overspend is covered from several small category balances.
+
 ## 1.3.14
 - Parse expense title independently from category in voice input (for example, “автобус 100 рублей в транспорт”).
 - Add rollback for applied dynamic allocations, restoring the previous manually configured category shares.

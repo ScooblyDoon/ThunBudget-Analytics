@@ -121,12 +121,14 @@ class BudgetAllocationReportingCycleTest {
             categories = listOf(
                 "Транспорт" to 10.0,
                 "Донор A" to 25.0,
-                "Донор B" to 25.0
+                "Донор B" to 25.0,
+                "Накопления" to 40.0
             ),
             spentByCategory = mapOf(
                 "Транспорт" to 17000.0,
                 "Донор A" to 20000.0,
-                "Донор B" to 20000.0
+                "Донор B" to 20000.0,
+                "Накопления" to 0.0
             ),
             budgetPerPercent = 1000.0,
             safetyBufferPercent = 2.0
@@ -215,19 +217,19 @@ class BudgetAllocationReportingCycleTest {
         val result = BudgetAllocationCalculator.redistribute(
             categories = listOf(
                 "Транспорт" to 10.0,
-                "Резервные средства" to 20.0,
-                "Кафе" to 70.0
+                "Резервные средства" to 0.0,
+                "Кафе" to 40.0
             ),
             spentByCategory = mapOf(
                 "Транспорт" to 13000.0,
-                "Резервные средства" to 2000.0,
+                "Резервные средства" to 0.0,
                 "Кафе" to 0.0
             ),
             budgetPerPercent = 1000.0,
             safetyBufferPercent = 2.0
         )
 
-        assertEquals("Резервные средства", result.transfers.first().fromCategory)
+        assertEquals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, result.transfers.first().fromCategory)
         assertEquals(3000.0, result.totalTransferred, 0.001)
         assertEquals(0.0, result.totalUncovered, 0.001)
     }

@@ -78,8 +78,29 @@ internal object ReportingPeriodCategoryPlanCalculator {
             val value = storedValue?.takeIf { it.isFinite() && it in 0.0..100.0 } ?: current
             name to value
         }
-        return BudgetAllocationCalculator.withReserve(resolved).associate { (name, percent) ->
-            name to if (name.equals(TRANSFER_CATEGORY, ignoreCase = true)) 0.0 else percent
+        val hasManualReserve = resolved.any {
+            it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }
+        val manualReserve = resolved.firstOrNull {
+            it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+        }?.second?.coerceIn(0.0, 100.0) ?: 0.0
+        val ordinary = resolved.filterNot {
+            it.first.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true) ||
+                it.first.equals(TRANSFER_CATEGORY, ignoreCase = true)
+        }
+        val ordinaryTotal = ordinary.sumOf { it.second.coerceAtLeast(0.0) }
+        val ordinaryLimit = (100.0 - manualReserve).coerceAtLeast(0.0)
+        val ordinaryScale = if (ordinaryTotal > ordinaryLimit && ordinaryTotal > 0.0) {
+            ordinaryLimit / ordinaryTotal
+        } else 1.0
+        return buildMap {
+            ordinary.forEach { (name, percent) ->
+                put(name, percent.coerceAtLeast(0.0) * ordinaryScale)
+            }
+            if (hasManualReserve) put(BudgetAllocationCalculator.RESERVE_CATEGORY, manualReserve)
+            if (resolved.any { it.first.equals(TRANSFER_CATEGORY, ignoreCase = true) }) {
+                put(TRANSFER_CATEGORY, 0.0)
+            }
         }
     }
 

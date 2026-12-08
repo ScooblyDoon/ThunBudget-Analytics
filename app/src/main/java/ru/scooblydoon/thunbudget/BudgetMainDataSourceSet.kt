@@ -68,7 +68,7 @@ internal object BudgetMainDataSourceSetFactory {
                     screen = RoomBudgetScreenDataSource(provider),
                     expenses = RoomExpenseWriteDataSource(provider),
                     income = RoomIncomeWriteDataSource(provider),
-                    categories = RoomCategoryWriteDataSource(provider),
+                    categories = RoomCategoryWriteDataSource(provider, preferences),
                     recurringPayments = RoomRecurringPaymentWriteDataSource(provider),
                     flexiblePeriods = RoomFlexiblePeriodWriteDataSource(provider),
                     redistribution = RoomBudgetRedistributionWriteDataSource(provider),

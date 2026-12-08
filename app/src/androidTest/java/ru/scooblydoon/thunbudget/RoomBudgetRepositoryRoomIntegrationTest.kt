@@ -334,7 +334,19 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 )
             )
 
-            assertEquals(categories, updated.categories)
+            assertEquals(
+                categories,
+                updated.categories.filterNot {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }
+            )
+            assertEquals(
+                0.0,
+                updated.categories.single {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }.percent,
+                0.0001
+            )
             assertEquals(manualBaseline, updated.manualCategoryAllocations)
             assertEquals(listOf(importedExpense), updated.expenses)
             assertEquals(12_000_000L, updated.budgetSettings?.baseIncomeMinorUnits ?: 0L)
@@ -631,7 +643,16 @@ class RoomBudgetRepositoryRoomIntegrationTest {
 
             assertEquals(
                 listOf("Продукты и быт", "Транспорт"),
-                domain.categories.map { it.name }
+                domain.categories.filterNot {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }.map { it.name }
+            )
+            assertEquals(
+                0.0,
+                domain.categories.single {
+                    it.name.equals(BudgetAllocationCalculator.RESERVE_CATEGORY, ignoreCase = true)
+                }.percent,
+                0.0001
             )
             assertEquals("Продукты и быт", domain.expenses.single { it.id == 811L }.category)
             assertEquals("Транспорт", domain.expenses.single { it.id == 812L }.category)
@@ -735,7 +756,11 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             val after = repository.readDomainSnapshot()
 
             assertEquals(
-                mapOf("Транспорт" to 50.0, "Развлечения" to 30.0, BudgetAllocationCalculator.RESERVE_CATEGORY to 20.0),
+                mapOf(
+                    "Транспорт" to 50.0,
+                    "Развлечения" to 30.0,
+                    BudgetAllocationCalculator.RESERVE_CATEGORY to 0.0
+                ),
                 after.categories.associate { it.name to it.percent }
             )
             assertEquals("Продукты", after.expenses.single().category)
@@ -748,7 +773,7 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             val activePlan = after.reportingPeriodCategoryPlans["2026-11-24" to "2026-12-08"]
             assertEquals(50.0, activePlan?.get("Транспорт") ?: 0.0, 0.0001)
             assertEquals(30.0, activePlan?.get("Развлечения") ?: 0.0, 0.0001)
-            assertEquals(20.0, activePlan?.get(BudgetAllocationCalculator.RESERVE_CATEGORY) ?: 0.0, 0.0001)
+            assertEquals(0.0, activePlan?.get(BudgetAllocationCalculator.RESERVE_CATEGORY) ?: 0.0, 0.0001)
             assertEquals(updated.migrationMarkers, after.migrationMarkers)
         } finally {
             database.close()
@@ -1938,6 +1963,97 @@ class RoomBudgetRepositoryRoomIntegrationTest {
     }
 
     @Test
+    fun allocationModelMigrationPreservesMoneyAndMovesLegacyReserveToVirtualPoolAtomically() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(
+            context,
+            ThunBudgetDatabase::class.java
+        ).build()
+
+        try {
+            database.legacyMigrationMarkerDao().upsert(migrationMarker())
+            val repository = RoomBudgetRepository(database)
+            repository.saveBudgetSettings(
+                BudgetSettingsEntity(
+                    baseIncomeMinorUnits = 3_000_000L,
+                    savingsGoalPercent = 10.0,
+                    reportingFirstStartDay = 9,
+                    reportingFirstEndDay = 23,
+                    currentPeriodStartIso = "2026-11-09",
+                    currentPeriodEndIso = "2026-11-23",
+                    selectedReportingPeriod = 0,
+                    autoRedistributionEnabled = false,
+                    analyticsAutoAllocationEnabled = false,
+                    manualCategoryAllocationSnapshotPresent = true
+                )
+            )
+            val legacyCategories = listOf(
+                BudgetCategory("Продукты", 35.0),
+                BudgetCategory(BudgetAllocationCalculator.RESERVE_CATEGORY, 45.0),
+                BudgetCategory("Транспорт", 20.0)
+            )
+            val legacyExpense = Expense(901L, "Покупка", "Продукты", 123.45, "2026-11-12")
+            val legacyTransfer = AppliedBudgetRedistributionTransfer(
+                periodStart = LocalDate.parse("2026-11-09"),
+                periodEnd = LocalDate.parse("2026-11-23"),
+                fromCategory = BudgetAllocationCalculator.RESERVE_CATEGORY,
+                toCategory = "Продукты",
+                amount = 250.75,
+                proposalFingerprint = "d".repeat(64),
+                appliedAt = "2026-11-12T10:15:30Z"
+            )
+            repository.replaceCategories(legacyCategories)
+            repository.replaceManualCategoryAllocations(legacyCategories)
+            repository.replaceReportingPeriodCategoryPlans(
+                mapOf(
+                    ("2026-11-09" to "2026-11-23") to mapOf(
+                        "Продукты" to 35.0,
+                        BudgetAllocationCalculator.RESERVE_CATEGORY to 45.0,
+                        "Транспорт" to 20.0
+                    )
+                )
+            )
+            repository.replaceExpenses(listOf(legacyExpense))
+            repository.replaceBudgetRedistributionTransfers(listOf(legacyTransfer))
+            val before = repository.readDomainSnapshot()
+
+            repository.migrateLegacyAutomaticReserveToVirtualBuffer()
+            val after = repository.readDomainSnapshot()
+
+            assertEquals(
+                listOf(legacyExpense),
+                after.expenses
+            )
+            assertEquals(before.incomeEntries, after.incomeEntries)
+            assertEquals(before.migrationMarkers, after.migrationMarkers)
+            assertEquals(
+                0.0,
+                after.categories.single {
+                    it.name == BudgetAllocationCalculator.RESERVE_CATEGORY
+                }.percent,
+                0.0001
+            )
+            assertEquals(
+                0.0,
+                after.manualCategoryAllocations!!.single {
+                    it.name == BudgetAllocationCalculator.RESERVE_CATEGORY
+                }.percent,
+                0.0001
+            )
+            val migratedPlan = after.reportingPeriodCategoryPlans.values.single()
+            assertEquals(0.0, migratedPlan[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.0001)
+            assertEquals(45.0, BudgetAllocationCalculator.reservePercent(migratedPlan.values.toList()), 0.0001)
+            val migratedTransfer = after.budgetRedistributionTransfers.single()
+            assertEquals(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, migratedTransfer.fromCategory)
+            assertEquals(legacyTransfer.toCategory, migratedTransfer.toCategory)
+            assertEquals(legacyTransfer.amount, migratedTransfer.amount, 0.0001)
+            assertEquals(legacyTransfer.proposalFingerprint, migratedTransfer.proposalFingerprint)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun budgetRedistributionApplyAndUndoUseAtomicVerifiedRoomWrites() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(
@@ -1980,8 +2096,19 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                         protectedFromRedistribution = false
                     ),
                     RedistributionCategoryInput(
-                        name = "Резервные средства",
+                        name = BudgetAllocationCalculator.RESERVE_CATEGORY,
                         plannedAmount = 500.0,
+                        actualToDate = 0.0,
+                        knownFutureExpenses = 0.0,
+                        unpaidRecurringPayments = 0.0,
+                        variableForecast = 0.0,
+                        variableForecastUpper = 0.0,
+                        hasEvidence = false,
+                        protectedFromRedistribution = false
+                    ),
+                    RedistributionCategoryInput(
+                        name = BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                        plannedAmount = 400.0,
                         actualToDate = 0.0,
                         knownFutureExpenses = 0.0,
                         unpaidRecurringPayments = 0.0,
@@ -1993,6 +2120,13 @@ class RoomBudgetRepositoryRoomIntegrationTest {
                 )
             )
             assertTrue(proposal.transfers.isNotEmpty())
+            assertEquals(
+                BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                proposal.transfers.first().fromCategory
+            )
+            assertFalse(proposal.transfers.any {
+                it.fromCategory == BudgetAllocationCalculator.RESERVE_CATEGORY
+            })
 
             val preserved = AppliedBudgetRedistributionTransfer(
                 periodStart = LocalDate.parse("2026-10-24"),
@@ -2037,6 +2171,36 @@ class RoomBudgetRepositoryRoomIntegrationTest {
             assertThrows(IllegalStateException::class.java) {
                 runBlocking { repository.removeBudgetRedistributionProposal(proposal.fingerprint) }
             }
+
+            val manualProposal = BudgetRedistributionCalculator.manualReserveTransferProposal(
+                periodStart = LocalDate.parse("2026-11-09"),
+                periodEnd = LocalDate.parse("2026-11-23"),
+                destinationCategory = "Личные расходы",
+                amount = 175.25,
+                createdAt = "2026-12-07T18:30:00Z"
+            )
+            val afterManualTransfer = repository.applyBudgetRedistribution(
+                proposal = manualProposal,
+                appliedAt = "2026-12-07T18:30:00Z"
+            )
+            assertEquals(2, afterManualTransfer.size)
+            assertTrue(afterManualTransfer.any {
+                it.fromCategory == BudgetAllocationCalculator.RESERVE_CATEGORY &&
+                    it.toCategory == "Личные расходы" &&
+                    it.amount == 175.25
+            })
+            assertEquals(
+                2,
+                repository.readDomainSnapshot().budgetRedistributionTransfers.size
+            )
+            val afterManualUndo = repository.removeBudgetRedistributionProposal(
+                manualProposal.fingerprint
+            )
+            assertEquals(listOf(preserved), afterManualUndo)
+            assertEquals(
+                listOf(preserved),
+                repository.readDomainSnapshot().budgetRedistributionTransfers
+            )
         } finally {
             database.close()
         }

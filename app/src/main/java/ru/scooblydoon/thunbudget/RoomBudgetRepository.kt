@@ -592,6 +592,35 @@ internal class RoomBudgetRepository(
      * the existing application's behavior. The active reporting-period plan is
      * refreshed only when its allocation changes.
      */
+    /**
+     * One-time conversion from the pre-1.3.80 model where the read-only reserve
+     * row stored the unassigned remainder. This changes only allocation metadata
+     * and budget-only transfer labels; income and expense ledgers stay untouched.
+     */
+    suspend fun migrateLegacyAutomaticReserveToVirtualBuffer(): RoomBudgetDomainSnapshot =
+        updateDomainSnapshot { current ->
+            BudgetAllocationModelMigration.requireNoVirtualCategoryCollision(current.categories)
+            BudgetAllocationModelMigration.requireNoVirtualCategoryCollision(
+                current.manualCategoryAllocations.orEmpty()
+            )
+            val migratedTransfers = BudgetAllocationModelMigration.migrateTransfers(
+                current.budgetRedistributionTransfers
+            )
+            BudgetRedistributionLedgerCodec.validate(migratedTransfers)
+            current.copy(
+                categories = BudgetAllocationModelMigration.migrateCategories(current.categories),
+                manualCategoryAllocations =
+                    BudgetAllocationModelMigration.migrateManualAllocationSnapshot(
+                        current.manualCategoryAllocations
+                    ),
+                reportingPeriodCategoryPlans =
+                    BudgetAllocationModelMigration.migratePeriodPlans(
+                        current.reportingPeriodCategoryPlans
+                    ),
+                budgetRedistributionTransfers = migratedTransfers
+            )
+        }
+
     suspend fun saveCategoryConfiguration(
         items: List<BudgetCategory>,
         renamedNames: Map<String, String> = emptyMap(),

@@ -1,5 +1,6 @@
 package ru.scooblydoon.thunbudget
 
+import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -48,6 +49,9 @@ internal data class CategoryWriteResult(
 )
 
 internal interface CategoryWriteDataSource {
+    /** One-time conversion from the old automatic reserve remainder model. */
+    suspend fun migrateLegacyAutomaticReserveToVirtualBuffer()
+
     suspend fun save(
         categories: List<BudgetCategory>,
         renamedNames: Map<String, String>,
@@ -64,6 +68,11 @@ internal interface CategoryWriteDataSource {
 internal class SharedPreferencesCategoryWriteDataSource(
     private val store: BudgetStore
 ) : CategoryWriteDataSource {
+    override suspend fun migrateLegacyAutomaticReserveToVirtualBuffer() = withContext(Dispatchers.IO) {
+        store.migrateLegacyAutomaticReserveToVirtualBuffer()
+        Unit
+    }
+
     override suspend fun save(
         categories: List<BudgetCategory>,
         renamedNames: Map<String, String>,
@@ -93,8 +102,22 @@ internal class SharedPreferencesCategoryWriteDataSource(
 
 /** Future Room implementation. Configuration and every renamed reference share one DB transaction. */
 internal class RoomCategoryWriteDataSource(
-    private val provider: RoomBudgetRepositoryProvider
+    private val provider: RoomBudgetRepositoryProvider,
+    private val migrationPreferences: SharedPreferences
 ) : CategoryWriteDataSource {
+    override suspend fun migrateLegacyAutomaticReserveToVirtualBuffer() = withContext(Dispatchers.IO) {
+        val marker = BudgetAllocationModelMigration.PREFERENCE_KEY
+        if (!migrationPreferences.getBoolean(marker, false)) {
+            provider.withWriteRepository(recordUndoSnapshot = false) { repository ->
+                repository.migrateLegacyAutomaticReserveToVirtualBuffer()
+            }
+            check(migrationPreferences.edit().putBoolean(marker, true).commit()) {
+                "Изменения внесены, но маркер преобразования модели бюджета не сохранён."
+            }
+        }
+        Unit
+    }
+
     override suspend fun save(
         categories: List<BudgetCategory>,
         renamedNames: Map<String, String>,

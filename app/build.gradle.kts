@@ -8,16 +8,16 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Forecast Engine v2: category profiles, Croston, damped trend, ranges and rolling-origin backtest.
-    // Release artifact: ThunBudget Analytics 1.3.79 (versionCode 92), signed with the established release key.
-// Includes list/calendar views, editable payment details and month-aware confirmation. Blended forecast, evidence-quality labels, outlier protection, recurring commitments, gray dialogs, tab background and cancellation-safe CI; final signed release. [final-apk]
+    // Release artifact: ThunBudget Analytics 1.3.82 (versionCode 95), signed with the established release key.
+    // Includes pooled small category balances, production-input regression coverage, versioned transfer fingerprints,
+    // proposal-keyed automatic apply, and per-category redistribution diagnostics. [final-apk]
 
     defaultConfig {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 92
-        versionName = "1.3.79"
+        versionCode = 95
+        versionName = "1.3.82"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

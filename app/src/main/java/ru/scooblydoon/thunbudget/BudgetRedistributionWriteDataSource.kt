@@ -16,6 +16,12 @@ internal interface BudgetRedistributionWriteDataSource {
         appliedAt: String
     ): BudgetRedistributionWriteResult
 
+    /** A user-initiated transfer creates its own Undo point. */
+    suspend fun applyManual(
+        proposal: BudgetRedistributionProposal,
+        appliedAt: String
+    ): BudgetRedistributionWriteResult
+
     suspend fun removeProposal(fingerprint: String): BudgetRedistributionWriteResult
 
     suspend fun removePeriod(start: LocalDate, end: LocalDate): BudgetRedistributionWriteResult
@@ -32,6 +38,19 @@ internal class SharedPreferencesBudgetRedistributionWriteDataSource(
         // This is an automatic follow-up to the preceding financial action.
         // Keep that action's undo snapshot instead of replacing it with a
         // snapshot that already contains the imported transaction.
+        store.applyBudgetRedistribution(proposal, appliedAt)
+        BudgetRedistributionWriteResult(
+            snapshot = SharedPreferencesBudgetScreenDataSource(store).load()
+        )
+    }
+
+    override suspend fun applyManual(
+        proposal: BudgetRedistributionProposal,
+        appliedAt: String
+    ): BudgetRedistributionWriteResult = withContext(Dispatchers.IO) {
+        // Unlike automatic compensation, a manual reserve transfer is an independent
+        // user action and must be undoable without reverting an earlier expense.
+        store.prepareUndoSnapshot()
         store.applyBudgetRedistribution(proposal, appliedAt)
         BudgetRedistributionWriteResult(
             snapshot = SharedPreferencesBudgetScreenDataSource(store).load()
@@ -68,6 +87,16 @@ internal class RoomBudgetRedistributionWriteDataSource(
         proposal: BudgetRedistributionProposal,
         appliedAt: String
     ): BudgetRedistributionWriteResult = provider.withWriteRepository(recordUndoSnapshot = false) { repository ->
+        repository.applyBudgetRedistribution(proposal, appliedAt)
+        BudgetRedistributionWriteResult(
+            snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
+        )
+    }
+
+    override suspend fun applyManual(
+        proposal: BudgetRedistributionProposal,
+        appliedAt: String
+    ): BudgetRedistributionWriteResult = provider.withWriteRepository(recordUndoSnapshot = true) { repository ->
         repository.applyBudgetRedistribution(proposal, appliedAt)
         BudgetRedistributionWriteResult(
             snapshot = BudgetScreenDataMapper.fromRoom(repository.readDomainSnapshot())
