@@ -97,7 +97,7 @@ internal object ExpenseHistoryCategoryLearning {
             .trim()
             .replace(Regex("\\s+"), " ")
 
-    private fun cleanMerchantName(value: String): String =
+    internal fun cleanMerchantName(value: String): String =
         value.trim()
             // Older imported titles may contain the operation amount after the merchant.
             .replace(

@@ -51,10 +51,10 @@ internal class MerchantCategoryRuleStore(context: Context) {
      */
     @Synchronized
     fun save(merchant: String, categoryName: String) {
-        val normalizedMerchant = ExpenseHistoryCategoryLearning.normalize(merchant)
-        val safeMerchant = merchant.trim().take(100)
+        val safeMerchant = ExpenseHistoryCategoryLearning.cleanMerchantName(merchant).take(100)
+        val normalizedMerchant = ExpenseHistoryCategoryLearning.normalize(safeMerchant)
         val safeCategory = categoryName.trim().take(80)
-        require(normalizedMerchant.isNotBlank() && safeCategory.isNotBlank())
+        require(normalizedMerchant.length >= 3 && safeCategory.isNotBlank())
 
         val rows = readRows(MANUAL_KEY)
             .filterNot {
@@ -91,12 +91,15 @@ internal class MerchantCategoryRuleStore(context: Context) {
             val root = JSONArray(preferences.getString(key, "[]"))
             (0 until root.length()).mapNotNull { index ->
                 val row = root.optJSONObject(index) ?: return@mapNotNull null
-                val merchant = row.optString("merchant").trim()
+                // Canonicalize legacy rules too: old corrections may contain an
+                // operation prefix, amount/currency suffix or masked card tail.
+                val merchant = ExpenseHistoryCategoryLearning.cleanMerchantName(row.optString("merchant")).take(100)
                 val category = row.optString("category").trim()
-                if (merchant.isBlank() || category.isBlank()) null
+                if (ExpenseHistoryCategoryLearning.normalize(merchant).length < 3 || category.isBlank()) null
                 else StoredRule(merchant, category)
             }
         }.getOrDefault(emptyList())
+            .distinctBy { ExpenseHistoryCategoryLearning.normalize(it.merchant) }
 
     private fun persistRows(key: String, rows: List<StoredRule>) {
         val encoded = JSONArray().apply {

@@ -2777,6 +2777,13 @@ private fun ThunBudgetApp() {
                 runCatching {
                     expenseWriteDataSource.save(updated)
                 }.onSuccess { snapshot ->
+                    // Learn only from the persisted expense snapshot, never from an optimistic UI update.
+                    // A local-rule refresh failure must not roll back a successful ledger write.
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            MerchantCategoryRuleStore(context).refreshFromExpenseHistory(snapshot.expenses)
+                        }
+                    }
                     // This common path covers manual edits, bank imports, recurring
                     // payment confirmations, and undoable expense-ledger writes.
                     BudgetWidgetProvider.refreshAll(context.applicationContext)
@@ -6555,6 +6562,19 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                             )
                         }
                     }.onSuccess { result ->
+                        // Direct Room imports bypass saveExpenseCollection(), so refresh
+                        // learned rules from the committed snapshot here as well.
+                        val refreshedCategoryRules = runCatching {
+                            withContext(Dispatchers.IO) {
+                                MerchantCategoryRuleStore(context).let { ruleStore ->
+                                    ruleStore.refreshFromExpenseHistory(result.snapshot.expenses)
+                                    ruleStore.load()
+                                }
+                            }
+                        }.getOrNull()
+                        if (refreshedCategoryRules != null) {
+                            bankStatementCategoryRules = refreshedCategoryRules
+                        }
                         applyScreenDataSnapshot(result.snapshot)
                         canUndo = actionUndoDataSource.hasUndo()
                         BudgetWidgetProvider.refreshAll(context.applicationContext)

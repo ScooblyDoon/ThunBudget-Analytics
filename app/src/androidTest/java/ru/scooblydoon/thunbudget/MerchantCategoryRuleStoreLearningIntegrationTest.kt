@@ -23,10 +23,10 @@ class MerchantCategoryRuleStoreLearningIntegrationTest {
             val categories = listOf("Продукты", "Транспорт", "Кафе и развлечения", "Покупки", "Здоровье", "Прочее")
 
             // Simulate the user's first manual correction for a previously unknown merchant.
-            store.save("Новый кофейный бар", "Кафе и развлечения")
+            store.save("Покупка Новый кофейный бар 450 ₽", "Кафе и развлечения")
             val learnedRules = store.load()
             val nextOccurrence = ExpenseAutoCategorizer.suggest(
-                description = "Покупка НОВЫЙ КОФЕЙНЫЙ БАР 450 ₽",
+                description = "Оплата НОВЫЙ КОФЕЙНЫЙ БАР 520 ₽",
                 availableCategories = categories,
                 userRules = learnedRules
             )
@@ -35,9 +35,9 @@ class MerchantCategoryRuleStoreLearningIntegrationTest {
             assertEquals("Кафе и развлечения", nextOccurrence?.categoryName)
 
             // A later explicit correction replaces the old rule for the same normalized name.
-            store.save("  НОВЫЙ   КОФЕЙНЫЙ БАР ", "Покупки")
+            store.save("  ОПЛАТА НОВЫЙ   КОФЕЙНЫЙ БАР 520 ₽ ", "Покупки")
             val correctedOccurrence = ExpenseAutoCategorizer.suggest(
-                description = "Оплата Новый кофейный бар 520 ₽",
+                description = "Покупка Новый кофейный бар 610 ₽",
                 availableCategories = categories,
                 userRules = store.load()
             )

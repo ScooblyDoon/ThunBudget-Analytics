@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.90
+- Wire the existing conservative merchant-history learner into every successful expense-ledger write using the committed expense snapshot.
+- Refresh the learned category layer after direct Room bank-statement imports as well.
+- Keep manual corrections as the highest-priority rules and preserve the separate derived-history layer.
+- Canonicalize manual merchant rules by removing common operation prefixes, trailing amounts/currency and masked card suffixes; canonicalize legacy stored rules on read.
+- Apply user/history category rules before bank-provided category labels in bank statement parsing, so previously corrected merchants remain consistent.
+- Add regression coverage for learned category precedence and manual corrections containing operation wrappers and changing amounts.
+
+
 ## 1.3.89
 - Extend the existing reviewed bank-statement import pipeline to Excel XLSX and OFX alongside CSV.
 - Detect the selected file format by its extension, MIME type and/or file signature.
