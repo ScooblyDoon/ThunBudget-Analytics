@@ -41,6 +41,50 @@ class ExpenseHistoryCategoryLearningTest {
     }
 
     @Test
+    fun acceptsExactlyEightyPercentButRejectsSeventyFivePercentHistory() {
+        val exactlyEightyPercent = ExpenseHistoryCategoryLearning.deriveRules(
+            listOf(
+                expense(1, "Покупка: Супермаркет Лента 100 ₽", "Продукты"),
+                expense(2, "Оплата Супермаркет Лента 200 руб.", "Продукты"),
+                expense(3, "Супермаркет Лента 300 RUB", "Продукты"),
+                expense(4, "Супермаркет Лента 400 ₽", "Продукты"),
+                expense(5, "Супермаркет Лента 500 ₽", "Покупки")
+            )
+        )
+
+        assertEquals(1, exactlyEightyPercent.size)
+        assertEquals("Продукты", exactlyEightyPercent.single().categoryName)
+        assertEquals(4, exactlyEightyPercent.single().sampleCount)
+
+        val belowThreshold = ExpenseHistoryCategoryLearning.deriveRules(
+            listOf(
+                expense(6, "Супермаркет Лента 100 ₽", "Продукты"),
+                expense(7, "Супермаркет Лента 200 ₽", "Продукты"),
+                expense(8, "Супермаркет Лента 300 ₽", "Продукты"),
+                expense(9, "Супермаркет Лента 400 ₽", "Покупки")
+            )
+        )
+
+        assertTrue(belowThreshold.isEmpty())
+    }
+
+    @Test
+    fun canonicalizesOperationPrefixesAmountsCurrencyAndMaskedCardSuffixes() {
+        val fromBankNotification = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Списание: Магнит карта *1234 450 ₽"
+        )
+        val fromStatement = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Покупка МАГНИТ 520 руб."
+        )
+
+        assertEquals("Магнит", fromBankNotification)
+        assertEquals(
+            ExpenseHistoryCategoryLearning.normalize(fromBankNotification),
+            ExpenseHistoryCategoryLearning.normalize(fromStatement)
+        )
+    }
+
+    @Test
     fun manualRuleOverridesMoreSpecificHistoryRule() {
         val suggestion = ExpenseAutoCategorizer.suggest(
             description = "Покупка Магнит у дома 450 ₽",
