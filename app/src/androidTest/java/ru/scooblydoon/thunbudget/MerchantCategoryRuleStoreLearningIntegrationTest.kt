@@ -83,6 +83,14 @@ class MerchantCategoryRuleStoreLearningIntegrationTest {
             assertEquals(1, store.load().size)
 
             store.save("Кофейня Север", "Покупки")
+            // Refresh again from the persisted ledger snapshot: the manual correction must
+            // remain above the derived history rule after every successful expense write.
+            store.refreshFromExpenseHistory(
+                listOf(
+                    Expense(101, "Кофейня Север", "Кафе и развлечения", 320.0, "2026-11-28"),
+                    Expense(102, "Кофейня Север", "Кафе и развлечения", 410.0, "2026-12-01")
+                )
+            )
             val manualSuggestion = ExpenseAutoCategorizer.suggest(
                 description = "Оплата Кофейня Север 550 ₽",
                 availableCategories = categories,
@@ -90,6 +98,54 @@ class MerchantCategoryRuleStoreLearningIntegrationTest {
             )
 
             assertEquals("Покупки", manualSuggestion?.categoryName)
+            assertEquals(1, store.load().size)
+            assertEquals(UserCategoryRuleOrigin.MANUAL, store.load().single().origin)
+        } finally {
+            restore(preferences, KEY, originalManual)
+            restore(preferences, HISTORY_KEY, originalHistory)
+        }
+    }
+
+    @Test
+    fun rebuildsDerivedRulesWhenTheCommittedExpenseHistoryChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        val originalManual = preferences.getString(KEY, null)
+        val originalHistory = preferences.getString(HISTORY_KEY, null)
+
+        try {
+            preferences.edit().remove(KEY).remove(HISTORY_KEY).commit()
+            val store = MerchantCategoryRuleStore(context)
+            val categories = listOf("Продукты", "Кафе и развлечения", "Покупки")
+
+            store.refreshFromExpenseHistory(
+                listOf(
+                    Expense(201, "Магазин Рассвет", "Продукты", 200.0, "2026-11-28"),
+                    Expense(202, "Магазин Рассвет", "Продукты", 250.0, "2026-12-01")
+                )
+            )
+            val firstSuggestion = ExpenseAutoCategorizer.suggest(
+                description = "Покупка Магазин Рассвет 300 ₽",
+                availableCategories = categories,
+                userRules = store.load()
+            )
+            assertEquals("Продукты", firstSuggestion?.categoryName)
+
+            // The committed ledger now contains corrected categories. A refresh must
+            // replace the derived rule rather than keeping the obsolete suggestion.
+            store.refreshFromExpenseHistory(
+                listOf(
+                    Expense(201, "Магазин Рассвет", "Покупки", 200.0, "2026-11-28"),
+                    Expense(202, "Магазин Рассвет", "Покупки", 250.0, "2026-12-01")
+                )
+            )
+            val correctedSuggestion = ExpenseAutoCategorizer.suggest(
+                description = "Оплата Магазин Рассвет 350 ₽",
+                availableCategories = categories,
+                userRules = store.load()
+            )
+
+            assertEquals("Покупки", correctedSuggestion?.categoryName)
             assertEquals(1, store.load().size)
         } finally {
             restore(preferences, KEY, originalManual)
