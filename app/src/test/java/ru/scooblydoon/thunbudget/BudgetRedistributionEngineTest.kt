@@ -117,6 +117,52 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
+    fun newPooledDonorAlgorithmCanRetryRemainderAfterLegacyPartialTransfer() {
+        // This is the exact SHA-256 fingerprint format used before the pooled-donor
+        // engine version was added. A previous 100 ₽ transfer was recorded against it.
+        val legacyFingerprint = "a282f6003673c507ee397d2004bcdb57504fee611e2f9f1bf56969070eab0e69"
+        val previousTransfer = AppliedBudgetRedistributionTransfer(
+            periodStart = start,
+            periodEnd = end,
+            fromCategory = "Донор",
+            toCategory = "Получатель",
+            amount = 100.0,
+            proposalFingerprint = legacyFingerprint,
+            appliedAt = "2026-11-16T08:00:00Z"
+        )
+        val currentInputs = listOf(
+            category("Получатель", planned = 200.0, actual = 500.0),
+            category("Донор", planned = 900.0, actual = 300.0)
+        )
+        val baseFingerprintInputs = listOf(
+            category("Получатель", planned = 100.0, actual = 500.0),
+            category("Донор", planned = 1_000.0, actual = 300.0)
+        )
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 1_000.0,
+            categories = currentInputs,
+            fingerprintCategories = baseFingerprintInputs
+        )
+
+        assertEquals(300.0, proposal.totalTransferred, 0.001)
+        assertEquals("Донор", proposal.transfers.single().fromCategory)
+        assertEquals("Получатель", proposal.transfers.single().toCategory)
+        assertTrue(proposal.fingerprint != legacyFingerprint)
+        assertTrue(
+            BudgetRedistributionCalculator.shouldApplyAutomatically(
+                enabled = true,
+                proposal = proposal,
+                existingLedger = listOf(previousTransfer)
+            )
+        )
+        val updatedLedger = BudgetRedistributionCalculator.appendAppliedTransfers(
+            proposal, listOf(previousTransfer), "2026-11-16T08:01:00Z"
+        )
+        assertEquals(2, updatedLedger.size)
+        assertEquals(400.0, updatedLedger.sumOf { it.amount }, 0.001)
+    }
+
+    @Test
     fun currentActualSpendingCanEstablishDonorEvidenceWithoutHistoricalForecast() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 600.0,
