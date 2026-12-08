@@ -34,6 +34,31 @@ internal object ExpenseHistoryCategoryLearning {
         "без категории"
     )
 
+    // These describe a class of bank operation, not a merchant. Never turn
+    // them into a reusable category rule when a user edits one ledger entry.
+    private val ignoredMerchantPrefixes = setOf(
+        "перевод",
+        "снятие наличных",
+        "комиссия",
+        "пополнение",
+        "зачисление"
+    )
+
+    internal fun isTrainableMerchantName(value: String): Boolean {
+        val normalized = normalize(cleanMerchantName(value))
+        return normalized.length >= 3 &&
+            normalized !in ignoredMerchantNames &&
+            ignoredMerchantPrefixes.none { prefix ->
+                normalized == prefix || normalized.startsWith("$prefix ")
+            }
+    }
+
+    private fun isIgnoredMerchant(normalized: String): Boolean =
+        normalized in ignoredMerchantNames ||
+            ignoredMerchantPrefixes.any { prefix ->
+                normalized == prefix || normalized.startsWith("$prefix ")
+            }
+
     fun deriveRules(expenses: Iterable<Expense>): List<ExpenseHistoryCategoryRule> {
         val grouped = expenses.mapNotNull { expense ->
             val merchant = cleanMerchantName(expense.title)
@@ -41,7 +66,7 @@ internal object ExpenseHistoryCategoryLearning {
             val category = expense.category.trim()
             if (
                 normalizedMerchant.length < 3 ||
-                normalizedMerchant in ignoredMerchantNames ||
+                isIgnoredMerchant(normalizedMerchant) ||
                 category.isBlank() ||
                 !expense.amount.isFinite() ||
                 expense.amount <= 0.0
