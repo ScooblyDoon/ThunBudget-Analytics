@@ -2174,6 +2174,7 @@ private fun ThunBudgetApp() {
     var showManualReserveTransferDialog by remember { mutableStateOf(false) }
     var manualReserveTransferInProgress by remember { mutableStateOf(false) }
     var showBudgetRedistributionDiagnostics by remember { mutableStateOf(false) }
+    var lastBudgetRedistributionError by remember { mutableStateOf<String?>(null) }
     var hasAutomaticBackup by remember { mutableStateOf(false) }
     var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
     LaunchedEffect(showSettings, automaticBackupDataSource) {
@@ -3479,6 +3480,7 @@ private fun ThunBudgetApp() {
             }
             redistributionLedger = result.snapshot.budgetRedistributionTransfers
             canUndo = actionUndoDataSource.hasUndo()
+            lastBudgetRedistributionError = null
             Toast.makeText(
                 context,
                 "Автокомпенсация: перераспределено ${money(currentBudgetRedistributionProposal.totalTransferred)}.",
@@ -3503,6 +3505,7 @@ private fun ThunBudgetApp() {
             // composition. That normal cancellation must never be shown as an
             // application failure toast.
             if (error is kotlinx.coroutines.CancellationException) throw error
+            lastBudgetRedistributionError = error.message ?: "Неизвестная ошибка сохранения переноса."
             Toast.makeText(
                 context,
                 error.message ?: "Не удалось автоматически перераспределить бюджет.",
@@ -6149,6 +6152,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             enabled = autoRedistributionEnabled,
             proposal = currentBudgetRedistributionProposal,
             existingLedger = redistributionLedger,
+            lastApplyError = lastBudgetRedistributionError,
             onDismiss = { showBudgetRedistributionDiagnostics = false }
         )
     }
