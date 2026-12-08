@@ -291,6 +291,12 @@ class BudgetRedistributionForecastTest {
         assertEquals(543.0, proposal.transfers.sumOf { it.availableBeforeTransfer }, 0.001)
         assertEquals(316.0, proposal.totalTransferred, 0.001)
         assertEquals(0.0, proposal.totalUncovered, 0.001)
+        val movedByCategory = proposal.transfers.associate { it.fromCategory to it.amount }
+        assertEquals(223.47, movedByCategory["Продукты"]!!, 0.001)
+        assertEquals(54.12, movedByCategory["Транспорт"]!!, 0.001)
+        assertEquals(11.06, movedByCategory["Жильё и ЖКХ"]!!, 0.001)
+        assertEquals(8.15, movedByCategory["Кафе и развлечения"]!!, 0.001)
+        assertEquals(19.20, movedByCategory["Здоровье"]!!, 0.001)
         assertEquals(
             setOf("Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения", "Здоровье"),
             proposal.transfers.map { it.fromCategory }.toSet()
