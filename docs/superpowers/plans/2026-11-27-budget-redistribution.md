@@ -2,9 +2,9 @@
 
 > **For agentic workers:** Use the available GitHub workflow tools and Codex Dev Workflows/Superpowers instructions. Steps use checkbox syntax for tracking.
 
-**Goal:** Add a forecast-backed, repeat-safe, user-confirmed budget-transfer proposal for the selected ThunBudget reporting period.
+**Goal:** Add forecast-backed, repeat-safe automatic budget compensation after a successfully persisted expense for the selected ThunBudget reporting period.
 
-**Architecture:** Keep the existing saved-period-share switch and calculations intact. Introduce a pure redistribution calculator, a separate local period-scoped transfer ledger, and an independent Compose setting whose proposal is surfaced on Overview. Derive effective category budgets from saved plan plus ledger adjustments; never create synthetic transactions.
+**Architecture:** Keep the existing saved-period-share switch and calculations intact. Introduce a pure redistribution calculator, a separate local period-scoped transfer ledger, and an independent Compose setting. When enabled, apply a new proposal after an expense has been persisted. Derive effective category budgets from saved plan plus ledger adjustments; never create synthetic transactions.
 
 **Tech Stack:** Kotlin 2.0.21, Android Compose Material 3, SharedPreferences/JSON, JUnit 4.13.2, existing Gradle 8.9 GitHub Actions Release workflow.
 
@@ -17,15 +17,15 @@
 - Do not change actual expense/income transactions to represent category-budget movements.
 - Do not merge, rebase, force-push, delete branches or change `main` without explicit authorization.
 - Preserve existing saved reporting-period plans and defined-zero versus missing-income behavior.
-- Keep the 2% ordinary-donor safety buffer global across all ordinary donor categories.
+- Do not withhold an additional 2% of total period income. Eligible balances already exclude actual spend, known future expenses, recurring commitments and explicitly protected minimum floors.
 - Release target: **1.3.45 / versionCode 58**, with the established signing certificate.
 - Pixel 8 manual validation is required; no device result may be inferred from CI.
 
 ## Review Focus
 
-1. A previously confirmed partial transfer must not be proposed/applied twice after app restart, recomposition, or toggle off/on.
+1. An applied transfer must not be applied twice after app restart, recomposition, app resume or toggle off/on.
 2. A future rent/utility/credit/insurance payment must remain reserved when a matching future transaction is entered or later marked completed.
-3. A category without meaningful usable history must not be considered a free donor solely because no spend is recorded yet.
+3. A category with no history but real current-period activity or commitments may be a donor; a category with neither activity nor history is not assumed to be free.
 4. A period with defined zero/negative income must not fall back to monthly income or create fictitious donor budget.
 5. Manual category changes, period navigation, Undo and backup restore must preserve the correct period-scoped transfer adjustments and protection flags.
 
@@ -45,10 +45,10 @@
 - `BudgetRedistributionCalculator.netAdjustments(periodStart, periodEnd, appliedTransfers)`
 - `BudgetRedistributionCalculator.appendAppliedTransfers(proposal, existingLedger, appliedAt)`
 
-- [ ] **Step 1: Write failing tests** for the 946 ₽ screenshot case; reserve-first and 20/15/10/>5 donor order; savings/protected/no-history exclusions; conservative upper forecast; single global 2% buffer; partial coverage; defined zero income; cent rounding; deterministic fingerprint; duplicate application rejection; period-isolated net adjustments.
+- [ ] **Step 1: Write failing tests** for the 946 ₽ and 316 ₽ screenshot cases; virtual-buffer-first and 20/15/10/below-10 donor order; proportional pooling within a tier; savings/manual-reserve/protected/no-activity exclusions; conservative upper forecast; partial coverage; defined zero income; cent rounding; deterministic fingerprint; duplicate application rejection; period-isolated net adjustments.
 - [ ] **Step 2: Run the targeted test** `gradle :app:testDebugUnitTest --tests 'ru.scooblydoon.thunbudget.BudgetRedistributionEngineTest'`.
   Expected: test compilation or assertions fail because the new API/behavior is not implemented.
-- [ ] **Step 3: Implement only the pure calculator and ledger arithmetic** in `BudgetRedistribution.kt`. Use a single 2% ordinary-donor buffer across the combined eligible balance. Calculate recipient deficits from the central forecast, donor balances from the upper forecast.
+- [ ] **Step 3: Implement only the pure calculator and ledger arithmetic** in `BudgetRedistribution.kt`. Use any positive eligible conservative balance, after commitments/protection floors. Consume the virtual buffer first; process priority bands in order and split each tier's required amount proportionally across its donors. Calculate recipient deficits from the central forecast and donor balances from the upper forecast.
 - [ ] **Step 4: Run the targeted test and full suite** `gradle :app:testDebugUnitTest`. Expected: all tests pass, including the new suite.
 - [ ] **Step 5: Commit** `feat: add forecast-safe budget redistribution engine`.
 
@@ -101,9 +101,9 @@
 - Modify: `app/src/main/java/ru/scooblydoon/thunbudget/MainActivity.kt` (SettingsDialog donor protection checkbox)
 - Test: `app/src/androidTest/java/ru/scooblydoon/thunbudget/BudgetRedistributionCardTest.kt` where emulator/UI-test infrastructure allows; retain pure workflow regression tests from Tasks 1–3.
 
-- [ ] **Step 1: Write UI/workflow test coverage** for independent switch state; proposal visible in Overview; Apply performs exactly one ledger write; switch off does not clear ledger; repeated Apply and recompose/restart do not duplicate; Undo restores ledger; protected category toggle persists.
+- [ ] **Step 1: Write UI/workflow test coverage** for independent switch state; compensation starts only after successful expense persistence; switch off blocks automatic writes; an applied proposal is not duplicated; Undo restores the previous ledger; manual reserve transfer is separate and undoable; static explanatory paragraphs are absent beneath both switches.
 - [ ] **Step 2: Run the relevant tests** and record whether UI tests can run under the configured workflow. Expected: new UI/workflow behavior fails before implementation.
-- [ ] **Step 3: Implement the Compose card and settings.** Add a separate “Автоматически подбирать компенсацию” switch. Keep saved-period-share toggle independent. Show source/target breakdown, projected deficits, uncovered remainder and applied-period transfer history on Overview. One explicit action applies the entire proposal atomically; turning off automation only hides future proposals.
+- [ ] **Step 3: Implement the Compose settings.** Add a separate “Автоматическая компенсация новых превышений” switch. Keep historical-share settings independent. Apply a new proposal atomically only after the expense write succeeds; show the redistributed amount and any uncovered remainder. Do not put static explanatory paragraphs beneath the switches. Turning off automation blocks future automatic transfers but preserves the ledger.
 - [ ] **Step 4: Remove the old duplicated Analytics-only redistribution block**, ensure Overview actual-spend labels exclude future-dated expenses, and ensure the new effective plan amounts include ledger adjustments without modifying real expense/income rows.
 - [ ] **Step 5: Run the full unit suite and available UI tests.** Expected: no duplicate transfer, no actual transaction mutation, no regression in saved shares or Overview navigation.
 - [ ] **Step 6: Commit** `feat: surface and apply period budget redistribution proposals`.
@@ -120,7 +120,7 @@
 - [ ] **Step 1: Write failing reconciliation tests** showing period totals and exported monthly category plan reflect base shares plus confirmed ledger adjustments, while expense history/actual chart totals remain unchanged.
 - [ ] **Step 2: Run the targeted tests** and confirm the mismatch.
 - [ ] **Step 3: Implement reconciliation** for selected period, reporting month and export; do not broaden unrelated analytics behavior.
-- [ ] **Step 4: Independently recompute the 946 ₽ example and global 2% safety-buffer scenarios** from fixtures, then run `gradle :app:testDebugUnitTest`.
-- [ ] **Step 5: Bump Release version** to 1.3.45 / 58 and push to the existing feature branch to trigger the signed Release CI workflow.
+- [ ] **Step 4: Independently recompute the 946 ₽ example and the Pixel 8 316 ₽ deficit from pooled small category balances** using fixtures, then run `gradle :app:testDebugUnitTest`.
+- [ ] **Step 5: Bump Release version** to 1.3.81 / versionCode 94 and push to the existing feature branch to trigger the signed Release CI workflow.
 - [ ] **Step 6: Verify exact branch/head SHA, full test results, Release build, signature certificate, APK artifact/version, and update PR #15.**
 - [ ] **Step 7: Self-review the entire diff** (no independent Codex subagent tool is currently exposed in this environment). Do not merge PR #15 or modify main.
