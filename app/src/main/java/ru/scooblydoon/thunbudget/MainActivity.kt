@@ -2173,6 +2173,7 @@ private fun ThunBudgetApp() {
     var showSettings by remember { mutableStateOf(false) }
     var showManualReserveTransferDialog by remember { mutableStateOf(false) }
     var manualReserveTransferInProgress by remember { mutableStateOf(false) }
+    var showBudgetRedistributionDiagnostics by remember { mutableStateOf(false) }
     var hasAutomaticBackup by remember { mutableStateOf(false) }
     var hasPreviousRestoreBackup by remember { mutableStateOf(false) }
     LaunchedEffect(showSettings, automaticBackupDataSource) {
@@ -4793,10 +4794,18 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                         currentBudgetRedistributionProposal.totalUncovered > 0.0001
                                     ) {
                                         Text(
-                                            "Не покрыто перераспределением: ${money(currentBudgetRedistributionProposal.totalUncovered)}. Нет свободных остатков после учёта обязательств и защиты категорий.",
+                                            "Не покрыто перераспределением: ${money(currentBudgetRedistributionProposal.totalUncovered)}.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.error
                                         )
+                                    }
+                                    if (autoRedistributionEnabled) {
+                                        TextButton(
+                                            onClick = { showBudgetRedistributionDiagnostics = true },
+                                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("Диагностика распределения")
+                                        }
                                     }
                                     Divider()
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -6130,6 +6139,17 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     onSuccess = { showOverviewSharePlanDialog = false }
                 )
             }
+        )
+    }
+    if (showBudgetRedistributionDiagnostics) {
+        BudgetRedistributionDiagnosticsDialog(
+            periodStart = selectedOverviewPeriodStart,
+            periodEnd = selectedOverviewPeriodEnd,
+            periodIncome = redistributionPeriodBudget,
+            enabled = autoRedistributionEnabled,
+            proposal = currentBudgetRedistributionProposal,
+            existingLedger = redistributionLedger,
+            onDismiss = { showBudgetRedistributionDiagnostics = false }
         )
     }
     if (showManualReserveTransferDialog) {
