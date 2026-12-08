@@ -30,8 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Safe CSV preview. Only READY rows that are not duplicates can be sent to the
- * Room writer; all ambiguous and invalid rows remain untouched.
+ * Safe bank-statement preview for CSV, XLSX and OFX. Only READY rows that are
+ * not duplicates can be sent to the Room writer; all ambiguous and invalid rows remain untouched.
  */
 @Composable
 internal fun BankStatementImportPreviewDialog(
@@ -82,7 +82,7 @@ internal fun BankStatementImportPreviewDialog(
 
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Импорт банковской выписки") },
+        title = { Text("Импорт банковской выписки · ${table.formatLabel}") },
         text = {
             Column(
                 modifier = Modifier
@@ -92,12 +92,12 @@ internal fun BankStatementImportPreviewDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Столбцы файла: ${table.headers.size}. Строк для разбора: ${table.rows.size}. Разделитель: ${
-                        when (table.delimiter) {
-                            '\t' -> "табуляция"
-                            else -> table.delimiter.toString()
-                        }
-                    }",
+                    when (table.formatLabel) {
+                        "CSV" -> "CSV · столбцов: ${table.headers.size} · строк: ${table.rows.size} · разделитель: ${if (table.delimiter == '\t') "табуляция" else table.delimiter}"
+                        "XLSX" -> "Excel XLSX · столбцов: ${table.headers.size} · строк: ${table.rows.size}"
+                        "OFX" -> "OFX · операций: ${table.rows.size}"
+                        else -> "${table.formatLabel} · столбцов: ${table.headers.size} · строк: ${table.rows.size}"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
