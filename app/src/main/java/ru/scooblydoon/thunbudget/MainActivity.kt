@@ -7667,6 +7667,168 @@ private fun AddExpenseDialog(categories:List<BudgetCategory>,initialCategory:Str
     },confirmButton={ Button(onClick={ val v=amount.replace(',','.').toDoubleOrNull(); if(title.isNotBlank() && v!=null && v>0 && parseUserDate(date)!=null) onSave(title,category,v,parseUserDate(date)!!.toString()) },enabled=title.isNotBlank() && (amount.replace(',','.').toDoubleOrNull() ?: 0.0)>0 && parseUserDate(date)!=null) { Text("Сохранить") } },dismissButton={TextButton(onClick=onDismiss){Text("Отмена")}})
 }
 
+@Composable
+private fun BudgetRedistributionDiagnosticsDialog(
+    periodStart: LocalDate,
+    periodEnd: LocalDate,
+    periodIncome: Double,
+    enabled: Boolean,
+    proposal: BudgetRedistributionProposal,
+    existingLedger: List<AppliedBudgetRedistributionTransfer>,
+    onDismiss: () -> Unit
+) {
+    val matchingTransfers = remember(proposal.fingerprint, existingLedger) {
+        existingLedger.filter { it.proposalFingerprint == proposal.fingerprint }
+    }
+    val eligibleDonors = proposal.donorDiagnostics.filter { it.eligibleAsDonor }
+    val eligibleTotal = eligibleDonors.sumOf { it.transferableAmount }
+    val applyAllowed = BudgetRedistributionCalculator.shouldApplyAutomatically(
+        enabled = enabled,
+        proposal = proposal,
+        existingLedger = existingLedger
+    )
+    val statusText = when {
+        !enabled -> "Автоматическая компенсация выключена."
+        proposal.deficits.isEmpty() ->
+            "Калькулятор не обнаружил перерасхода в выбранном отчётном периоде."
+        matchingTransfers.isNotEmpty() ->
+            "Предложение с таким отпечатком уже записано в журнале. Повторное применение заблокировано."
+        proposal.transfers.isEmpty() ->
+            "Перерасход найден, но источники для компенсации не прошли условия допуска."
+        proposal.totalUncovered > 0.0001 ->
+            "Компенсация рассчитана частично: доступных средств недостаточно для полного покрытия."
+        applyAllowed ->
+            "Источник средств найден. Предложение ожидает автоматической записи."
+        else ->
+            "Предложение не будет применено автоматически. Проверьте переключатель и журнал переносов."
+    }
+
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Диагностика распределения") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "${periodStart.format(DateTimeFormatter.ofPattern("dd.MM.yyyy"))} — " +
+                        periodEnd.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")),
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text("Доход для расчёта: ${money(periodIncome)}")
+                Text("Перерасходов найдено: ${proposal.deficits.size}")
+                Text("Доступно у доноров: ${money(eligibleTotal)}")
+                Text("Предлагается перенести: ${money(proposal.totalTransferred)}")
+                Text(
+                    "Не покрыто: ${money(proposal.totalUncovered)}",
+                    color = if (proposal.totalUncovered > 0.0001) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    statusText,
+                    color = if (applyAllowed || matchingTransfers.isNotEmpty()) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (matchingTransfers.isNotEmpty()) {
+                    Text("Совпадающих записей в журнале: ${matchingTransfers.size}")
+                    matchingTransfers.forEach { transfer ->
+                        Text(
+                            "${transfer.fromCategory} → ${transfer.toCategory}: ${money(transfer.amount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (proposal.deficits.isNotEmpty()) {
+                    Divider()
+                    Text("Категории с перерасходом", fontWeight = FontWeight.SemiBold)
+                    proposal.deficits.forEach { deficit ->
+                        Text(
+                            "${deficit.category}: ${money(deficit.actualSpend)} из " +
+                                "${money(deficit.plannedAmount)}, не хватает ${money(deficit.amount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (proposal.transfers.isNotEmpty()) {
+                    Divider()
+                    Text("Распределённые переводы", fontWeight = FontWeight.SemiBold)
+                    proposal.transfers.forEach { transfer ->
+                        Text(
+                            "${transfer.fromCategory} → ${transfer.toCategory}: ${money(transfer.amount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Divider()
+                Text("Проверка каждой категории", fontWeight = FontWeight.SemiBold)
+                proposal.donorDiagnostics.forEach { item ->
+                    val status = when {
+                        item.isVirtualBuffer && item.transferableAmount > 0.0 -> "Первый источник"
+                        item.eligibleAsDonor -> "Донор"
+                        item.deficit > 0.0 -> "Получатель перерасхода"
+                        else -> "Исключена"
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "${item.category} · $status",
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                item.eligibleAsDonor -> MaterialTheme.colorScheme.primary
+                                item.deficit > 0.0 -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            "Лимит: ${money(item.plannedAmount)} · факт: ${money(item.actualToDate)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Будущие расходы: ${money(item.knownFutureExpenses)} · " +
+                                "регулярные платежи: ${money(item.unpaidRecurringPayments)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Остаток: ${money(item.remainingAmount)} · " +
+                                "защищённый минимум: ${money(item.protectedMinimum)} · " +
+                                "доступно: ${money(item.transferableAmount)}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            item.reason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (item.eligibleAsDonor) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            }
+                        )
+                    }
+                    Divider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                Text(
+                    "Отпечаток предложения: ${proposal.fingerprint.take(16)}…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        }
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualReserveTransferDialog(
