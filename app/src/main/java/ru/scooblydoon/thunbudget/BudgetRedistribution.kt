@@ -65,8 +65,6 @@ data class AppliedBudgetRedistributionTransfer(
 )
 
 object BudgetRedistributionCalculator {
-    private const val DEFAULT_SAFETY_BUFFER_PERCENT = 2.0
-    private const val MINIMUM_DONOR_FREE_PERCENT = 5.0
     private const val EPSILON_CENTS = 0L
 
     private data class Donor(
@@ -173,9 +171,13 @@ object BudgetRedistributionCalculator {
                         .longValueExact()
                 } else 0L
                 val transferable = (remaining - protectedFloor).coerceAtLeast(0L)
-                val evidenceEligible = reserve || input.hasEvidence
-                val freeEligible = reserve || freePercent > MINIMUM_DONOR_FREE_PERCENT
-                if (protected || transferable <= EPSILON_CENTS || !evidenceEligible || !freeEligible) {
+                // A real current-period expense or dated commitment is also
+                // evidence that this category is active, even without long history.
+                val evidenceEligible = reserve || input.hasEvidence ||
+                    input.actualToDate > 0.0 ||
+                    input.knownFutureExpenses > 0.0 ||
+                    input.unpaidRecurringPayments > 0.0
+                if (protected || transferable <= EPSILON_CENTS || !evidenceEligible) {
                     null
                 } else {
                     Donor(input.name, transferable, freePercent, reserve)
@@ -189,32 +191,29 @@ object BudgetRedistributionCalculator {
             )
         }
 
-        // With a defined zero/negative period balance there is no budget source.
-        // Do not let a positive category value accidentally create donor funds.
-        val ordinaryBufferCents = if (incomeAllowsTransfers) {
-            toCents(usableIncome * DEFAULT_SAFETY_BUFFER_PERCENT / 100.0)
-        } else 0L
-        var ordinaryPoolRemaining = (
-            donors.filterNot { it.reserve }.sumOf { it.availableCents } - ordinaryBufferCents
-        ).coerceAtLeast(0L)
+        // The category balances already represent money left after actual spending,
+        // known future expenses, recurring commitments and explicit protection floors.
+        // Do not subtract another percentage of total income: that double-reserves money
+        // and can block compensation even when the visible category balances cover it.
         val donorRemaining = donors.associate { it.name to it.availableCents }.toMutableMap()
         val transfers = mutableListOf<BudgetRedistributionTransfer>()
         val uncovered = linkedMapOf<String, Double>()
 
+        data class ProRataAllocation(
+            val donor: Donor,
+            val availableBeforeTransfer: Long,
+            var allocatedCents: Long,
+            val roundingRemainder: BigDecimal
+        )
+
         deficits.forEach { deficit ->
             var need = cents(deficit.amount)
-            donors.forEach donorLoop@ { donor ->
-                if (need <= EPSILON_CENTS || donor.name.equals(deficit.category, ignoreCase = true)) {
-                    return@donorLoop
-                }
-                val donorRemainingCents = donorRemaining[donor.name] ?: 0L
-                if (donorRemainingCents <= EPSILON_CENTS) return@donorLoop
-                val available = if (donor.reserve) {
-                    donorRemainingCents
-                } else {
-                    minOf(donorRemainingCents, ordinaryPoolRemaining)
-                }
-                if (available <= EPSILON_CENTS) return@donorLoop
+
+            // The virtual unallocated pool is always consumed before real categories.
+            donors.filter { it.reserve }.forEach { donor ->
+                if (need <= EPSILON_CENTS) return@forEach
+                val available = donorRemaining[donor.name] ?: 0L
+                if (available <= EPSILON_CENTS) return@forEach
                 val moved = minOf(need, available)
                 transfers += BudgetRedistributionTransfer(
                     fromCategory = donor.name,
@@ -223,10 +222,86 @@ object BudgetRedistributionCalculator {
                     donorFreePercent = donor.freePercent,
                     availableBeforeTransfer = money(available)
                 )
-                donorRemaining[donor.name] = donorRemainingCents - moved
-                if (!donor.reserve) ordinaryPoolRemaining -= moved
+                donorRemaining[donor.name] = available - moved
                 need -= moved
             }
+
+            // Preserve the established 20% / 15% / 10% donor priority bands.
+            // Inside a band, pool the remaining balances and split the required
+            // amount proportionally. This lets several small category balances
+            // jointly cover a deficit instead of rejecting each one for being <5%.
+            for (tier in 3 downTo 0) {
+                if (need <= EPSILON_CENTS) break
+                val activeDonors = donors.filter { donor ->
+                    !donor.reserve &&
+                        donorTier(donor.freePercent) == tier &&
+                        !donor.name.equals(deficit.category, ignoreCase = true) &&
+                        (donorRemaining[donor.name] ?: 0L) > EPSILON_CENTS
+                }
+                if (activeDonors.isEmpty()) continue
+
+                val availableByDonor = activeDonors.map { donor ->
+                    donor to (donorRemaining[donor.name] ?: 0L)
+                }
+                val totalAvailable = availableByDonor.sumOf { it.second }
+                if (totalAvailable <= EPSILON_CENTS) continue
+                val target = minOf(need, totalAvailable)
+                val denominator = BigDecimal.valueOf(totalAvailable)
+
+                val allocations = availableByDonor.map { (donor, available) ->
+                    val numerator = BigDecimal.valueOf(target)
+                        .multiply(BigDecimal.valueOf(available))
+                    val baseAllocation = numerator
+                        .divideToIntegralValue(denominator)
+                        .longValueExact()
+                    ProRataAllocation(
+                        donor = donor,
+                        availableBeforeTransfer = available,
+                        allocatedCents = baseAllocation,
+                        roundingRemainder = numerator.remainder(denominator)
+                    )
+                }
+
+                // Largest-remainder rounding preserves the exact kopeck total.
+                var roundingCents = target - allocations.sumOf { it.allocatedCents }
+                allocations.sortedWith(
+                    compareByDescending<ProRataAllocation> { it.roundingRemainder }
+                        .thenByDescending { it.donor.freePercent }
+                        .thenByDescending { it.availableBeforeTransfer }
+                        .thenBy { normalized(it.donor.name) }
+                ).forEach { allocation ->
+                    if (roundingCents > 0L &&
+                        allocation.allocatedCents < allocation.availableBeforeTransfer
+                    ) {
+                        allocation.allocatedCents += 1L
+                        roundingCents -= 1L
+                    }
+                }
+                check(roundingCents == 0L) {
+                    "Не удалось распределить сумму компенсации с точностью до копейки."
+                }
+
+                allocations
+                    .filter { it.allocatedCents > EPSILON_CENTS }
+                    .sortedWith(
+                        compareByDescending<ProRataAllocation> { it.donor.freePercent }
+                            .thenByDescending { it.availableBeforeTransfer }
+                            .thenBy { normalized(it.donor.name) }
+                    )
+                    .forEach { allocation ->
+                        transfers += BudgetRedistributionTransfer(
+                            fromCategory = allocation.donor.name,
+                            toCategory = deficit.category,
+                            amount = money(allocation.allocatedCents),
+                            donorFreePercent = allocation.donor.freePercent,
+                            availableBeforeTransfer = money(allocation.availableBeforeTransfer)
+                        )
+                        donorRemaining[allocation.donor.name] =
+                            allocation.availableBeforeTransfer - allocation.allocatedCents
+                        need -= allocation.allocatedCents
+                    }
+            }
+
             if (need > EPSILON_CENTS) uncovered[deficit.category] = money(need)
         }
 
