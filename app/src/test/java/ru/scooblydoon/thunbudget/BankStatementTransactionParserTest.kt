@@ -277,8 +277,8 @@ class BankStatementTransactionParserTest {
     @Test
     fun previouslyCorrectedMerchantOverridesAValidButConflictingBankCategory() {
         val table = BankStatementCsvReader.parse(
-            """Date;Description;Amount;Category
-2026-12-05;Магнит;−100.00;Продукты"""
+            """Date;Description;Amount;Category;Currency
+2026-12-05;Магнит;−100.00;Продукты;RUB"""
         )
         val row = BankStatementTransactionParser.parse(
             table,
