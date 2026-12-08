@@ -7,6 +7,7 @@ Offline-first personal budget tracker for Android. Russian interface; user data 
 - Configurable reporting periods and income for each period.
 - Expense entry with date, description and category, plus offline-capable voice input where the device supports it.
 - Category budgets, actual spending, remaining amounts and overspend indicators.
+- Automatic overspending compensation from positive unused balances across eligible categories: virtual unallocated buffer first, then 20% / 15% / 10% priority tiers, with proportional sharing within a tier. The editable manual reserve, savings, protected categories and unpaid commitments remain protected.
 - Monthly and reporting-period analytics, spending charts and a daily-rate forecast through the end of the period.
 - Operation history with search, category/date/amount filters, sorting, editing and deletion.
 - XLSX export compatible with Excel, using the reporting-period dates configured in the app, recorded monthly income where available, annual category analysis, formula-driven totals, frozen headers, filters, wrapped text and print settings.
