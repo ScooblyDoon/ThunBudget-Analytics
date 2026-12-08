@@ -1,6 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -82,6 +83,15 @@ class ExpenseHistoryCategoryLearningTest {
             ExpenseHistoryCategoryLearning.normalize(fromBankNotification),
             ExpenseHistoryCategoryLearning.normalize(fromStatement)
         )
+    }
+
+    @Test
+    fun genericBankOperationLabelsAreNotTrainableMerchants() {
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Перевод на карту 1234"))
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Снятие наличных"))
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Комиссия за обслуживание"))
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Пополнение вклада"))
+        assertTrue(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Кофейня Ёлка"))
     }
 
     @Test
