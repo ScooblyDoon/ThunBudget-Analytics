@@ -84,6 +84,55 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
+    fun screenshotSmallRemaindersAcrossManyCategoriesJointlyCoverThe316RublesDeficit() {
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 36_895.0,
+            listOf(
+                category("Личные расходы", 2_196.0, actual = 2_512.0),
+                category("Продукты", 11_548.0, actual = 11_164.0),
+                category("Транспорт", 4_243.0, actual = 4_150.0),
+                category("Жильё и ЖКХ", 1_808.0, actual = 1_789.0),
+                category("Кафе и развлечения", 5_569.0, actual = 5_555.0),
+                category("Здоровье", 4_022.0, actual = 3_989.0),
+                category("Непредвиденные расходы", 4_500.0, actual = 4_500.0),
+                category("Другие обязательства", 3_009.0, actual = 3_009.0),
+                category(BudgetAllocationCalculator.RESERVE_CATEGORY, 0.0, evidence = false),
+                category(BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY, 0.0, evidence = false)
+            )
+        )
+
+        assertEquals(316.0, proposal.totalTransferred, 0.001)
+        assertEquals(0.0, proposal.totalUncovered, 0.001)
+        assertEquals(5, proposal.transfers.map { it.fromCategory }.distinct().size)
+        assertEquals(
+            setOf("Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения", "Здоровье"),
+            proposal.transfers.map { it.fromCategory }.toSet()
+        )
+        assertTrue(proposal.transfers.all { it.amount > 0.0 })
+        assertTrue(proposal.transfers.none {
+            it.fromCategory == BudgetAllocationCalculator.RESERVE_CATEGORY ||
+                it.fromCategory == BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY
+        })
+        assertEquals(227.0, 543.0 - proposal.totalTransferred, 0.001)
+    }
+
+    @Test
+    fun currentActualSpendingCanEstablishDonorEvidenceWithoutHistoricalForecast() {
+        val proposal = BudgetRedistributionCalculator.calculate(
+            start, end, 600.0,
+            listOf(
+                category("Получатель", 100.0, actual = 500.0),
+                category("Новая категория", 500.0, actual = 200.0, evidence = false)
+            )
+        )
+
+        assertEquals(1, proposal.transfers.size)
+        assertEquals("Новая категория", proposal.transfers.single().fromCategory)
+        assertEquals(300.0, proposal.transfers.single().amount, 0.001)
+        assertEquals(100.0, proposal.totalUncovered, 0.001)
+    }
+
+    @Test
     fun priorityDonorKeepsItsConfiguredMinimumRemainingBudget() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 1_000.0,
