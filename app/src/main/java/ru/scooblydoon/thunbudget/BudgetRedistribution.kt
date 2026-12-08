@@ -42,13 +42,31 @@ data class BudgetRedistributionTransfer(
     val availableBeforeTransfer: Double = amount
 )
 
+data class BudgetRedistributionDonorDiagnostic(
+    val category: String,
+    val plannedAmount: Double,
+    val actualToDate: Double,
+    val knownFutureExpenses: Double,
+    val unpaidRecurringPayments: Double,
+    val conservativeForecast: Double,
+    val remainingAmount: Double,
+    val protectedMinimum: Double,
+    val transferableAmount: Double,
+    val freePercent: Double,
+    val deficit: Double,
+    val eligibleAsDonor: Boolean,
+    val reason: String,
+    val isVirtualBuffer: Boolean = false
+)
+
 data class BudgetRedistributionProposal(
     val periodStart: LocalDate,
     val periodEnd: LocalDate,
     val fingerprint: String,
     val deficits: List<BudgetRedistributionDeficit>,
     val transfers: List<BudgetRedistributionTransfer>,
-    val uncoveredByCategory: Map<String, Double>
+    val uncoveredByCategory: Map<String, Double>,
+    val donorDiagnostics: List<BudgetRedistributionDonorDiagnostic> = emptyList()
 ) {
     val totalTransferred: Double get() = transfers.sumOf { it.amount }
     val totalUncovered: Double get() = uncoveredByCategory.values.sumOf { it }
@@ -149,51 +167,102 @@ object BudgetRedistributionCalculator {
                 .thenBy { normalized(it.category) }
         )
 
-        val donors = if (!incomeAllowsTransfers) {
-            emptyList()
-        } else {
-            categories.mapNotNull { input ->
-                val reserve = isUnallocatedBuffer(input.name)
-                val manualReserve = normalized(input.name) ==
-                    normalized(BudgetAllocationCalculator.RESERVE_CATEGORY)
-                val alwaysProtectedSavings = normalized(input.name).contains("накоп")
-                val protectedByDefault = BudgetRedistributionProtectionDefaults
-                    .isProtectedByDefault(input.name)
-                val protected = manualReserve ||
-                    (input.protectedFromRedistribution ?: protectedByDefault) ||
-                    alwaysProtectedSavings
-                val planned = budgets.getValue(input.name)
-                val spent = conservativeSpend.getValue(input.name)
-                val remaining = (planned - spent).coerceAtLeast(0L)
-                val freePercent = if (planned > 0L) remaining.toDouble() * 100.0 / planned else 0.0
-                val protectedFloor = if (input.priorityCategory && planned > 0L) {
-                    // `planned` is already in kopecks. Round the protected floor upward
-                    // so fractional kopecks can never reduce the guaranteed minimum.
-                    BigDecimal.valueOf(planned)
-                        .multiply(BigDecimal.valueOf(input.minimumProtectedRemainingPercent))
-                        .divide(BigDecimal.valueOf(100), 0, RoundingMode.CEILING)
-                        .longValueExact()
-                } else 0L
-                val transferable = (remaining - protectedFloor).coerceAtLeast(0L)
-                // A real current-period expense or dated commitment is also
-                // evidence that this category is active, even without long history.
-                val evidenceEligible = reserve || input.hasEvidence ||
-                    input.actualToDate > 0.0 ||
-                    input.knownFutureExpenses > 0.0 ||
-                    input.unpaidRecurringPayments > 0.0
-                if (protected || transferable <= EPSILON_CENTS || !evidenceEligible) {
-                    null
-                } else {
-                    Donor(input.name, transferable, freePercent, reserve)
-                }
-            }.sortedWith(
+        val donorDiagnostics = categories.map { input ->
+            val reserve = isUnallocatedBuffer(input.name)
+            val manualReserve = normalized(input.name) ==
+                normalized(BudgetAllocationCalculator.RESERVE_CATEGORY)
+            val alwaysProtectedSavings = normalized(input.name).contains("накоп")
+            val protectedByDefault = BudgetRedistributionProtectionDefaults
+                .isProtectedByDefault(input.name)
+            val explicitlyProtected = input.protectedFromRedistribution == true
+            val defaultProtected = input.protectedFromRedistribution == null && protectedByDefault
+            val protected = manualReserve || explicitlyProtected || defaultProtected || alwaysProtectedSavings
+            val planned = budgets.getValue(input.name)
+            val actual = cents(input.actualToDate)
+            val future = cents(input.knownFutureExpenses)
+            val recurring = cents(input.unpaidRecurringPayments)
+            val conservativeVariable = cents(maxOf(input.variableForecast, input.variableForecastUpper))
+            val spent = conservativeSpend.getValue(input.name)
+            val remaining = (planned - spent).coerceAtLeast(0L)
+            val freePercent = if (planned > 0L) remaining.toDouble() * 100.0 / planned else 0.0
+            val protectedFloor = if (input.priorityCategory && planned > 0L) {
+                // `planned` is already in kopecks. Round the protected floor upward
+                // so fractional kopecks can never reduce the guaranteed minimum.
+                BigDecimal.valueOf(planned)
+                    .multiply(BigDecimal.valueOf(input.minimumProtectedRemainingPercent))
+                    .divide(BigDecimal.valueOf(100), 0, RoundingMode.CEILING)
+                    .longValueExact()
+            } else 0L
+            val transferable = (remaining - protectedFloor).coerceAtLeast(0L)
+            // A real current-period expense or dated commitment is also evidence
+            // that a category is active, even without long historical data.
+            val evidenceEligible = reserve || input.hasEvidence ||
+                input.actualToDate > 0.0 ||
+                input.knownFutureExpenses > 0.0 ||
+                input.unpaidRecurringPayments > 0.0
+            val eligible = incomeAllowsTransfers && !protected &&
+                transferable > EPSILON_CENTS && evidenceEligible
+            val reason = when {
+                reserve && transferable > EPSILON_CENTS ->
+                    "Виртуальный буфер — первый источник компенсации."
+                reserve ->
+                    "Виртуальный буфер пуст."
+                manualReserve ->
+                    "Ручной резерв защищён от автоматического списания."
+                alwaysProtectedSavings ->
+                    "Накопления всегда защищены."
+                explicitlyProtected ->
+                    "В настройках категории запрещена передача остатка."
+                defaultProtected ->
+                    "Категория защищена правилом по умолчанию."
+                !incomeAllowsTransfers ->
+                    "Доход выбранного периода не определён или равен нулю."
+                remaining <= EPSILON_CENTS ->
+                    "Свободного остатка нет после фактических расходов и обязательств."
+                transferable <= EPSILON_CENTS ->
+                    "Весь остаток удерживается установленным минимальным резервом категории."
+                !evidenceEligible ->
+                    "Нет истории, фактических расходов или обязательств для подтверждения активности."
+                else ->
+                    "Доступна для автоматической компенсации."
+            }
+            BudgetRedistributionDonorDiagnostic(
+                category = input.name,
+                plannedAmount = money(planned),
+                actualToDate = money(actual),
+                knownFutureExpenses = money(future),
+                unpaidRecurringPayments = money(recurring),
+                conservativeForecast = money(conservativeVariable),
+                remainingAmount = money(remaining),
+                protectedMinimum = money(protectedFloor),
+                transferableAmount = money(transferable),
+                freePercent = freePercent,
+                deficit = deficits.firstOrNull {
+                    it.category.equals(input.name, ignoreCase = true)
+                }?.amount ?: 0.0,
+                eligibleAsDonor = eligible,
+                reason = reason,
+                isVirtualBuffer = reserve
+            )
+        }
+        val donors = donorDiagnostics.asSequence()
+            .filter { it.eligibleAsDonor }
+            .map { diagnostic ->
+                Donor(
+                    name = diagnostic.category,
+                    availableCents = cents(diagnostic.transferableAmount),
+                    freePercent = diagnostic.freePercent,
+                    reserve = diagnostic.isVirtualBuffer
+                )
+            }
+            .sortedWith(
                 compareByDescending<Donor> { it.reserve }
                     .thenByDescending { donorTier(it.freePercent) }
                     .thenByDescending { it.freePercent }
                     .thenByDescending { it.availableCents }
                     .thenBy { normalized(it.name) }
             )
-        }
+            .toList()
 
         // The category balances already represent money left after actual spending,
         // known future expenses, recurring commitments and explicit protection floors.
@@ -315,7 +384,8 @@ object BudgetRedistributionCalculator {
             fingerprint = inputFingerprint,
             deficits = deficits,
             transfers = transfers,
-            uncoveredByCategory = uncovered
+            uncoveredByCategory = uncovered,
+            donorDiagnostics = donorDiagnostics
         )
     }
 
