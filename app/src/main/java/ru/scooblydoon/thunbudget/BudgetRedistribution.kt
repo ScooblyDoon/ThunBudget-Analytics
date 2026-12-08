@@ -76,8 +76,9 @@ object BudgetRedistributionCalculator {
 
     /**
      * Expected overspending uses the central forecast. Donor availability uses
-     * the conservative upper forecast and reserves one global 2% buffer across
-     * ordinary donors. The virtual unallocated pool is considered first.
+     * the conservative upper forecast and subtracts known commitments and explicit
+     * protected floors. The virtual unallocated pool is considered first, then
+     * ordinary category balances are pooled within the 20% / 15% / 10% priority tiers.
      * A separately assigned manual reserve is protected from automatic use.
      */
     fun calculate(
@@ -102,7 +103,6 @@ object BudgetRedistributionCalculator {
         fingerprintCategories.forEach(::validateInput)
 
         val inputFingerprint = fingerprint(periodStart, periodEnd, periodIncome, fingerprintCategories)
-        val usableIncome = periodIncome.coerceAtLeast(0.0)
         val incomeAllowsTransfers = periodIncome > 0.0
 
         fun cents(value: Double): Long = toCents(value)
