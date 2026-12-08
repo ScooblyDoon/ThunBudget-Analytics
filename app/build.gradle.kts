@@ -8,16 +8,16 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Release artifact: ThunBudget Analytics 1.3.88 (versionCode 101), signed with the established release key.
-    // Simplifies category settings: removes explanatory paragraphs and duplicated period summaries.
-    // Retains controls, concise labels, and validation; calculation and migration behavior unchanged. [final-apk]
+    // Release artifact: ThunBudget Analytics 1.3.89 (versionCode 102), signed with the established release key.
+    // Extends the reviewed offline bank-statement pipeline to XLSX and OFX alongside CSV.
+    // All formats share the same preview, ambiguity checks, duplicate gate and atomic Room writer. [final-apk]
 
     defaultConfig {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 101
-        versionName = "1.3.88"
+        versionCode = 102
+        versionName = "1.3.89"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

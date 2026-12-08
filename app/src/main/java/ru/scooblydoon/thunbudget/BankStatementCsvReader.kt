@@ -10,7 +10,8 @@ data class BankStatementCsvTable(
     val headers: List<String>,
     val rows: List<List<String>>,
     val delimiter: Char,
-    val encoding: String
+    val encoding: String,
+    val formatLabel: String = "CSV"
 )
 
 object BankStatementCsvReader {

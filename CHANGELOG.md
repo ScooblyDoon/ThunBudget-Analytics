@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.89
+- Extend the existing reviewed bank-statement import pipeline to Excel XLSX and OFX alongside CSV.
+- Detect the selected file format by its extension, MIME type and/or file signature.
+- Read the first XLSX worksheet, including shared strings, inline strings and workbook sheet relationships.
+- Read OFX SGML/XML transactions, normalize dates, amounts, directions and statement currency.
+- Reuse the same column mapping, currency confirmation, category suggestions, duplicate checks, preview and atomic Room writer for all formats.
+- Keep ambiguous transfers, unknown categories, unsupported currencies, invalid rows and duplicates out of the financial ledger.
+- Add unit tests for CSV/OFX routing and parsing, plus Android instrumentation tests for XLSX parsing.
+
+
 ## 1.3.88
 - Simplify the Categories tab in Settings by removing duplicated general and selected-period allocation summaries.
 - Remove explanatory paragraphs from the physical reserve and priority-minimum controls; retain concise control labels.

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -4161,22 +4162,39 @@ private fun ThunBudgetApp() {
             }.getOrElse { "Не удалось сохранить Excel-отчёт: ${it.message ?: "ошибка формирования файла"}" }
         }
     }
-    val bankStatementCsvImportLauncher = rememberLauncherForActivityResult(
+    val bankStatementImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             screenDataScope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
+                        val displayName = runCatching {
+                            context.contentResolver.query(
+                                uri,
+                                arrayOf(OpenableColumns.DISPLAY_NAME),
+                                null,
+                                null,
+                                null
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst()) cursor.getString(0) else null
+                            }
+                        }.getOrNull()
+                        val mimeType = context.contentResolver.getType(uri)
                         context.contentResolver.openInputStream(uri)?.use { stream ->
-                            BankStatementCsvReader.read(stream)
-                        } ?: error("Не удалось открыть выбранный CSV-файл.")
+                            BankStatementFileReader.read(
+                                input = stream,
+                                displayName = displayName,
+                                mimeType = mimeType
+                            )
+                        } ?: error("Не удалось открыть файл банковской выписки.")
                     }
                 }.onSuccess { table ->
                     bankStatementCategoryRules = MerchantCategoryRuleStore(context).load()
                     bankStatementImportTable = table
                     showSettings = false
                 }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
                     Toast.makeText(
                         context,
                         "Не удалось прочитать банковскую выписку: ${error.message ?: "проверь формат файла"}",
@@ -6418,8 +6436,16 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         onExportExcel={ exportLauncher.launch("thunbudget-${LocalDate.now()}.xlsx") },
         onImportExcel={ excelImportLauncher.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) },
         onImportBankStatement={
-            bankStatementCsvImportLauncher.launch(
-                arrayOf("text/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream")
+            bankStatementImportLauncher.launch(
+                arrayOf(
+                    "text/csv",
+                    "text/plain",
+                    "application/vnd.ms-excel",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/x-ofx",
+                    "application/ofx",
+                    "application/octet-stream"
+                )
             )
         },
         onClearExternalFolder={
@@ -8259,9 +8285,9 @@ private fun SettingsDialog(
                         OutlinedButton(
                             onClick=onImportBankStatement,
                             modifier=Modifier.fillMaxWidth()
-                        ) { Text("Импортировать банковскую выписку (.csv)") }
+                        ) { Text("Импортировать банковскую выписку (CSV, XLSX, OFX)") }
                         Text(
-                            "CSV-выписка будет проверена до записи. Сомнительные операции и повторы автоматически не добавляются.",
+                            "CSV, XLSX и OFX будут проверены до записи. Повторы и неоднозначные операции автоматически не добавляются.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
