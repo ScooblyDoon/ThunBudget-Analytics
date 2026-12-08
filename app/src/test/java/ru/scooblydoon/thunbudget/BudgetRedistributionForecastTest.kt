@@ -295,6 +295,16 @@ class BudgetRedistributionForecastTest {
             setOf("Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения", "Здоровье"),
             proposal.transfers.map { it.fromCategory }.toSet()
         )
+        val diagnostics = proposal.donorDiagnostics.associateBy { it.category }
+        listOf("Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения", "Здоровье")
+            .forEach { name ->
+                assertTrue("$name must be eligible from the real category inputs", diagnostics[name]!!.eligibleAsDonor)
+                assertTrue(diagnostics[name]!!.transferableAmount > 0.0)
+            }
+        assertFalse(diagnostics["Личные расходы"]!!.eligibleAsDonor)
+        assertFalse(diagnostics["Непредвиденные расходы"]!!.eligibleAsDonor)
+        assertFalse(diagnostics["Резервные средства"]!!.eligibleAsDonor)
+        assertTrue(diagnostics["Резервные средства"]!!.reason.contains("Ручной резерв"))
         assertEquals(227.0, 543.0 - proposal.totalTransferred, 0.001)
     }
 
