@@ -7679,6 +7679,7 @@ private fun BudgetRedistributionDiagnosticsDialog(
     enabled: Boolean,
     proposal: BudgetRedistributionProposal,
     existingLedger: List<AppliedBudgetRedistributionTransfer>,
+    lastApplyError: String?,
     onDismiss: () -> Unit
 ) {
     val matchingTransfers = remember(proposal.fingerprint, existingLedger) {
@@ -7692,6 +7693,8 @@ private fun BudgetRedistributionDiagnosticsDialog(
         existingLedger = existingLedger
     )
     val statusText = when {
+        !lastApplyError.isNullOrBlank() ->
+            "Последняя попытка записи переноса завершилась ошибкой: $lastApplyError"
         !enabled -> "Автоматическая компенсация выключена."
         proposal.deficits.isEmpty() ->
             "Калькулятор не обнаружил перерасхода в выбранном отчётном периоде."
