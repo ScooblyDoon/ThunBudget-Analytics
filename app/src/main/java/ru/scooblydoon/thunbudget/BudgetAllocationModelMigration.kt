@@ -14,35 +14,9 @@ internal object BudgetAllocationModelMigration {
     data class CatchAllCategoryMigrationResult(
         val categories: List<BudgetCategory>,
         val manualCategoryAllocations: List<BudgetCategory>?,
-        val renamedNames: Map<String, String>
-    ) {
+        val renamedNames: Map<String, String>,
         val changed: Boolean
-            get() = categoriesChanged || manualAllocationsChanged
-
-        private val categoriesChanged: Boolean = categories != originalCategories
-        private val manualAllocationsChanged: Boolean =
-            manualCategoryAllocations != originalManualCategoryAllocations
-
-        internal companion object {
-            fun create(
-                originalCategories: List<BudgetCategory>,
-                categories: List<BudgetCategory>,
-                originalManualCategoryAllocations: List<BudgetCategory>?,
-                manualCategoryAllocations: List<BudgetCategory>?,
-                renamedNames: Map<String, String>
-            ) = CatchAllCategoryMigrationResult(
-                categories = categories,
-                manualCategoryAllocations = manualCategoryAllocations,
-                renamedNames = renamedNames
-            ).also {
-                it.originalCategories = originalCategories
-                it.originalManualCategoryAllocations = originalManualCategoryAllocations
-            }
-        }
-
-        private var originalCategories: List<BudgetCategory> = emptyList()
-        private var originalManualCategoryAllocations: List<BudgetCategory>? = null
-    }
+    )
 
     /**
      * One-time repair of the old hard-coded "Другое" protection.
@@ -77,12 +51,11 @@ internal object BudgetAllocationModelMigration {
 
         val migratedCategories = migrateRows(categories)
         val migratedManual = manualCategoryAllocations?.let(::migrateRows)
-        return CatchAllCategoryMigrationResult.create(
-            originalCategories = categories,
+        return CatchAllCategoryMigrationResult(
             categories = migratedCategories,
-            originalManualCategoryAllocations = manualCategoryAllocations,
             manualCategoryAllocations = migratedManual,
-            renamedNames = renamedNames
+            renamedNames = renamedNames,
+            changed = migratedCategories != categories || migratedManual != manualCategoryAllocations
         )
     }
 
