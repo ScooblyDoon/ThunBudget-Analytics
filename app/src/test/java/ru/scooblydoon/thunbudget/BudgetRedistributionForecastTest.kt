@@ -234,6 +234,71 @@ class BudgetRedistributionForecastTest {
     }
 
     @Test
+    fun pixel8ScreenshotEndToEndAssemblerAndCalculatorCover316FromFiveSmallUnprotectedBalances() {
+        val periodStart = LocalDate.parse("2026-11-24")
+        val periodEnd = LocalDate.parse("2026-12-08")
+        val today = periodEnd
+        val categories = listOf(
+            category("Продукты"),
+            category("Транспорт"),
+            category("Жильё и ЖКХ"),
+            category("Кафе и развлечения"),
+            category("Личные расходы"),
+            category("Здоровье"),
+            category("Непредвиденные расходы"),
+            category("Резервные средства")
+        )
+        val planned = mapOf(
+            "Продукты" to 11_548.0,
+            "Транспорт" to 4_243.0,
+            "Жильё и ЖКХ" to 1_808.0,
+            "Кафе и развлечения" to 5_569.0,
+            "Личные расходы" to 2_196.0,
+            "Здоровье" to 4_022.0,
+            "Непредвиденные расходы" to 4_500.0,
+            "Резервные средства" to 3_009.0
+        )
+        val expenses = listOf(
+            Expense(1, "Покупка", "Продукты", 11_164.0, "2026-12-08"),
+            Expense(2, "Проезд", "Транспорт", 4_150.0, "2026-12-08"),
+            Expense(3, "Коммуналка", "Жильё и ЖКХ", 1_789.0, "2026-12-08"),
+            Expense(4, "Кафе", "Кафе и развлечения", 5_555.0, "2026-12-08"),
+            Expense(5, "Покупка", "Личные расходы", 2_512.0, "2026-12-08"),
+            Expense(6, "Аптека", "Здоровье", 3_989.0, "2026-12-08"),
+            Expense(7, "Непредвиденное", "Непредвиденные расходы", 4_500.0, "2026-12-08")
+        )
+
+        val inputs = BudgetRedistributionForecastAssembler.buildInputs(
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            today = today,
+            categories = categories,
+            expenses = expenses,
+            recurringPayments = emptyList(),
+            forecasts = emptyList(),
+            plannedAmounts = planned,
+            includeStatisticalForecast = false,
+            unallocatedBufferAmount = 0.0
+        )
+        val proposal = BudgetRedistributionCalculator.calculate(
+            periodStart = periodStart,
+            periodEnd = periodEnd,
+            periodIncome = 36_895.0,
+            categories = inputs
+        )
+
+        assertEquals(316.0, proposal.deficits.single { it.category == "Личные расходы" }.amount, 0.001)
+        assertEquals(543.0, proposal.transfers.sumOf { it.availableBeforeTransfer }, 0.001)
+        assertEquals(316.0, proposal.totalTransferred, 0.001)
+        assertEquals(0.0, proposal.totalUncovered, 0.001)
+        assertEquals(
+            setOf("Продукты", "Транспорт", "Жильё и ЖКХ", "Кафе и развлечения", "Здоровье"),
+            proposal.transfers.map { it.fromCategory }.toSet()
+        )
+        assertEquals(227.0, 543.0 - proposal.totalTransferred, 0.001)
+    }
+
+    @Test
     fun scheduledBillIsIncludedAsAnUnpaidCommitmentForItsCurrentPeriod() {
         val payment = RecurringPayment(
             id = "rent", title = "Аренда", amount = 1_500.0,
