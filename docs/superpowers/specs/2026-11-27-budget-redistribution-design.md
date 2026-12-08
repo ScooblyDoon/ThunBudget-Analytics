@@ -8,11 +8,11 @@ Automatically identify categories that are forecast to exceed their current repo
 
 ## User-visible behavior
 
-- Keep **“Использовать сохранённые доли периодов”** responsible only for selecting the saved percentage plan for each reporting period.
-- Add an independent **“Автоматически подбирать компенсацию”** setting. It enables/disables proposal generation; it does not apply or reverse transfers.
-- When enabled, show the current-period proposal on **Обзор**, beside the category budgets, rather than burying it in Аналитика.
-- Show each recipient's actual spend, expected end-of-period spend, planned amount and deficit. Show every donor, its forecast-safe available amount and the proposed contribution. Show any uncovered amount.
-- One explicit **“Применить распределение”** action applies all proposed transfers atomically. Repeated taps or recompositions must not duplicate an applied proposal.
+- Keep **“Рассчитывать доли по истории периодов”** responsible only for selecting the saved percentage plan for each reporting period.
+- The independent **“Автоматическая компенсация новых превышений”** setting enables/disables automatic compensation. It does not change saved category shares or create cash transactions.
+- When enabled, recalculate after an expense has been successfully persisted, then atomically apply a new budget-transfer proposal. A cancelled Compose effect is not an application failure and must not be shown as an error.
+- Report the amount redistributed and any uncovered remainder. The dynamic uncovered amount may be shown in Analytics; do not add static explanatory paragraphs beneath the switches.
+- Repeated recompositions, app resume or recalculations must not duplicate an already-applied proposal. A failed or partial proposal must not invent funds.
 - Applied transfers remain in the selected reporting period when the automation setting is switched off. They can be undone through the existing Undo mechanism.
 - Applied transfer history is visible for the selected reporting period.
 - Do not create, edit or delete expense/income transactions to represent budget-only transfers.
@@ -36,13 +36,14 @@ The forecasting engine's future-only forecast fields are used; actual-to-date is
 
 ## Donor protection and priority
 
-1. Explicitly protected categories are never donors.
+1. Explicitly protected categories are never automatic donors.
 2. “Накопления” is always protected.
-3. The reserve category (“Резервные средства” / “Непредвиденные расходы”) is considered first, but only after subtracting its own actuals, known future expenses, recurring commitments and conservative forecast.
-4. Ordinary donor categories require usable history and more than 5% conservative free balance. Categories with no meaningful spending history are not assumed to be free.
-5. Ordinary donors are ordered by conservative free percentage: at least 20%, at least 15%, at least 10%, then more than 5%.
-6. Preserve one global safety buffer equal to 2% of effective period income across all ordinary donors (not 2% separately from every category). The reserve is considered before ordinary donors and does not consume that ordinary-donor buffer.
-7. Donor amounts are limited to the donor's forecast-safe free balance. Recipient deficits are processed from largest to smallest. Money moved from all donors may partially cover a recipient; the remaining uncovered amount must be shown.
+3. The virtual **“Нераспределённые средства”** buffer is used first. It is the unassigned remainder of the period budget, not a real expense category and not a transaction. The separately assigned **“Резервные средства”** manual share is protected from automation; only the user can transfer from it manually. “Непредвиденные расходы” is an ordinary user category unless the user explicitly protects it.
+4. An ordinary category is eligible when it has historical evidence or current-period activity/commitments and has any positive conservative free balance after actuals, known future expenses, unpaid recurring commitments and its configured protection floor. There is no 5% minimum donor threshold.
+5. Preserve priority bands: at least 20%, at least 15%, at least 10%, then any positive balance below 10%. Exhaust higher-priority bands before moving to the next band.
+6. Within the same priority band, pool available balances and split the required compensation proportionally across participating categories. Use deterministic largest-remainder rounding so transfer totals match exactly to the kopeck.
+7. Do not subtract another global percentage of total period income. Category balances already deduct actual spending and known obligations; an additional 2% of total income can exceed all visible leftovers and incorrectly block compensation.
+8. Donor amounts remain limited to forecast-safe balances and configured minimum protection floors. Recipient deficits are processed from largest to smallest. If the total eligible balance is insufficient, show the remaining uncovered amount.
 
 Existing categories whose names clearly represent housing/rent, utilities, loans/credit, insurance, taxes or savings default to protected when no protection field exists in an older backup. The user can explicitly configure ordinary categories as protected in category settings. Explicit stored false/true overrides the name-based default. “Накопления” remains protected regardless of the override.
 
@@ -58,8 +59,8 @@ Existing categories whose names clearly represent housing/rent, utilities, loans
 ## Non-goals
 
 - No bank sync, cloud service, account creation, network dependency or remote analytics.
-- No changes to recorded expenses/income or to reporting-period definitions/carryover formulas.
-- No silent automatic application of transfers.
+- No automatic changes to recorded expense/income rows; automatic budget-only transfers are permitted only when the user has enabled the compensation switch and only after a successful expense write.
+- No changes to reporting-period definitions/carryover formulas.
 - No changes to approved themes, dialogs or navigation beyond the minimum space needed to present the proposal and donor-protection setting.
 
 ## Approaches considered
@@ -70,11 +71,12 @@ Existing categories whose names clearly represent housing/rent, utilities, loans
 
 ## Acceptance criteria
 
-- The screenshot scenario (Transport planned 2,582 ₽, actual 3,528 ₽, deficit 946 ₽) proposes at least one valid donor when forecast-safe money exists; it must not use protected housing/savings categories.
-- A donor with upcoming rent/utilities/credit/insurance/tax obligations retains those amounts.
+- The Pixel 8 screenshot scenario (Personal expenses deficit 316 ₽; Products 384 ₽, Transport 93 ₽, Housing 19 ₽, Cafes 14 ₽ and Health 33 ₽ remaining) pools eligible balances across these five categories and fully covers the 316 ₽ deficit, leaving approximately 227 ₽ in total category balances.
+- Small positive remainders below 5% are eligible when current activity or history supports the category; no extra 2% of total income is withheld.
+- A donor with upcoming rent/utilities/credit/insurance/tax obligations retains those amounts and any explicitly configured minimum protection floor.
 - A future expense that matches a recurring commitment is counted once.
-- A category with low/no usable history is not silently treated as a free donor.
-- One global 2% safety buffer is preserved.
+- A category with neither usable history nor current-period activity/commitments is not silently treated as a free donor.
+- Same-band donors contribute proportionally; priority bands 20% / 15% / 10% / below 10% remain ordered.
 - Partial coverage and uncovered remainder are visible.
 - Applying a proposal updates category budget availability in Overview; actual expenses/income and their totals do not change.
 - Reopening the app or toggling the automation setting cannot duplicate or reverse an already-confirmed transfer.
