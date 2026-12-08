@@ -3165,7 +3165,7 @@ private fun ThunBudgetApp() {
             end = selectedOverviewPeriodEnd,
             periodIncomeIsDefined = periodIncomeRow != null || carryoverIncome != 0.0
         )
-    fun overviewCategoryBudget(categoryName: String): Double =
+    fun overviewCategoryBudgetBeforeReconciliation(categoryName: String): Double =
         overviewCategoryBaseBudget(categoryName) +
             (selectedPeriodRedistributionAdjustments[categoryName] ?: 0.0)
     val analyticsCycleCategoryPlan = ReportingPeriodCategoryPlanCalculator.cyclePlan(
@@ -3217,6 +3217,43 @@ private fun ThunBudgetApp() {
     val totalSpent = overviewBudgetSummary.spent
     val planned = overviewBudgetSummary.plannedBudget
     val remaining = overviewBudgetSummary.remaining
+    // Normalize the base plan to the exact period budget before applying the
+    // redistribution ledger. The physical "Резервные средства" category is
+    // preserved; only regular categories absorb any base-plan over-allocation.
+    val overviewBaseCategoryBudgetReconciliation = CategoryBudgetReconciliationCalculator.reconcile(
+        totalPeriodBudget = planned,
+        categoryBudgetAmounts = orderedOverviewCategories
+            .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
+            .associate { category ->
+                category.name to overviewCategoryBaseBudget(category.name)
+            },
+        protectedCategoryNames = setOf(BudgetAllocationCalculator.RESERVE_CATEGORY)
+    )
+    val redistributionBasePlannedAmounts = overviewBaseCategoryBudgetReconciliation.categoryBudgetAmounts
+        .mapValues { (_, amount) -> amount.toLegacyRubles() }
+    val redistributionBaseUnallocatedAmount =
+        overviewBaseCategoryBudgetReconciliation.unallocatedAmount.toLegacyRubles()
+
+    // A transfer from the virtual buffer must never leave the effective category
+    // limits above the period budget. If an old ledger entry exceeds the true
+    // available buffer by a few kopecks, reverse only that excess from recipients.
+    val virtualBufferTransferDebits = BudgetRedistributionCalculator.virtualBufferTransferDebits(
+        selectedOverviewPeriodStart,
+        selectedOverviewPeriodEnd,
+        redistributionLedger
+    )
+    val rawEffectiveCategoryBudgetAmounts = redistributionBasePlannedAmounts.mapValues { (name, baseAmount) ->
+        (baseAmount + (selectedPeriodRedistributionAdjustments[name] ?: 0.0)).coerceAtLeast(0.0)
+    }
+    val overviewCategoryBudgetReconciliation = CategoryBudgetReconciliationCalculator.reconcile(
+        totalPeriodBudget = planned,
+        categoryBudgetAmounts = rawEffectiveCategoryBudgetAmounts,
+        preferredReductionAmounts = virtualBufferTransferDebits,
+        protectedCategoryNames = setOf(BudgetAllocationCalculator.RESERVE_CATEGORY)
+    )
+    fun overviewCategoryBudget(categoryName: String): Double =
+        overviewCategoryBudgetReconciliation.categoryBudgetAmounts[categoryName]?.toLegacyRubles() ?: 0.0
+
     val overviewEffectiveCategoryShares = orderedOverviewCategories
         .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
         .map { category ->
@@ -3227,12 +3264,6 @@ private fun ThunBudgetApp() {
                 fallbackPercent = overviewCategoryPercent(category.name)
             )
         }
-    val overviewCategoryBudgetReconciliation = CategoryBudgetReconciliationCalculator.calculate(
-        totalPeriodBudget = planned,
-        categoryBudgetAmounts = orderedOverviewCategories
-            .filterNot { it.name.equals("Перенос средств", ignoreCase = true) }
-            .map { category -> overviewCategoryBudget(category.name) }
-    )
     val overviewPeriodStart = LocalDate.parse(periodStart)
     val overviewPeriodEnd = LocalDate.parse(periodEnd)
     val unpaidRecurringPayments = RecurringPaymentCalculator.unpaidInPeriod(
@@ -3302,23 +3333,11 @@ private fun ThunBudgetApp() {
             forecastEndDate = selectedOverviewPeriodEnd.takeIf { redistributionForecastDays > 0 }
         )
     }
-    val redistributionPeriodBudget =
-        if (periodIncomeRow != null || carryoverIncome != 0.0) effectivePeriodIncome else planned
-    val redistributionBasePlannedAmounts = categories
-        .filterNot { it.name.equals("Перенос средств", true) }
-        .associate { category -> category.name to overviewCategoryBaseBudget(category.name).coerceAtLeast(0.0) }
-    val redistributionPlannedAmounts = redistributionBasePlannedAmounts.mapValues { (name, baseAmount) ->
-        (baseAmount + (selectedPeriodRedistributionAdjustments[name] ?: 0.0)).coerceAtLeast(0.0)
-    }
-    val redistributionBaseUnallocatedAmount = (
-        redistributionPeriodBudget - redistributionBasePlannedAmounts.values.sum()
-    ).coerceAtLeast(0.0)
-    val redistributionRawUnallocatedAmount =
-        redistributionBaseUnallocatedAmount +
-            (selectedPeriodRedistributionAdjustments[BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY] ?: 0.0)
-    val redistributionUnallocatedShortfallAmount =
-        (-redistributionRawUnallocatedAmount).coerceAtLeast(0.0)
-    val redistributionUnallocatedAmount = redistributionRawUnallocatedAmount.coerceAtLeast(0.0)
+    val redistributionPeriodBudget = planned
+    val redistributionPlannedAmounts = overviewCategoryBudgetReconciliation.categoryBudgetAmounts
+        .mapValues { (_, amount) -> amount.toLegacyRubles() }
+    val redistributionUnallocatedAmount =
+        overviewCategoryBudgetReconciliation.unallocatedAmount.toLegacyRubles()
     val currentRedistributionInputs = remember(
         selectedOverviewPeriodStart, selectedOverviewPeriodEnd, today,
         categories, expenses, recurringPayments, redistributionForecast.categories,
@@ -4612,9 +4631,7 @@ private fun ThunBudgetApp() {
                                     ) {
                                         Text(
                                             "${String.format(Locale("ru", "RU"), "%.2f", overviewCategoryBudgetReconciliation.allocatedPercent)}%",
-                                            color = if (overviewCategoryBudgetReconciliation.overallocatedAmount.minorUnits > 0L) {
-                                                MaterialTheme.colorScheme.error
-                                            } else visualPalette.positive,
+                                            color = visualPalette.positive,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1
@@ -4635,26 +4652,6 @@ private fun ThunBudgetApp() {
                                     IconButton(onClick={showCategoryManager=true}) {
                                         Icon(Icons.Outlined.Add, contentDescription = "Управление категориями", tint = MaterialTheme.colorScheme.primary)
                                     }
-                                }
-                                if (overviewCategoryBudgetReconciliation.overallocatedAmount.minorUnits > 0L) {
-                                    Text(
-                                        "Сумма лимитов категорий превышает общий бюджет на ${moneyWithKopecks(overviewCategoryBudgetReconciliation.overallocatedAmount.toLegacyRubles())}. Проверь применённые перераспределения.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (overviewCategoryBudgetReconciliation.unallocatedAmount.minorUnits > 0L) {
-                                    Text(
-                                        "Нераспределённый остаток лимитов: ${moneyWithKopecks(overviewCategoryBudgetReconciliation.unallocatedAmount.toLegacyRubles())}.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (redistributionUnallocatedShortfallAmount > 0.005) {
-                                    Text(
-                                        "После применённых переносов виртуальный буфер имеет дефицит ${moneyWithKopecks(redistributionUnallocatedShortfallAmount)}. Он не должен отображаться как нулевой без предупреждения.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
                                 }
                                 if (showOverviewCategories) {
                                     val categoryMetrics = orderedOverviewCategories.associate { category ->
@@ -8800,12 +8797,6 @@ private fun OverviewPeriodCategorySharePlanDialog(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
-                } else if (assignedTotal > 100.000001) {
-                    Text(
-                        "Сумма лимитов категорий превышает общий бюджет на ${moneyWithKopecks(overAllocatedAmount)}. Уменьши доли или сначала проверь применённые переносы.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
         },
@@ -8857,7 +8848,7 @@ private fun moneyWithKopecks(value: Double): String =
 
 private fun formatPercentInput(value: Double): String =
     BigDecimal.valueOf(value)
-        .setScale(6, RoundingMode.HALF_UP)
+        .setScale(8, RoundingMode.HALF_UP)
         .stripTrailingZeros()
         .toPlainString()
 

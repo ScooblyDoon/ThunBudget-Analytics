@@ -524,6 +524,36 @@ object BudgetRedistributionCalculator {
         return adjustments.mapValues { (_, cents) -> cents / 100.0 }.filterValues { it != 0.0 }
     }
 
+    /**
+     * Returns exact amounts received from the virtual unallocated buffer
+     * during this reporting period. Used to reverse only an unfunded buffer
+     * overdraw when reconciling visible category budgets.
+     */
+    fun virtualBufferTransferDebits(
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        appliedTransfers: List<AppliedBudgetRedistributionTransfer>
+    ): Map<String, Double> {
+        require(!periodEnd.isBefore(periodStart))
+        val debits = linkedMapOf<String, Long>()
+        appliedTransfers
+            .filter {
+                it.periodStart == periodStart &&
+                    it.periodEnd == periodEnd &&
+                    isUnallocatedBuffer(it.fromCategory)
+            }
+            .forEach { transfer ->
+                validateTransfer(transfer)
+                val cents = toCents(transfer.amount)
+                debits[transfer.toCategory] = Math.addExact(
+                    debits[transfer.toCategory] ?: 0L,
+                    cents
+                )
+            }
+        return debits.mapValues { (_, cents) -> cents / 100.0 }
+            .filterValues { it > 0.0 }
+    }
+
     fun netAdjustments(
         periodStart: LocalDate,
         periodEnd: LocalDate,

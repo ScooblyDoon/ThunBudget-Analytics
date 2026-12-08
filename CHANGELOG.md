@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.86
+- Automatically reconcile the base category plan and applied redistribution ledger to the exact reporting-period budget in kopecks.
+- Reverse any unfunded virtual-buffer transfer excess from its recipient categories, preserving the physical "Резервные средства" category.
+- Feed only reconciled category limits and a non-negative residual buffer into subsequent automatic redistribution calculations.
+- Remove reconciliation and virtual-buffer deficit warning paragraphs from the Overview screen.
+- Keep only the single over-allocation line in the period-share editor and retain eight-decimal percentage input precision.
+- Add regression tests for the 0.17 ₽ screenshot discrepancy, proportional base-plan balancing, and virtual-buffer ledger filtering.
+
+
 ## 1.3.85
 - Reconcile the sum of all Overview category limits against the exact reporting-period budget in kopecks.
 - Display any over-allocation in rubles and show when the post-transfer virtual buffer would otherwise be negative.

@@ -148,15 +148,16 @@ internal object ReportingPeriodBudgetSummaryCalculator {
 
 
 /**
- * Reconciles the sum of all visible category limits (including the physical
- * manual-reserve category) against the single reporting-period budget.
- * Values are converted to kopecks before aggregation so card-level display
- * rounding cannot hide an over-allocation.
+ * Holds the exact category limits after balancing them against one reporting-period
+ * budget. The physical reserve is an ordinary named category, not the virtual buffer.
  */
 internal data class CategoryBudgetReconciliation(
     val totalPeriodBudget: Money,
-    val allocatedCategoryBudget: Money
+    val categoryBudgetAmounts: Map<String, Money>
 ) {
+    val allocatedCategoryBudget: Money
+        get() = categoryBudgetAmounts.values.fold(Money(0L)) { sum, amount -> sum + amount }
+
     val variance: Money
         get() = allocatedCategoryBudget - totalPeriodBudget
 
@@ -164,7 +165,7 @@ internal data class CategoryBudgetReconciliation(
         get() = Money(variance.minorUnits.coerceAtLeast(0L))
 
     val unallocatedAmount: Money
-        get() = Money((-variance.minorUnits).coerceAtLeast(0L))
+        get() = Money((totalPeriodBudget.minorUnits - allocatedCategoryBudget.minorUnits).coerceAtLeast(0L))
 
     val allocatedPercent: Double
         get() = if (totalPeriodBudget.minorUnits > 0L) {
@@ -173,18 +174,135 @@ internal data class CategoryBudgetReconciliation(
         } else 0.0
 }
 
+/**
+ * Reconciles category limits in kopecks, not rounded display rubles.
+ *
+ * Priority:
+ * 1. Reverse any overdraw from recipients funded by the virtual buffer.
+ * 2. If a separate base-plan mismatch remains, reduce regular category limits
+ *    proportionally while preserving the physical manual-reserve category.
+ * 3. Only as a last resort touch protected categories, so the sum can never
+ *    exceed the total period budget.
+ *
+ * This changes budget limits only; it never creates, deletes, or edits cash transactions.
+ */
 internal object CategoryBudgetReconciliationCalculator {
-    fun calculate(
+    fun reconcile(
         totalPeriodBudget: Double,
-        categoryBudgetAmounts: List<Double>
+        categoryBudgetAmounts: Map<String, Double>,
+        preferredReductionAmounts: Map<String, Double> = emptyMap(),
+        protectedCategoryNames: Set<String> = emptySet()
     ): CategoryBudgetReconciliation {
-        val total = Money.fromLegacyRubles(totalPeriodBudget)
-        val allocated = categoryBudgetAmounts.fold(Money(0L)) { sum, amount ->
-            sum + Money.fromLegacyRubles(amount)
+        require(totalPeriodBudget.isFinite()) {
+            "Общий бюджет периода должен быть конечным числом."
         }
+        require(categoryBudgetAmounts.keys.all { it.isNotBlank() }) {
+            "У каждой категории должно быть название."
+        }
+        require(categoryBudgetAmounts.values.all { it.isFinite() }) {
+            "Лимит категории должен быть конечным числом."
+        }
+
+        val total = Money.fromLegacyRubles(totalPeriodBudget.coerceAtLeast(0.0))
+        val amounts = categoryBudgetAmounts.mapValuesTo(linkedMapOf()) { (_, amount) ->
+            Money.fromLegacyRubles(amount.coerceAtLeast(0.0)).minorUnits
+        }
+        val protectedNames = protectedCategoryNames.map {
+            normalizeCategoryName(it)
+        }.toSet()
+
+        fun currentAllocated(): Long = amounts.values.sum()
+        fun reduceFrom(capacities: Map<String, Long>, requested: Long) {
+            if (requested <= 0L || capacities.isEmpty()) return
+            val reductions = allocateProportionally(requested, capacities)
+            reductions.forEach { (name, amount) ->
+                amounts[name] = ((amounts[name] ?: 0L) - amount).coerceAtLeast(0L)
+            }
+        }
+
+        var overage = (currentAllocated() - total.minorUnits).coerceAtLeast(0L)
+        if (overage > 0L) {
+            // First reverse only the portion of a virtual-buffer transfer that
+            // could not be funded by the non-negative buffer balance.
+            val preferredCapacities = preferredReductionAmounts.mapNotNull { (name, preferred) ->
+                val available = amounts[name] ?: 0L
+                val preferredCents = Money.fromLegacyRubles(preferred.coerceAtLeast(0.0)).minorUnits
+                val capacity = minOf(available, preferredCents)
+                if (capacity > 0L) name to capacity else null
+            }.toMap()
+            reduceFrom(preferredCapacities, overage)
+            overage = (currentAllocated() - total.minorUnits).coerceAtLeast(0L)
+        }
+
+        if (overage > 0L) {
+            val flexibleCapacities = amounts.filter { (name, amount) ->
+                amount > 0L && normalizeCategoryName(name) !in protectedNames
+            }
+            reduceFrom(flexibleCapacities, overage)
+            overage = (currentAllocated() - total.minorUnits).coerceAtLeast(0L)
+        }
+
+        if (overage > 0L) {
+            // Safety fallback: never allow category caps to exceed the period budget.
+            reduceFrom(amounts.filterValues { it > 0L }, overage)
+        }
+
         return CategoryBudgetReconciliation(
             totalPeriodBudget = total,
-            allocatedCategoryBudget = allocated
+            categoryBudgetAmounts = amounts.mapValues { (_, amount) -> Money(amount.coerceAtLeast(0L)) }
         )
     }
+
+    private data class ProportionalShare(
+        val name: String,
+        val capacity: Long,
+        val amount: Long,
+        val remainder: BigDecimal
+    )
+
+    /**
+     * Splits a reduction in whole kopecks using the largest-remainder method.
+     * The result sums to the requested amount (or available capacity) exactly.
+     */
+    private fun allocateProportionally(
+        requested: Long,
+        capacities: Map<String, Long>
+    ): Map<String, Long> {
+        val usable = capacities.filterValues { it > 0L }
+        if (requested <= 0L || usable.isEmpty()) return emptyMap()
+        val totalCapacity = usable.values.sum()
+        val target = minOf(requested, totalCapacity)
+        if (target <= 0L || totalCapacity <= 0L) return emptyMap()
+
+        val divisor = BigDecimal.valueOf(totalCapacity)
+        val shares = usable.map { (name, capacity) ->
+            val quotientAndRemainder = BigDecimal.valueOf(target)
+                .multiply(BigDecimal.valueOf(capacity))
+                .divideAndRemainder(divisor)
+            ProportionalShare(
+                name = name,
+                capacity = capacity,
+                amount = quotientAndRemainder[0].longValueExact(),
+                remainder = quotientAndRemainder[1]
+            )
+        }
+        val result = shares.associateTo(linkedMapOf()) { it.name to it.amount }
+        var leftover = target - result.values.sum()
+        shares.sortedWith(
+            compareByDescending<ProportionalShare> { it.remainder }
+                .thenBy { normalizeCategoryName(it.name) }
+        ).forEach { share ->
+            if (leftover > 0L && (result[share.name] ?: 0L) < share.capacity) {
+                result[share.name] = (result[share.name] ?: 0L) + 1L
+                leftover -= 1L
+            }
+        }
+        check(leftover == 0L) {
+            "Не удалось распределить корректировку бюджета до копейки."
+        }
+        return result.filterValues { it > 0L }
+    }
+
+    private fun normalizeCategoryName(value: String): String =
+        value.trim().lowercase(java.util.Locale.ROOT).replace('ё', 'е')
 }

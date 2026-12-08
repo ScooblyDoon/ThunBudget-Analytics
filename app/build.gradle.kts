@@ -8,16 +8,16 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Release artifact: ThunBudget Analytics 1.3.85 (versionCode 98), signed with the established release key.
-    // Includes exact Overview budget reconciliation, over-allocation diagnostics, and precise share editing.
-    // The physical reserve remains a normal assigned category; the virtual buffer is tracked separately. [final-apk]
+    // Release artifact: ThunBudget Analytics 1.3.86 (versionCode 99), signed with the established release key.
+    // Automatically balances category limits to the exact period budget after ledger transfers.
+    // Removes Overview warning paragraphs; preserves the physical reserve and virtual buffer separately. [final-apk]
 
     defaultConfig {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 98
-        versionName = "1.3.85"
+        versionCode = 99
+        versionName = "1.3.86"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
