@@ -1,6 +1,6 @@
 # Automatic Reporting-Period Budget Redistribution
 
-**Status:** Updated implementation direction for ThunBudget Analytics 1.3.81 / versionCode 94.
+**Status:** Updated implementation direction for ThunBudget Analytics 1.3.82 / versionCode 95.
 
 ## Intent
 
@@ -11,7 +11,7 @@ Automatically identify categories that are forecast to exceed their current repo
 - Keep **“Рассчитывать доли по истории периодов”** responsible only for selecting the saved percentage plan for each reporting period.
 - The independent **“Автоматическая компенсация новых превышений”** setting enables/disables automatic compensation. It does not change saved category shares or create cash transactions.
 - When enabled, recalculate after an expense has been successfully persisted, then atomically apply a new budget-transfer proposal. A cancelled Compose effect is not an application failure and must not be shown as an error.
-- Report the amount redistributed and any uncovered remainder. The dynamic uncovered amount may be shown in Analytics; do not add static explanatory paragraphs beneath the switches.
+- Report the amount redistributed and any uncovered remainder. When automatic compensation is enabled, provide an on-demand **“Диагностика распределения”** view showing the period, income input, detected deficits, eligible donor balance, proposed transfers, uncovered amount, each category's eligibility reason, duplicate-fingerprint status and last persistence error. Do not add static explanatory paragraphs beneath the switches.
 - Repeated recompositions, app resume or recalculations must not duplicate an already-applied proposal. A failed or partial proposal must not invent funds.
 - Applied transfers remain in the selected reporting period when the automation setting is switched off. They can be undone through the existing Undo mechanism.
 - Applied transfer history is visible for the selected reporting period.
@@ -52,7 +52,7 @@ Existing categories whose names clearly represent housing/rent, utilities, loans
 - Store confirmed budget transfers in a separate versioned local ledger, keyed by exact period dates. A row records period, source category, destination category, amount, proposal fingerprint and timestamp.
 - The ledger is included in local automatic backups, manual JSON backup/restore and Undo snapshots.
 - Ledger writes are atomic. Validate category names, period dates, positive finite amounts, fingerprints and duplicate rows before saving.
-- The same proposal fingerprint cannot be applied twice. Fingerprints are deterministic from the exact selected period, current planned category amounts, spending/commitment/forecast inputs and protection state.
+- The same proposal fingerprint cannot be applied twice. Fingerprints are deterministic from the exact selected period, current planned category amounts, spending/commitment/forecast inputs and protection state, and include a model-version prefix. A new algorithm version may retry a still-uncovered deficit after an older partial transfer; it must calculate from the already-adjusted current category budgets so previously moved money is not duplicated.
 - Switching automated recommendations off never deletes ledger rows. Editing/deleting transactions or changing income does not rewrite old expense records. Current-period proposals are recalculated from the latest actual inputs and existing applied adjustments.
 - Overview category budget/percent, relevant analytics figures and exported period/month plan amounts must reconcile with the same base plan + ledger adjustments. Expense charts and transaction history must remain actual transaction data and must not include budget-only transfers.
 
@@ -78,8 +78,10 @@ Existing categories whose names clearly represent housing/rent, utilities, loans
 - A category with neither usable history nor current-period activity/commitments is not silently treated as a free donor.
 - Same-band donors contribute proportionally; priority bands 20% / 15% / 10% / below 10% remain ordered.
 - Partial coverage and uncovered remainder are visible.
+- The production forecast assembler and category-protection rules, not a calculator-only fixture with all donors forced to unprotected, reproduce the Pixel 8 316 ₽ scenario.
+- On-device diagnostics state whether the app detected the 316 ₽ deficit, which categories qualify as donors, what amount each has after commitments/protection floors, whether an old ledger fingerprint blocks application, and any persistence error.
 - Applying a proposal updates category budget availability in Overview; actual expenses/income and their totals do not change.
-- Reopening the app or toggling the automation setting cannot duplicate or reverse an already-confirmed transfer.
+- Reopening the app or toggling the automation setting cannot duplicate or reverse an already-confirmed transfer. The automatic apply effect must be keyed by the calculated proposal itself so persisted-data refreshes cannot change the proposal without re-running the apply decision.
 - Undo restores the previous period ledger and category protection settings.
 - Backup export/restore preserves the new settings and ledger.
 - Unit tests, Release build and established signing-certificate verification pass. Pixel 8 manual acceptance remains required before production merge.
