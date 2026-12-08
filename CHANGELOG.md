@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.84
+- Clarify that the category Settings buffer is the remainder of the overall category configuration, not the current selected-period buffer balance.
+- Show the selected reporting-period allocation and its unallocated percentage alongside the overall configuration in Settings.
+- Explain that Overview uses the selected period's saved shares and applied transfers, which can differ from the general category configuration.
+
+
 ## 1.3.83
 - Use the selected reporting period's month-income basis consistently for the Overview total budget and individual category budgets.
 - Convert a manually edited visible percentage through its exact ruble amount before removing the category's redistribution adjustment.

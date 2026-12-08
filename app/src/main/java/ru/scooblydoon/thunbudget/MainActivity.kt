@@ -6359,6 +6359,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     }
     if(showSettings) SettingsDialog(
         income, savingsGoal, categories, periodStart, periodEnd,
+        selectedPeriodAllocatedPercent = overviewEffectiveCategoryShares.sumOf { it.second },
         darkTheme=darkTheme,
         bankNotificationAccessEnabled=bankNotificationAccessEnabled,
         bankListenerDiagnostics=bankListenerDiagnostics,
@@ -7972,6 +7973,7 @@ private fun ManualReserveTransferDialog(
 @Composable
 private fun SettingsDialog(
     income:Double,savings:Double,categories:List<BudgetCategory>,start:String,end:String,
+    selectedPeriodAllocatedPercent: Double,
     darkTheme:Boolean,
     bankNotificationAccessEnabled:Boolean,
     bankListenerDiagnostics:NotificationListenerDiagnostics,
@@ -8012,6 +8014,14 @@ private fun SettingsDialog(
     val parsedTo = parseUserDate(to)
     val validDates = parsedFrom != null && parsedTo != null && !parsedTo.isBefore(parsedFrom)
     val parsedCategoryPercents = categoryPercentTexts.map { it.replace(',', '.').toDoubleOrNull() }
+    val safeSelectedPeriodAllocatedPercent = selectedPeriodAllocatedPercent
+        .takeIf { it.isFinite() }?.coerceIn(0.0, 100.0) ?: 0.0
+    val selectedPeriodUnallocatedPercent =
+        (100.0 - safeSelectedPeriodAllocatedPercent).coerceAtLeast(0.0)
+    val selectedPeriodLabel = runCatching {
+        val dateFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+        "${LocalDate.parse(start).format(dateFormatter)} — ${LocalDate.parse(end).format(dateFormatter)}"
+    }.getOrDefault("$start — $end")
     val validPriorityFloors = cats.all {
         it.minimumProtectedRemainingPercent.isFinite() &&
             it.minimumProtectedRemainingPercent in 0.0..95.0
@@ -8194,13 +8204,29 @@ private fun SettingsDialog(
                             val percentTotal = parsedCategoryPercents.sumOf { it ?: 0.0 }
                             val unallocated = (100.0 - percentTotal).coerceAtLeast(0.0)
                             Text(
-                                "Распределено по категориям: ${String.format(Locale("ru", "RU"), "%.1f", percentTotal)}%",
+                                "Общие настройки категорий: распределено ${String.format(Locale("ru", "RU"), "%.1f", percentTotal)}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (percentTotal > 100.0) MaterialTheme.colorScheme.error
                                     else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "Нераспределённые средства: ${String.format(Locale("ru", "RU"), "%.1f", unallocated)}%. Буфер доступен для автоматического покрытия превышений.",
+                                "Базовый виртуальный буфер: ${String.format(Locale("ru", "RU"), "%.1f", unallocated)}%. Это разница в общей конфигурации категорий, а не доступный остаток буфера текущего периода.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Divider()
+                            Text(
+                                "План выбранного периода ($selectedPeriodLabel)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Распределено: ${String.format(Locale("ru", "RU"), "%.1f", safeSelectedPeriodAllocatedPercent)}% · Нераспределено: ${String.format(Locale("ru", "RU"), "%.1f", selectedPeriodUnallocatedPercent)}%",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                "На странице «Обзор» показан этот периодный план с учётом сохранённых долей и уже выполненных переносов. Он может отличаться от общих настроек категорий.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
