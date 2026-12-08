@@ -8,16 +8,16 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Release artifact: ThunBudget Analytics 1.3.82 (versionCode 95), signed with the established release key.
-    // Includes pooled small category balances, production-input regression coverage, versioned transfer fingerprints,
-    // proposal-keyed automatic apply, and per-category redistribution diagnostics. [final-apk]
+    // Release artifact: ThunBudget Analytics 1.3.83 (versionCode 96), signed with the established release key.
+    // Includes period-income-basis alignment for Overview category shares, exact currency-first share editing,
+    // and regression coverage for preserving untouched category shares. [final-apk]
 
     defaultConfig {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 95
-        versionName = "1.3.82"
+        versionCode = 96
+        versionName = "1.3.83"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

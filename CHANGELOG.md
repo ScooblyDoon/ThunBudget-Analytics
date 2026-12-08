@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.83
+- Use the selected reporting period's month-income basis consistently for the Overview total budget and individual category budgets.
+- Convert a manually edited visible percentage through its exact ruble amount before removing the category's redistribution adjustment.
+- Preserve every untouched category share and the manual reserve when editing one category; the unassigned remainder stays in the virtual buffer.
+- Reject an over-allocated single-category edit instead of silently scaling unrelated categories.
+- Add regression tests for differing income bases, the 4.9% to 4.6% edit round-trip, and unchanged neighboring shares.
+
 ## 1.3.82
 - Add an end-to-end screenshot regression test through the production forecast assembler and category protection rules.
 - Add per-category diagnostics showing planned amount, actual spending, future commitments, protected floor, eligible donor balance and the exact exclusion reason.

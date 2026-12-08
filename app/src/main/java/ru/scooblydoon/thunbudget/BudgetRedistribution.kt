@@ -409,16 +409,22 @@ object BudgetRedistributionCalculator {
     fun planPercentForEditedEffectivePercent(
         editedEffectivePercent: Double,
         redistributionAdjustment: Double,
-        totalPeriodBudget: Double
+        totalPeriodBudget: Double,
+        categoryPlanIncomeBasis: Double = totalPeriodBudget
     ): Double {
         require(editedEffectivePercent.isFinite() && redistributionAdjustment.isFinite())
         require(totalPeriodBudget.isFinite() && totalPeriodBudget >= 0.0)
-        val adjustmentPercent = if (totalPeriodBudget > 0.0) {
-            redistributionAdjustment / totalPeriodBudget * 100.0
-        } else {
-            0.0
+        require(categoryPlanIncomeBasis.isFinite() && categoryPlanIncomeBasis >= 0.0)
+        if (totalPeriodBudget == 0.0) {
+            // With no period budget the card falls back to the configured share itself.
+            return editedEffectivePercent.coerceIn(0.0, 100.0)
         }
-        return (editedEffectivePercent - adjustmentPercent).coerceIn(0.0, 100.0)
+        // First recover the exact visible ruble budget, remove only this category's
+        // ledger adjustment, then divide by the same basis that builds its plan amount.
+        val editedEffectiveAmount = totalPeriodBudget * editedEffectivePercent / 100.0
+        val baseCategoryAmount = (editedEffectiveAmount - redistributionAdjustment).coerceAtLeast(0.0)
+        if (categoryPlanIncomeBasis == 0.0) return 0.0
+        return (baseCategoryAmount / categoryPlanIncomeBasis * 100.0).coerceIn(0.0, 100.0)
     }
 
     /**

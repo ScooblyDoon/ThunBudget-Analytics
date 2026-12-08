@@ -3146,10 +3146,18 @@ private fun ThunBudgetApp() {
     val selectedPeriodRedistributionAdjustments = BudgetRedistributionCalculator.netAdjustments(
         selectedOverviewPeriodStart, selectedOverviewPeriodEnd, redistributionLedger
     )
+    // Overview category amounts and the overall period cap must use one income basis.
+    // The period may cross a month boundary while analyticsMonth points to another month.
+    val overviewBudgetCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
+        periodIncomes,
+        YearMonth.from(selectedOverviewPeriodStart),
+        firstPeriodStartDay,
+        firstPeriodEndDay
+    ).totalIncome.takeIf { it > 0.0 } ?: income
     fun overviewCategoryBaseBudget(categoryName: String): Double =
         AnalyticsBudgetCalculator.periodCategoryBudget(
             periodIncome = effectivePeriodIncome,
-            monthlyIncomeFallback = calculatedMonthlyIncome,
+            monthlyIncomeFallback = overviewBudgetCycleIncome,
             categoryPercent = overviewCategoryPercent(categoryName),
             start = selectedOverviewPeriodStart,
             end = selectedOverviewPeriodEnd,
@@ -3195,12 +3203,6 @@ private fun ThunBudgetApp() {
     )
     val overviewBudgetStart = LocalDate.parse(periodStart)
     val overviewBudgetEnd = LocalDate.parse(periodEnd)
-    val overviewBudgetCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
-        periodIncomes,
-        YearMonth.from(overviewBudgetStart),
-        firstPeriodStartDay,
-        firstPeriodEndDay
-    ).totalIncome.takeIf { it > 0.0 } ?: income
     val overviewBudgetSummary = ReportingPeriodBudgetSummaryCalculator.calculate(
         expenses = expenses,
         periodIncomes = periodIncomes,
@@ -6049,7 +6051,8 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
                         editedEffectivePercent = editedEffectivePercent,
                         redistributionAdjustment = adjustment,
-                        totalPeriodBudget = planned
+                        totalPeriodBudget = planned,
+                        categoryPlanIncomeBasis = planned
                     )
 
                 val periodPlanByName = linkedMapOf<String, Double>()
@@ -6066,9 +6069,20 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 }
                 periodPlanByName[existingTarget ?: categoryName] = storedPlanPercent
 
-                val normalizedPlan = BudgetAllocationCalculator.withReserve(
-                    periodPlanByName.entries.map { it.key to it.value }
-                )
+                val normalizedPlan = runCatching {
+                    // A one-category edit must not rescale every other category.
+                    // Any unassigned remainder belongs to the virtual buffer.
+                    BudgetAllocationCalculator.withReservePreservingShares(
+                        periodPlanByName.entries.map { it.key to it.value }
+                    )
+                }.getOrElse { error ->
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Не удалось сохранить доли категорий.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@OverviewPeriodCategoryShareEditDialog
+                }
                 val existingCategoriesByName = categories.associateBy {
                     it.name.trim().lowercase(Locale.ROOT)
                 }

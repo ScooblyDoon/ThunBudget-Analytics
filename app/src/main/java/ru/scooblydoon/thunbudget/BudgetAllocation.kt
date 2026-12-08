@@ -279,6 +279,48 @@ object BudgetAllocationCalculator {
             normalized + ("Перенос средств" to 0.0)
         } else normalized
     }
+
+    /**
+     * Normalizes neither regular categories nor the manual reserve.
+     * Used when the user edits one Overview category: all untouched shares stay
+     * byte-for-byte identical and the unassigned remainder stays virtual.
+     */
+    fun withReservePreservingShares(
+        categoryPercents: List<Pair<String, Double>>
+    ): List<Pair<String, Double>> {
+        val hasTechnicalTransfer = categoryPercents.any {
+            it.first.equals("Перенос средств", ignoreCase = true)
+        }
+        val assigned = categoryPercents.filterNot {
+            it.first.equals("Перенос средств", ignoreCase = true)
+        }
+        require(assigned.none {
+            it.first.equals(UNALLOCATED_BUFFER_CATEGORY, ignoreCase = true)
+        }) {
+            "«$UNALLOCATED_BUFFER_CATEGORY» — виртуальная системная сумма, её нельзя сохранять как обычную категорию."
+        }
+        require(assigned.all { (name, percent) ->
+            name.isNotBlank() && percent.isFinite() && percent in 0.0..100.0
+        }) {
+            "Каждая доля должна иметь название и находиться в диапазоне 0–100%."
+        }
+        require(assigned.map { it.first.trim().lowercase(java.util.Locale.ROOT) }.distinct().size == assigned.size) {
+            "Названия категорий должны быть уникальными."
+        }
+        val manualReserve = assigned.firstOrNull {
+            it.first.equals(RESERVE_CATEGORY, ignoreCase = true)
+        } ?: (RESERVE_CATEGORY to 0.0)
+        val total = assigned.sumOf { it.second }
+        require(total <= 100.000001) {
+            "Сумма долей после изменения составляет ${String.format(java.util.Locale("ru", "RU"), "%.3f", total)}%. Уменьши долю или проверь ручной резерв."
+        }
+        val result = if (assigned.any { it.first.equals(RESERVE_CATEGORY, ignoreCase = true) }) {
+            assigned
+        } else {
+            assigned + manualReserve
+        }
+        return if (hasTechnicalTransfer) result + ("Перенос средств" to 0.0) else result
+    }
 }
 
 
