@@ -3452,6 +3452,11 @@ private fun ThunBudgetApp() {
         screenDataReady,
         autoRedistributionEnabled,
         autoAllocationEnabled,
+        // The proposal depends on the fully assembled period inputs, including
+        // persisted expense rows and plan/ledger reconciliation. Key the effect
+        // on the proposal itself so no data refresh can update the screen without
+        // re-running the automatic apply decision.
+        currentBudgetRedistributionProposal,
         selectedOverviewPeriodCategoryPlan,
         selectedOverviewPeriodStart,
         selectedOverviewPeriodEnd,
