@@ -523,7 +523,7 @@ internal class BudgetStore(
             BudgetCategory("Продукты", 25.0), BudgetCategory("Транспорт", 10.0),
             BudgetCategory("Жильё и ЖКХ", 20.0), BudgetCategory("Кафе и развлечения", 10.0),
             BudgetCategory("Покупки", 10.0), BudgetCategory("Здоровье", 5.0),
-            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0, protectedFromRedistribution = true),
+            BudgetCategory("Накопления", 10.0), BudgetCategory("Другое", 10.0, protectedFromRedistribution = false),
             BudgetCategory(BudgetAllocationCalculator.RESERVE_CATEGORY, 0.0)
         )
         return runCatching {
@@ -2675,28 +2675,38 @@ private fun ThunBudgetApp() {
         }
     }
 
-    // One-time compatibility step: rename the legacy catch-all through the
-    // normal category writer so historical expenses, recurring rules and plans retain links.
+    // One-time compatibility migration for the legacy catch-all category.
+    // The marker is persistent: renamed or deleted categories must not be recreated
+    // on a later process start. Existing "Другое" loses only the old forced
+    // protection; the user can explicitly enable it again like any other category.
     LaunchedEffect(screenDataReady) {
         if (!screenDataReady || catchAllCategoryBootstrapStarted) return@LaunchedEffect
         catchAllCategoryBootstrapStarted = true
-        if (categories.any { it.name.equals("Другое", ignoreCase = true) }) return@LaunchedEffect
+        val migrationPreferences = context.getSharedPreferences("thunbudget", Context.MODE_PRIVATE)
+        val marker = BudgetAllocationModelMigration.CATCH_ALL_PROTECTION_MIGRATION_KEY
+        if (migrationPreferences.getBoolean(marker, false)) return@LaunchedEffect
 
-        val legacyCatchAll = categories.firstOrNull { it.name.equals("Прочее", ignoreCase = true) }
-        val updatedCategories = if (legacyCatchAll != null) {
-            categories.map { category ->
-                if (category.name.equals(legacyCatchAll.name, ignoreCase = true)) {
-                    category.copy(name = "Другое", protectedFromRedistribution = true)
-                }
-                else category
+        val migration = BudgetAllocationModelMigration.migrateLegacyCatchAllCategoryProtection(
+            categories = categories,
+            manualCategoryAllocations = manualAllocationSnapshot
+        )
+        if (!migration.changed) {
+            check(migrationPreferences.edit().putBoolean(marker, true).commit()) {
+                "Не удалось сохранить маркер исправления категории «Другое»."
             }
-        } else {
-            categories + BudgetCategory("Другое", 0.0, protectedFromRedistribution = true)
+            return@LaunchedEffect
         }
+
         launchCategoryWrite(
-            updated = updatedCategories,
-            renamedNames = legacyCatchAll?.let { mapOf(it.name to "Другое") } ?: emptyMap(),
-            preserveExactShares = true
+            updated = migration.categories,
+            renamedNames = migration.renamedNames,
+            manualAllocationBaseline = migration.manualCategoryAllocations,
+            preserveExactShares = true,
+            onSuccess = {
+                check(migrationPreferences.edit().putBoolean(marker, true).commit()) {
+                    "Категория исправлена, но не удалось сохранить маркер однократной миграции."
+                }
+            }
         )
     }
 

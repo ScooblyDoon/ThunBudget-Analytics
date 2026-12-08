@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.87
+- Remove the default redistribution protection from the built-in "Другое" category.
+- Replace the repeated startup catch-all bootstrap with a persistent one-time compatibility migration.
+- Rename legacy "Прочее" to "Другое" only when it still exists; do not recreate a category that the user deleted or renamed.
+- Clear only the old forced protection on the catch-all category and its manual allocation snapshot; users can explicitly protect it again.
+- Preserve all category amounts, priority settings, expenses, and historical data during the compatibility write.
+- Add migration tests for existing categories, old names, deleted categories, and user re-enablement.
+
+
 ## 1.3.86
 - Automatically reconcile the base category plan and applied redistribution ledger to the exact reporting-period budget in kopecks.
 - Reverse any unfunded virtual-buffer transfer excess from its recipient categories, preserving the physical "Резервные средства" category.
