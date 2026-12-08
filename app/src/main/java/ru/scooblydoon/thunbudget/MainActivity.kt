@@ -3469,14 +3469,13 @@ private fun ThunBudgetApp() {
             )
         ) return@LaunchedEffect
 
-        runCatching {
-            financialWriteMutex.withLock {
+        try {
+            val result = financialWriteMutex.withLock {
                 budgetRedistributionWriteDataSource.apply(
                     currentBudgetRedistributionProposal,
                     java.time.Instant.now().toString()
                 )
             }
-        }.onSuccess { result ->
             redistributionLedger = result.snapshot.budgetRedistributionTransfers
             canUndo = actionUndoDataSource.hasUndo()
             Toast.makeText(
@@ -3498,7 +3497,11 @@ private fun ThunBudgetApp() {
                     Toast.LENGTH_LONG
                 ).show()
             }
-        }.onFailure { error ->
+        } catch (error: Exception) {
+            // Compose cancels an effect when its keys change or it leaves the
+            // composition. That normal cancellation must never be shown as an
+            // application failure toast.
+            if (error is kotlinx.coroutines.CancellationException) throw error
             Toast.makeText(
                 context,
                 error.message ?: "Не удалось автоматически перераспределить бюджет.",
