@@ -409,16 +409,22 @@ object BudgetRedistributionCalculator {
     fun planPercentForEditedEffectivePercent(
         editedEffectivePercent: Double,
         redistributionAdjustment: Double,
-        totalPeriodBudget: Double
+        totalPeriodBudget: Double,
+        categoryPlanIncomeBasis: Double = totalPeriodBudget
     ): Double {
         require(editedEffectivePercent.isFinite() && redistributionAdjustment.isFinite())
         require(totalPeriodBudget.isFinite() && totalPeriodBudget >= 0.0)
-        val adjustmentPercent = if (totalPeriodBudget > 0.0) {
-            redistributionAdjustment / totalPeriodBudget * 100.0
-        } else {
-            0.0
+        require(categoryPlanIncomeBasis.isFinite() && categoryPlanIncomeBasis >= 0.0)
+        if (totalPeriodBudget == 0.0) {
+            // With no period budget the card falls back to the configured share itself.
+            return editedEffectivePercent.coerceIn(0.0, 100.0)
         }
-        return (editedEffectivePercent - adjustmentPercent).coerceIn(0.0, 100.0)
+        // First recover the exact visible ruble budget, remove only this category's
+        // ledger adjustment, then divide by the same basis that builds its plan amount.
+        val editedEffectiveAmount = totalPeriodBudget * editedEffectivePercent / 100.0
+        val baseCategoryAmount = (editedEffectiveAmount - redistributionAdjustment).coerceAtLeast(0.0)
+        if (categoryPlanIncomeBasis == 0.0) return 0.0
+        return (baseCategoryAmount / categoryPlanIncomeBasis * 100.0).coerceIn(0.0, 100.0)
     }
 
     /**
@@ -516,6 +522,36 @@ object BudgetRedistributionCalculator {
             adjustments[transfer.toCategory] = (adjustments[transfer.toCategory] ?: 0L) + amount
         }
         return adjustments.mapValues { (_, cents) -> cents / 100.0 }.filterValues { it != 0.0 }
+    }
+
+    /**
+     * Returns exact amounts received from the virtual unallocated buffer
+     * during this reporting period. Used to reverse only an unfunded buffer
+     * overdraw when reconciling visible category budgets.
+     */
+    fun virtualBufferTransferDebits(
+        periodStart: LocalDate,
+        periodEnd: LocalDate,
+        appliedTransfers: List<AppliedBudgetRedistributionTransfer>
+    ): Map<String, Double> {
+        require(!periodEnd.isBefore(periodStart))
+        val debits = linkedMapOf<String, Long>()
+        appliedTransfers
+            .filter {
+                it.periodStart == periodStart &&
+                    it.periodEnd == periodEnd &&
+                    isUnallocatedBuffer(it.fromCategory)
+            }
+            .forEach { transfer ->
+                validateTransfer(transfer)
+                val cents = toCents(transfer.amount)
+                debits[transfer.toCategory] = Math.addExact(
+                    debits[transfer.toCategory] ?: 0L,
+                    cents
+                )
+            }
+        return debits.mapValues { (_, cents) -> cents / 100.0 }
+            .filterValues { it > 0.0 }
     }
 
     fun netAdjustments(

@@ -87,4 +87,98 @@ class BudgetAllocationModelMigrationTest {
 
         assertTrue(error is IllegalArgumentException)
     }
+    @Test
+    fun legacyOtherCategoryProtectionIsClearedOnceInCategoriesAndManualSnapshot() {
+        val categories = listOf(
+            BudgetCategory("Продукты", 40.0),
+            BudgetCategory("Другое", 10.0, protectedFromRedistribution = true)
+        )
+        val manual = listOf(
+            BudgetCategory("Продукты", 40.0),
+            BudgetCategory("Другое", 10.0, protectedFromRedistribution = true)
+        )
+
+        val migrated = BudgetAllocationModelMigration.migrateLegacyCatchAllCategoryProtection(
+            categories,
+            manual
+        )
+
+        assertEquals(false, migrated.categories.single { it.name == "Другое" }.protectedFromRedistribution)
+        assertEquals(false, migrated.manualCategoryAllocations!!.single {
+            it.name == "Другое"
+        }.protectedFromRedistribution)
+        assertTrue(migrated.renamedNames.isEmpty())
+        assertTrue(migrated.changed)
+    }
+
+    @Test
+    fun legacyCatchAllIsRenamedWithoutProtectionAndPreservesCategorySettings() {
+        val categories = listOf(
+            BudgetCategory("Прочее", 12.5, protectedFromRedistribution = true, priorityCategory = true),
+            BudgetCategory("Продукты", 87.5)
+        )
+
+        val migrated = BudgetAllocationModelMigration.migrateLegacyCatchAllCategoryProtection(
+            categories,
+            categories
+        )
+
+        val other = migrated.categories.single { it.name == "Другое" }
+        assertEquals(12.5, other.percent, 0.0001)
+        assertEquals(false, other.protectedFromRedistribution)
+        assertEquals(true, other.priorityCategory)
+        assertEquals(mapOf("Прочее" to "Другое"), migrated.renamedNames)
+        assertEquals("Другое", migrated.manualCategoryAllocations!!.first().name)
+    }
+
+    @Test
+    fun deletedOrRenamedOtherCategoryIsNotRecreatedByCompatibilityMigration() {
+        val categories = listOf(
+            BudgetCategory("Мои расходы", 60.0),
+            BudgetCategory("Продукты", 40.0)
+        )
+
+        val migrated = BudgetAllocationModelMigration.migrateLegacyCatchAllCategoryProtection(
+            categories,
+            null
+        )
+
+        assertEquals(categories, migrated.categories)
+        assertNull(migrated.manualCategoryAllocations)
+        assertTrue(migrated.renamedNames.isEmpty())
+        assertEquals(false, migrated.changed)
+    }
+
+    @Test
+    fun userCanExplicitlyProtectOtherCategoryAgainAfterOneTimeMigration() {
+        val migrated = BudgetAllocationModelMigration.migrateLegacyCatchAllCategoryProtection(
+            listOf(BudgetCategory("Другое", 10.0, protectedFromRedistribution = true)),
+            null
+        )
+        val userChoice = migrated.categories.map {
+            it.copy(protectedFromRedistribution = true)
+        }
+
+        assertEquals(true, userChoice.single().protectedFromRedistribution)
+    }
+
+    @Test
+    fun catchAllMigrationLeavesCategoriesWithOtherNamesUntouched() {
+        val categories = listOf(
+            BudgetCategory("Накопления", 20.0, protectedFromRedistribution = true),
+            BudgetCategory("Личные расходы", 30.0, protectedFromRedistribution = false),
+            BudgetCategory("Транспорт", 50.0, protectedFromRedistribution = null)
+        )
+
+        val migrated = BudgetAllocationModelMigration.migrateLegacyCatchAllCategoryProtection(
+            categories,
+            categories
+        )
+
+        assertEquals(categories, migrated.categories)
+        assertEquals(categories, migrated.manualCategoryAllocations)
+        assertTrue(migrated.renamedNames.isEmpty())
+        assertEquals(false, migrated.changed)
+    }
+
 }

@@ -8,6 +8,64 @@ import org.junit.Test
 class BudgetRedistributionEditedSharesTest {
 
     @Test
+    fun singleCategoryEditRoundTripsVisiblePercentWhenIncomeBasesDiffer() {
+        val visiblePeriodBudget = 36_895.0
+        val categoryPlanIncomeBasis = 38_200.0
+        val previousLedgerAdjustment = -85.50
+        val requestedVisiblePercent = 4.6
+
+        val storedBasePercent = BudgetRedistributionCalculator.planPercentForEditedEffectivePercent(
+            editedEffectivePercent = requestedVisiblePercent,
+            redistributionAdjustment = previousLedgerAdjustment,
+            totalPeriodBudget = visiblePeriodBudget,
+            categoryPlanIncomeBasis = categoryPlanIncomeBasis
+        )
+        val rebuiltCategoryAmount =
+            categoryPlanIncomeBasis * storedBasePercent / 100.0 + previousLedgerAdjustment
+        val rebuiltVisiblePercent = rebuiltCategoryAmount / visiblePeriodBudget * 100.0
+
+        assertEquals(requestedVisiblePercent, rebuiltVisiblePercent, 0.0000001)
+    }
+
+    @Test
+    fun singleCategoryEditPreservesOtherSharesAndManualReserveWithoutNormalization() {
+        val original = listOf(
+            "Продукты" to 30.7,
+            "Транспорт" to 11.4,
+            "Жильё и ЖКХ" to 4.9,
+            "Кафе и развлечения" to 15.1,
+            BudgetAllocationCalculator.RESERVE_CATEGORY to 4.9
+        )
+        val edited = original.map { (name, percent) ->
+            name to if (name == "Жильё и ЖКХ") 4.6 else percent
+        }
+
+        val result = BudgetAllocationCalculator.withReservePreservingShares(edited).toMap()
+
+        assertEquals(30.7, result["Продукты"]!!, 0.0000001)
+        assertEquals(11.4, result["Транспорт"]!!, 0.0000001)
+        assertEquals(4.6, result["Жильё и ЖКХ"]!!, 0.0000001)
+        assertEquals(15.1, result["Кафе и развлечения"]!!, 0.0000001)
+        assertEquals(4.9, result[BudgetAllocationCalculator.RESERVE_CATEGORY]!!, 0.0000001)
+        assertEquals(66.7, result.values.sum(), 0.0000001)
+        assertEquals(33.3, BudgetAllocationCalculator.reservePercent(result.values.toList()), 0.0000001)
+    }
+
+    @Test
+    fun singleCategoryEditRejectsOverflowInsteadOfSilentlyRescalingOtherCategories() {
+        val invalid = listOf(
+            "Продукты" to 60.0,
+            "Транспорт" to 35.0,
+            "Жильё и ЖКХ" to 5.1
+        )
+        val error = runCatching {
+            BudgetAllocationCalculator.withReservePreservingShares(invalid)
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
     fun screenshotSharePlanLeavesEightPointFourPercentInVirtualBuffer() {
         val editedShares = linkedMapOf(
             "Личные расходы" to 6.0,

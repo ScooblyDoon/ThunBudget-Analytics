@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.3.88
+- Simplify the Categories tab in Settings by removing duplicated general and selected-period allocation summaries.
+- Remove explanatory paragraphs from the physical reserve and priority-minimum controls; retain concise control labels.
+- Keep only a short validation message when configured category shares exceed 100%.
+- No changes to category allocation, redistribution, migration, or persistence logic.
+
+
+## 1.3.87
+- Remove the default redistribution protection from the built-in "Другое" category.
+- Replace the repeated startup catch-all bootstrap with a persistent one-time compatibility migration.
+- Rename legacy "Прочее" to "Другое" only when it still exists; do not recreate a category that the user deleted or renamed.
+- Clear only the old forced protection on the catch-all category and its manual allocation snapshot; users can explicitly protect it again.
+- Preserve all category amounts, priority settings, expenses, and historical data during the compatibility write.
+- Add migration tests for existing categories, old names, deleted categories, and user re-enablement.
+
+
+## 1.3.86
+- Automatically reconcile the base category plan and applied redistribution ledger to the exact reporting-period budget in kopecks.
+- Reverse any unfunded virtual-buffer transfer excess from its recipient categories, preserving the physical "Резервные средства" category.
+- Feed only reconciled category limits and a non-negative residual buffer into subsequent automatic redistribution calculations.
+- Remove reconciliation and virtual-buffer deficit warning paragraphs from the Overview screen.
+- Keep only the single over-allocation line in the period-share editor and retain eight-decimal percentage input precision.
+- Add regression tests for the 0.17 ₽ screenshot discrepancy, proportional base-plan balancing, and virtual-buffer ledger filtering.
+
+
+## 1.3.85
+- Reconcile the sum of all Overview category limits against the exact reporting-period budget in kopecks.
+- Display any over-allocation in rubles and show when the post-transfer virtual buffer would otherwise be negative.
+- Keep period-share editor precision to six decimal places and expose over-allocation instead of rounding it away to 100.0%.
+- Format single-category share values without binary floating-point tails.
+- Keep the physical "Резервные средства" category separate from the virtual unallocated buffer.
+
+
+## 1.3.84
+- Clarify that the category Settings buffer is the remainder of the overall category configuration, not the current selected-period buffer balance.
+- Show the selected reporting-period allocation and its unallocated percentage alongside the overall configuration in Settings.
+- Explain that Overview uses the selected period's saved shares and applied transfers, which can differ from the general category configuration.
+
+
+## 1.3.83
+- Use the selected reporting period's month-income basis consistently for the Overview total budget and individual category budgets.
+- Convert a manually edited visible percentage through its exact ruble amount before removing the category's redistribution adjustment.
+- Preserve every untouched category share and the manual reserve when editing one category; the unassigned remainder stays in the virtual buffer.
+- Reject an over-allocated single-category edit instead of silently scaling unrelated categories.
+- Add regression tests for differing income bases, the 4.9% to 4.6% edit round-trip, and unchanged neighboring shares.
+
 ## 1.3.82
 - Add an end-to-end screenshot regression test through the production forecast assembler and category protection rules.
 - Add per-category diagnostics showing planned amount, actual spending, future commitments, protected floor, eligible donor balance and the exact exclusion reason.

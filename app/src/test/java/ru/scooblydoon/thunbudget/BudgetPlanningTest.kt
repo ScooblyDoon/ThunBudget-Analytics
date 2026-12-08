@@ -101,4 +101,114 @@ class BudgetPlanningTest {
         assertEquals(1_250.0, result.amountPerDay, 0.001)
     }
 
+
+    @Test
+    fun virtualBufferOverdrawOfSeventeenKopecksIsRemovedFromRecipientAndPhysicalReserveIsPreserved() {
+        val result = CategoryBudgetReconciliationCalculator.reconcile(
+            totalPeriodBudget = 36_895.0,
+            categoryBudgetAmounts = linkedMapOf(
+                "Продукты" to 11_290.0,
+                "Транспорт" to 4_250.17,
+                "Жильё и ЖКХ" to 1_789.0,
+                "Кафе и развлечения" to 5_555.0,
+                "Личные расходы" to 2_512.0,
+                "Здоровье" to 3_989.0,
+                "Непредвиденные расходы" to 4_500.0,
+                "Резервные средства" to 3_000.0,
+                "Другое" to 10.0
+            ),
+            preferredReductionAmounts = mapOf("Транспорт" to 0.17),
+            protectedCategoryNames = setOf("Резервные средства")
+        )
+
+        assertEquals(36_895.0, result.allocatedCategoryBudget.toLegacyRubles(), 0.001)
+        assertEquals(0.0, result.overallocatedAmount.toLegacyRubles(), 0.001)
+        assertEquals(0.0, result.unallocatedAmount.toLegacyRubles(), 0.001)
+        assertEquals(4_250.0, result.categoryBudgetAmounts["Транспорт"]!!.toLegacyRubles(), 0.001)
+        assertEquals(3_000.0, result.categoryBudgetAmounts["Резервные средства"]!!.toLegacyRubles(), 0.001)
+        assertEquals(100.0, result.allocatedPercent, 0.000001)
+    }
+
+    @Test
+    fun baseShareOverAllocationIsBalancedProportionallyWithoutChangingPhysicalReserve() {
+        val result = CategoryBudgetReconciliationCalculator.reconcile(
+            totalPeriodBudget = 36_895.0,
+            categoryBudgetAmounts = linkedMapOf(
+                "Продукты" to 11_289.87,
+                "Транспорт" to 4_261.37,
+                "Жильё и ЖКХ" to 1_789.0,
+                "Кафе и развлечения" to 5_555.0,
+                "Личные расходы" to 2_512.0,
+                "Здоровье" to 3_989.0,
+                "Непредвиденные расходы" to 4_500.0,
+                "Резервные средства" to 3_000.0,
+                "Другое" to 10.0
+            ),
+            protectedCategoryNames = setOf("Резервные средства")
+        )
+
+        assertEquals(36_895.0, result.allocatedCategoryBudget.toLegacyRubles(), 0.001)
+        assertEquals(0.0, result.overallocatedAmount.toLegacyRubles(), 0.001)
+        assertEquals(3_000.0, result.categoryBudgetAmounts["Резервные средства"]!!.toLegacyRubles(), 0.001)
+        assertEquals(100.0, result.allocatedPercent, 0.000001)
+    }
+
+    @Test
+    fun virtualBufferTransferDebitsIncludeOnlyMatchingPeriodVirtualBufferTransfers() {
+        val start = LocalDate.parse("2026-11-24")
+        val end = LocalDate.parse("2026-12-08")
+        val fingerprint = "a".repeat(64)
+        val ledger = listOf(
+            AppliedBudgetRedistributionTransfer(
+                periodStart = start,
+                periodEnd = end,
+                fromCategory = BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                toCategory = "Транспорт",
+                amount = 0.17,
+                proposalFingerprint = fingerprint,
+                appliedAt = "2026-12-08T10:00:00Z"
+            ),
+            AppliedBudgetRedistributionTransfer(
+                periodStart = start,
+                periodEnd = end,
+                fromCategory = BudgetAllocationCalculator.RESERVE_CATEGORY,
+                toCategory = "Продукты",
+                amount = 7.0,
+                proposalFingerprint = fingerprint,
+                appliedAt = "2026-12-08T10:01:00Z"
+            ),
+            AppliedBudgetRedistributionTransfer(
+                periodStart = start.minusDays(14),
+                periodEnd = start.minusDays(1),
+                fromCategory = BudgetAllocationCalculator.UNALLOCATED_BUFFER_CATEGORY,
+                toCategory = "Здоровье",
+                amount = 2.0,
+                proposalFingerprint = fingerprint,
+                appliedAt = "2026-11-24T10:00:00Z"
+            )
+        )
+
+        val debits = BudgetRedistributionCalculator.virtualBufferTransferDebits(start, end, ledger)
+
+        assertEquals(0.17, debits["Транспорт"]!!, 0.001)
+        assertEquals(false, debits.containsKey("Продукты"))
+        assertEquals(false, debits.containsKey("Здоровье"))
+    }
+
+    @Test
+    fun categoryBudgetReconciliationKeepsOneKopeckPrecisionWhenBudgetMatches() {
+        val result = CategoryBudgetReconciliationCalculator.reconcile(
+            totalPeriodBudget = 100.0,
+            categoryBudgetAmounts = linkedMapOf(
+                "Продукты" to 33.33,
+                "Транспорт" to 33.33,
+                "Жильё и ЖКХ" to 33.34
+            )
+        )
+
+        assertEquals(100.0, result.allocatedCategoryBudget.toLegacyRubles(), 0.001)
+        assertEquals(0.0, result.variance.toLegacyRubles(), 0.001)
+        assertEquals(100.0, result.allocatedPercent, 0.000001)
+    }
+
 }

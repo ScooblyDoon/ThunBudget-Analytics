@@ -9,6 +9,55 @@ package ru.scooblydoon.thunbudget
  */
 internal object BudgetAllocationModelMigration {
     const val PREFERENCE_KEY = "allocation_unallocated_buffer_migration_v1"
+    const val CATCH_ALL_PROTECTION_MIGRATION_KEY = "catch_all_category_protection_migration_v1"
+
+    data class CatchAllCategoryMigrationResult(
+        val categories: List<BudgetCategory>,
+        val manualCategoryAllocations: List<BudgetCategory>?,
+        val renamedNames: Map<String, String>,
+        val changed: Boolean
+    )
+
+    /**
+     * One-time repair of the old hard-coded "Другое" protection.
+     *
+     * The old bootstrap also recreated a deleted "Другое" category at every
+     * process start. This migration renames "Прочее" only when it is still
+     * present and no "Другое" category exists. It never creates a new category.
+     */
+    fun migrateLegacyCatchAllCategoryProtection(
+        categories: List<BudgetCategory>,
+        manualCategoryAllocations: List<BudgetCategory>?
+    ): CatchAllCategoryMigrationResult {
+        val hasOther = categories.any { it.name.trim().equals("Другое", ignoreCase = true) }
+        val legacyCatchAll = if (hasOther) null else categories.firstOrNull {
+            it.name.trim().equals("Прочее", ignoreCase = true)
+        }
+        val renamedNames = legacyCatchAll?.let { mapOf(it.name to "Другое") } ?: emptyMap()
+
+        fun migrateRows(rows: List<BudgetCategory>): List<BudgetCategory> =
+            rows.map { category ->
+                val rename = legacyCatchAll != null &&
+                    category.name.trim().equals(legacyCatchAll.name, ignoreCase = true)
+                val targetName = if (rename) "Другое" else category.name
+                val isCatchAll = targetName.trim().equals("Другое", ignoreCase = true)
+                if (rename || (isCatchAll && category.protectedFromRedistribution == true)) {
+                    category.copy(
+                        name = targetName,
+                        protectedFromRedistribution = if (isCatchAll) false else category.protectedFromRedistribution
+                    )
+                } else category
+            }
+
+        val migratedCategories = migrateRows(categories)
+        val migratedManual = manualCategoryAllocations?.let(::migrateRows)
+        return CatchAllCategoryMigrationResult(
+            categories = migratedCategories,
+            manualCategoryAllocations = migratedManual,
+            renamedNames = renamedNames,
+            changed = migratedCategories != categories || migratedManual != manualCategoryAllocations
+        )
+    }
 
     fun migrateCategories(categories: List<BudgetCategory>): List<BudgetCategory> =
         categories.map { category ->
