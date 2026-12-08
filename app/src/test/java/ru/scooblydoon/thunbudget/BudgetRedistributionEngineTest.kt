@@ -69,19 +69,22 @@ class BudgetRedistributionEngineTest {
             )
         )
 
-        // Housing has 1,487 ₽ after actual and dated future expenses. Together with
-        // the 738 ₽ personal balance, the one global 2% buffer still leaves enough
-        // transferable money to cover both 638 ₽ and 369 ₽ deficits.
+        // The 2,225 ₽ housing and personal balances are both valid donors.
+        // They are in the same 20%+ priority band and share each recipient deficit
+        // proportionally; protected savings and the manual reserve are never donors.
         assertEquals(1_007.0, proposal.totalTransferred, 0.001)
         assertEquals(638.0, proposal.transfers.filter { it.toCategory == "Продукты" }.sumOf { it.amount }, 0.001)
         assertEquals(369.0, proposal.transfers.filter { it.toCategory == "Резервные средства" }.sumOf { it.amount }, 0.001)
-        assertTrue(proposal.transfers.all { it.fromCategory == "Жильё и ЖКХ" })
+        assertEquals(
+            setOf("Жильё и ЖКХ", "Личные расходы"),
+            proposal.transfers.map { it.fromCategory }.toSet()
+        )
         assertTrue(proposal.transfers.none { it.fromCategory == "Накопления" })
         assertEquals(0.0, proposal.totalUncovered, 0.001)
     }
 
     @Test
-    fun priorityDonorKeepsItsConfiguredMinimumRemainingBudgetAfterGlobalBuffer() {
+    fun priorityDonorKeepsItsConfiguredMinimumRemainingBudget() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 1_000.0,
             listOf(
@@ -92,9 +95,9 @@ class BudgetRedistributionEngineTest {
 
         val transfer = proposal.transfers.single()
         assertEquals("Приоритетная категория", transfer.fromCategory)
-        assertEquals(80.0, transfer.amount, 0.001)
+        assertEquals(100.0, transfer.amount, 0.001)
         assertEquals(30.0, transfer.donorFreePercent, 0.001)
-        assertEquals(320.0, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
+        assertEquals(300.0, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
     }
 
     @Test
@@ -111,9 +114,9 @@ class BudgetRedistributionEngineTest {
         )
 
         // 20.0005% of 1,000 ₽ is 200.005 ₽ and must be rounded up to 200.01 ₽.
-        // After the one global 2% buffer, 79.99 ₽ can be transferred.
-        assertEquals(79.99, proposal.transfers.single().amount, 0.001)
-        assertEquals(320.01, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
+        // The remaining transferable balance is 99.99 ₽.
+        assertEquals(99.99, proposal.transfers.single().amount, 0.001)
+        assertEquals(300.01, proposal.uncoveredByCategory["Получатель"]!!, 0.001)
     }
 
     @Test
@@ -220,7 +223,7 @@ class BudgetRedistributionEngineTest {
     }
 
     @Test
-    fun twoOrdinaryDonorsShareOneGlobalSafetyBuffer() {
+    fun samePriorityDonorsShareTheRequiredAmountProportionallyWithoutDoubleReservingIncome() {
         val proposal = BudgetRedistributionCalculator.calculate(
             start, end, 10_000.0,
             listOf(
@@ -230,7 +233,9 @@ class BudgetRedistributionEngineTest {
             )
         )
 
-        assertEquals(1_800.0, proposal.transfers.sumOf { it.amount }, 0.001)
+        assertEquals(2_000.0, proposal.totalTransferred, 0.001)
+        assertEquals(1_000.0, proposal.transfers.single { it.fromCategory == "Донор А" }.amount, 0.001)
+        assertEquals(1_000.0, proposal.transfers.single { it.fromCategory == "Донор Б" }.amount, 0.001)
     }
 
     @Test
