@@ -4575,7 +4575,7 @@ private fun ThunBudgetApp() {
                                         Text(
                                             "Остаток после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
                                             color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
-                                                MaterialTheme.colorScheme.error
+                                                visualPalette.budgetCardDanger
                                             } else {
                                                 visualPalette.budgetCardContent.copy(alpha = .92f)
                                             },
