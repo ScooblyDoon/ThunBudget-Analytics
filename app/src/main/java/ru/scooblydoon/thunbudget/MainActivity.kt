@@ -2364,7 +2364,9 @@ private fun ThunBudgetApp() {
     }
     val filteredExpenses = historySelection.filteredExpenses
     val sortedExpenses = historySelection.sortedExpenses
+    // Income and expense analysis months are separate navigation states.
     var analyticsMonth by remember { mutableStateOf(YearMonth.now()) }
+    var analyticsIncomeMonth by remember { mutableStateOf(YearMonth.now()) }
     var annualChartYear by rememberSaveable { mutableIntStateOf(LocalDate.now().year) }
     var selectedAnnualChartCategoryNames by rememberSaveable { mutableStateOf("") }
     var analyticsPeriodMonth by remember { mutableStateOf(if (today.dayOfMonth < firstPeriodStartDay) YearMonth.now().minusMonths(1) else YearMonth.now()) }
@@ -2376,7 +2378,7 @@ private fun ThunBudgetApp() {
     val carryoverIncome = AnalyticsBudgetCalculator.carryoverBefore(periodStart, periodIncomes, expenses, firstPeriodStartDay, firstPeriodEndDay)
     val effectivePeriodIncome = periodIncome + carryoverIncome
     val analyticsCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
-        periodIncomes, analyticsMonth, firstPeriodStartDay, firstPeriodEndDay
+        periodIncomes, analyticsIncomeMonth, firstPeriodStartDay, firstPeriodEndDay
     )
     // Reporting-month income is the sum of the two complete reporting periods.
     val calculatedMonthlyIncome = analyticsCycleIncome.totalIncome.takeIf { it > 0.0 } ?: income
@@ -2384,6 +2386,16 @@ private fun ThunBudgetApp() {
     // period with the 1st..last day of the selected calendar month. Do not use
     // the fixed monthly setting here when reporting-period income history exists.
     val calendarMonthIncomeEstimate = AnalyticsBudgetCalculator.calendarMonthIncome(
+        periodIncomes = periodIncomes,
+        month = analyticsIncomeMonth,
+        asOf = today,
+        firstStartDay = firstPeriodStartDay,
+        firstEndDay = firstPeriodEndDay,
+        incomeEntries = incomeEntries
+    )
+    // The expense-analysis month keeps its own calendar-month income basis for
+    // the category plan shown alongside expenses in that selected month.
+    val expenseCalendarMonthIncomeEstimate = AnalyticsBudgetCalculator.calendarMonthIncome(
         periodIncomes = periodIncomes,
         month = analyticsMonth,
         asOf = today,
@@ -3216,7 +3228,7 @@ private fun ThunBudgetApp() {
         periodIncomes = periodIncomes,
         savedPlans = plansForAnalytics,
         month = analyticsMonth,
-        forecastIncome = calendarMonthIncomeEstimate.forecastIncome,
+        forecastIncome = expenseCalendarMonthIncomeEstimate.forecastIncome,
         firstStartDay = firstPeriodStartDay,
         firstEndDay = firstPeriodEndDay,
         incomeEntries = incomeEntries
@@ -5226,23 +5238,24 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                     Text("За 2 периода")
                                 }
                             }
+                            Text("Месяц доходов", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 TextButton(
-                                    onClick = { analyticsMonth = analyticsMonth.minusMonths(1) },
+                                    onClick = { analyticsIncomeMonth = analyticsIncomeMonth.minusMonths(1) },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) { Text("‹") }
                                 Text(
-                                    analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale("ru", "RU"))),
+                                    analyticsIncomeMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale("ru", "RU"))),
                                     modifier = Modifier.weight(1f),
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center
                                 )
                                 TextButton(
-                                    onClick = { if (analyticsMonth < YearMonth.now()) analyticsMonth = analyticsMonth.plusMonths(1) },
-                                    enabled = analyticsMonth < YearMonth.now(),
+                                    onClick = { if (analyticsIncomeMonth < YearMonth.now()) analyticsIncomeMonth = analyticsIncomeMonth.plusMonths(1) },
+                                    enabled = analyticsIncomeMonth < YearMonth.now(),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) { Text("›") }
                             }
@@ -5478,12 +5491,33 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     }
                     item { Text("Расходы за отчётный месяц",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold) }
                     item {
+                        Text("Месяц расходов", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TextButton(
+                                onClick = { analyticsMonth = analyticsMonth.minusMonths(1) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("‹") }
+                            Text(
+                                analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale("ru", "RU"))),
+                                modifier = Modifier.weight(1f),
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                            TextButton(
+                                onClick = { if (analyticsMonth < YearMonth.now()) analyticsMonth = analyticsMonth.plusMonths(1) },
+                                enabled = analyticsMonth < YearMonth.now(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("›") }
+                        }
                         val monthTotal = AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
                             expenses, analyticsMonth, today
                         )
                         MetricCard("Итого за отчётный месяц",money(monthTotal),Modifier.fillMaxWidth())
                         Text(
-                            "Получено за календарный месяц: ${money(calendarMonthIncomeEstimate.enteredIncome)}",
+                            "Получено за календарный месяц: ${money(expenseCalendarMonthIncomeEstimate.enteredIncome)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
