@@ -223,6 +223,64 @@ class AnalyticsBudgetTest {
         assertEquals(20000.0, result.totalIncome, 0.001)
     }
 
+    @Test
+    fun primaryPeriodIncomeReplacesMedianForecastForItsDatesWhileOneOffIncomeDoesNot() {
+        val history = listOf(
+            PeriodIncome("2026-11-09", "2026-11-23", 30_000.0),
+            PeriodIncome("2026-11-24", "2026-12-08", 30_000.0)
+        )
+        val primaryIncome = PeriodIncome(
+            start = "2026-12-09",
+            end = "2026-12-23",
+            amount = 30_000.0,
+            earnedAmount = 30_000.0,
+            additionalAmount = 0.0
+        )
+        val oneOffIncome = PeriodIncome(
+            start = "2026-12-09",
+            end = "2026-12-23",
+            amount = 30_000.0,
+            earnedAmount = 30_000.0,
+            additionalAmount = 30_000.0
+        )
+        val datedOneOff = listOf(
+            IncomeEntry(
+                id = "one-off-december",
+                title = "Разовое поступление",
+                amount = 30_000.0,
+                date = "2026-12-09",
+                periodStart = "2026-12-09",
+                periodEnd = "2026-12-23",
+                isAdditional = true
+            )
+        )
+
+        val primaryEstimate = AnalyticsBudgetCalculator.calendarMonthIncome(
+            periodIncomes = history + primaryIncome,
+            month = YearMonth.of(2026, 12),
+            asOf = java.time.LocalDate.parse("2026-12-09")
+        )
+        val oneOffEstimate = AnalyticsBudgetCalculator.calendarMonthIncome(
+            periodIncomes = history + oneOffIncome,
+            month = YearMonth.of(2026, 12),
+            asOf = java.time.LocalDate.parse("2026-12-09"),
+            incomeEntries = datedOneOff
+        )
+
+        // Dec 1–8 contributes 8/15 of the completed Nov 24–Dec 8 period.
+        // Regular income for Dec 9–23 covers its 15 calendar days; only Dec 24–31
+        // remains for forecasting. A one-off on Dec 9 does not cover the period.
+        assertEquals(46_000.0, primaryEstimate.enteredIncome, 0.001)
+        assertEquals(8, primaryEstimate.forecastDays)
+        assertEquals(16_000.0, primaryEstimate.forecastIncome, 0.001)
+        assertEquals(62_000.0, primaryEstimate.totalIncome, 0.001)
+
+        assertEquals(46_000.0, oneOffEstimate.enteredIncome, 0.001)
+        assertEquals(22, oneOffEstimate.forecastDays)
+        assertEquals(44_000.0, oneOffEstimate.forecastIncome, 0.001)
+        assertEquals(90_000.0, oneOffEstimate.totalIncome, 0.001)
+    }
+
     @Test fun calendarMonthNeverForecastsMissingDaysInThePast() {
         val periods = listOf(
             PeriodIncome("2026-10-01", "2026-10-15", 15000.0),
