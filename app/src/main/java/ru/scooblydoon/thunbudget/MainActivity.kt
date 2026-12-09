@@ -2222,6 +2222,7 @@ private fun ThunBudgetApp() {
     var periodHistoryPlanGenerationFailedFor by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingCategory by remember { mutableStateOf<BudgetCategory?>(null) }
     var editingOverviewCategory by remember { mutableStateOf<Pair<String, Double>?>(null) }
+    var selectedCommitmentCategory by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableIntStateOf(if ((context as? Activity)?.intent?.getBooleanExtra("open_recurring_payments", false) == true) 5 else 0) }
     var navigationOrder by remember { mutableStateOf(store.loadNavigationOrder()) }
     var dashboardOrder by remember { mutableStateOf(store.loadDashboardOrder()) }
@@ -4572,9 +4573,9 @@ private fun ThunBudgetApp() {
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
                                         Text(
-                                            "Остаток после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
+                                            "Прогноз после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
                                             color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
-                                                MaterialTheme.colorScheme.error
+                                                visualPalette.budgetCardDanger
                                             } else {
                                                 visualPalette.budgetCardContent.copy(alpha = .92f)
                                             },
@@ -4582,10 +4583,10 @@ private fun ThunBudgetApp() {
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            if (budgetAvailability.remainingAfterCommitments > 0.0) {
-                                                "Средний свободный расход в день: ${money(dailySpendingLimit)}"
+                                            if (budgetAvailability.remainingBudget > 0.0) {
+                                                "Средний расход в день: ${money(dailySpendingLimit)}"
                                             } else {
-                                                "Свободный расход в день: 0 ₽"
+                                                "Средний расход в день: 0 ₽"
                                             },
                                             color = visualPalette.budgetCardContent.copy(alpha = .92f),
                                             style = MaterialTheme.typography.bodyMedium
@@ -4700,23 +4701,26 @@ private fun ThunBudgetApp() {
                                             periodEnd = overviewPeriodEnd,
                                             today = today
                                         )
-                                        val cap = overviewCategoryBudget(category.name)
-                                        category.name to Triple(cap - spent - futurePlanned, spent, futurePlanned)
+                                        category.name to calculateCategoryBudgetAvailability(
+                                            budget = overviewCategoryBudget(category.name),
+                                            actualSpent = spent,
+                                            reservedAmount = futurePlanned
+                                        )
                                     }
                                     val displayCategoryOrder = CategoryDisplayOrder.sort(
                                         savedOrder = overviewCategoryOrder,
                                         currentNames = orderedOverviewCategories.map { it.name },
                                         mode = overviewCategorySortMode,
-                                        remainingByName = categoryMetrics.mapValues { it.value.first },
-                                        spentByName = categoryMetrics.mapValues { it.value.second }
+                                        remainingByName = categoryMetrics.mapValues { it.value.remainingAfterCommitments },
+                                        spentByName = categoryMetrics.mapValues { it.value.actualSpent }
                                     )
                                     val categoriesByName = orderedOverviewCategories.associateBy { it.name }
                                     displayCategoryOrder.mapNotNull(categoriesByName::get).forEach { cat ->
-                                        val metrics = categoryMetrics[cat.name] ?: Triple(0.0, 0.0, 0.0)
-                                        val spent = metrics.second
-                                        val futurePlanned = metrics.third
-                                        val committed = spent + futurePlanned
-                                        val cap = overviewCategoryBudget(cat.name)
+                                        val metrics = categoryMetrics[cat.name]
+                                            ?: calculateCategoryBudgetAvailability(0.0, 0.0, 0.0)
+                                        val spent = metrics.actualSpent
+                                        val futurePlanned = metrics.reservedAmount
+                                        val cap = metrics.budget
                                         val planPercent = BudgetRedistributionCalculator.effectiveCategoryPercent(
                                             adjustedCategoryBudget = cap,
                                             totalPeriodBudget = planned,
@@ -4755,15 +4759,24 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                                         Column(Modifier.weight(1f)) {
                                                             Text(cat.name,fontWeight=FontWeight.SemiBold)
-                                                            val free=BudgetAllocationCalculator.freePercent(cap,committed)
+                                                            val statusText = when {
+                                                                metrics.actualOverspend > 0.0 && cap > 0.0 ->
+                                                                    "Превышение: ${String.format(Locale("ru", "RU"), "%.1f", metrics.actualOverspend / cap * 100.0)}%"
+                                                                metrics.actualOverspend > 0.0 -> "Превышение расходов"
+                                                                cap > 0.0 ->
+                                                                    "Свободно: ${String.format(Locale("ru", "RU"), "%.1f", (metrics.freeToSpend / cap * 100.0).coerceIn(0.0, 100.0))}%"
+                                                                else -> "Нет бюджета"
+                                                            }
+                                                            val statusColor = if (metrics.actualOverspend > 0.0) {
+                                                                MaterialTheme.colorScheme.error
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            }
                                                             Text(
-                                                                free?.let {
-                                                                    if(it>=0.0) "Свободно: ${String.format(Locale("ru","RU"),"%.1f",it)}%"
-                                                                    else "Превышение: ${String.format(Locale("ru","RU"),"%.1f",-it)}%"
-                                                                } ?: "Нет бюджета",
-                                                                style=MaterialTheme.typography.labelSmall,
-                                                                color=if((free?:0.0)<0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines=1
+                                                                statusText,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = statusColor,
+                                                                maxLines = 1
                                                             )
                                                         }
                                                         Text("${String.format(Locale("ru", "RU"), "%.1f", planPercent)}% · ${money(cap)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
@@ -4782,24 +4795,57 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
 if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategoryDragHandle(cat.name)
                                                     }
                                                     LinearProgressIndicator(
-                                                        progress={if(cap>0)(committed/cap).coerceIn(0.0,1.0).toFloat() else 0f},
-                                                        modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
-                                                        color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,
-                                                        trackColor=visualPalette.progressTrack
+                                                        progress = {
+                                                            if (cap > 0.0) (spent.coerceAtLeast(0.0) / cap).coerceIn(0.0, 1.0).toFloat()
+                                                            else 0f
+                                                        },
+                                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                                        color = if (metrics.actualOverspend > 0.0) MaterialTheme.colorScheme.error else visualPalette.positive,
+                                                        trackColor = visualPalette.progressTrack
                                                     )
-                                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                "Факт: ${money(spent)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1
+                                                            )
+                                                            Text(
+                                                                "·",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                "Обязательства: ${money(futurePlanned)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (futurePlanned > 0.0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = if (futurePlanned > 0.0) {
+                                                                    Modifier.clickable { selectedCommitmentCategory = cat.name }
+                                                                } else {
+                                                                    Modifier
+                                                                }
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.width(8.dp))
                                                         Text(
-                                                            "Факт: ${money(spent)} · Обязательства: ${money(futurePlanned)}",
-                                                            style=MaterialTheme.typography.labelSmall,
-                                                            color=MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines=1
-                                                        )
-                                                        Spacer(Modifier.weight(1f))
-                                                        Text(
-                                                            if(committed>cap) "Превышение: ${money(committed-cap)}" else "Осталось: ${money(cap-committed)}",
-                                                            style=MaterialTheme.typography.labelSmall,
-                                                            color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,
-                                                            maxLines=1
+                                                            if (metrics.actualOverspend > 0.0) {
+                                                                "Превышение: ${money(metrics.actualOverspend)}"
+                                                            } else {
+                                                                "Осталось: ${money(metrics.freeToSpend)}"
+                                                            },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (metrics.actualOverspend > 0.0) MaterialTheme.colorScheme.error else visualPalette.positive,
+                                                            maxLines = 1
                                                         )
                                                     }
                                                 }
@@ -5903,6 +5949,106 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     manualAllocationBaseline = categories,
                     onSuccess = { showDynamicAllocationDialog = false }
                 )
+            }
+        )
+    }
+    selectedCommitmentCategory?.let { categoryName ->
+        val commitmentDetails = categoryCommitmentDetails(
+            unpaidPayments = unpaidRecurringPayments,
+            expenses = expenses,
+            category = categoryName,
+            periodStart = overviewPeriodStart,
+            periodEnd = overviewPeriodEnd,
+            today = today
+        )
+        val categoryActualSpent = expenses.asSequence().filter {
+            it.category.equals(categoryName, ignoreCase = true) &&
+                it.date >= periodStart && it.date <= periodEnd &&
+                it.date <= today.toString()
+        }.sumOf { it.amount }
+        val categoryReservedAmount = RecurringPaymentCalculator.futurePlannedAmountInCategory(
+            unpaidPayments = unpaidRecurringPayments,
+            expenses = expenses,
+            category = categoryName,
+            periodStart = overviewPeriodStart,
+            periodEnd = overviewPeriodEnd,
+            today = today
+        )
+        val commitmentSummary = calculateCategoryBudgetAvailability(
+            budget = overviewCategoryBudget(categoryName),
+            actualSpent = categoryActualSpent,
+            reservedAmount = categoryReservedAmount
+        )
+        AppAlertDialog(
+            onDismissRequest = { selectedCommitmentCategory = null },
+            title = { Text("Обязательства по категории") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(categoryName, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (commitmentSummary.commitmentShortfall > 0.0) {
+                            "Прогнозируется нехватка на будущие платежи"
+                        } else {
+                            "Прогноз: будущие платежи покрываются текущим остатком"
+                        },
+                        color = if (commitmentSummary.commitmentShortfall > 0.0) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontWeight = FontWeight.Medium
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Прогноз обязательств", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(money(categoryReservedAmount), fontWeight = FontWeight.SemiBold)
+                    }
+                    if (commitmentSummary.commitmentShortfall > 0.0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Прогнозный дефицит", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                money(commitmentSummary.commitmentShortfall),
+                                color = MaterialTheme.colorScheme.tertiary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (commitmentDetails.isNotEmpty()) {
+                        Divider()
+                        Text("Ожидаемые списания", fontWeight = FontWeight.SemiBold)
+                        commitmentDetails.take(4).forEach { detail ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(detail.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${detail.sourceLabel} · ${detail.dueDate.format(DateTimeFormatter.ofPattern("dd.MM.yyyy", Locale("ru", "RU")))}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(money(detail.amount), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        if (commitmentDetails.size > 4) {
+                            Text(
+                                "И ещё ${commitmentDetails.size - 4} платеж(а/ей)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        Text(
+                            "Подробные даты списаний для этой суммы недоступны.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedCommitmentCategory = null }) { Text("Закрыть") }
             }
         )
     }

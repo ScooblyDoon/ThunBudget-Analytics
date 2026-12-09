@@ -37,6 +37,70 @@ internal data class UnpaidRecurringPayment(
     val isOverdue: Boolean
 )
 
+internal data class CategoryCommitmentDetail(
+    val title: String,
+    val amount: Double,
+    val dueDate: LocalDate,
+    val sourceLabel: String
+)
+
+/**
+ * Returns the same future commitments used by the category budget summary,
+ * but keeps each title and expected debit date for the tap-to-inspect dialog.
+ */
+internal fun categoryCommitmentDetails(
+    unpaidPayments: List<UnpaidRecurringPayment>,
+    expenses: List<Expense>,
+    category: String,
+    periodStart: LocalDate,
+    periodEnd: LocalDate,
+    today: LocalDate
+): List<CategoryCommitmentDetail> {
+    if (
+        category.isBlank() ||
+        category.equals("Перенос средств", ignoreCase = true) ||
+        periodEnd.isBefore(periodStart)
+    ) return emptyList()
+
+    val details = mutableListOf<CategoryCommitmentDetail>()
+    unpaidPayments.forEach { unpaid ->
+        if (
+            unpaid.payment.category.equals(category, ignoreCase = true) &&
+            !unpaid.dueDate.isBefore(today) &&
+            !unpaid.dueDate.isBefore(periodStart) &&
+            !unpaid.dueDate.isAfter(periodEnd)
+        ) {
+            details += CategoryCommitmentDetail(
+                title = unpaid.payment.title,
+                amount = unpaid.payment.amount.coerceAtLeast(0.0),
+                dueDate = unpaid.dueDate,
+                sourceLabel = "Регулярный платёж"
+            )
+        }
+    }
+
+    expenses.forEach { expense ->
+        if (!expense.category.equals(category, ignoreCase = true)) return@forEach
+        if (expense.category.equals("Перенос средств", ignoreCase = true)) return@forEach
+        if (expense.amount <= 0.0 || !expense.amount.isFinite()) return@forEach
+        val dueDate = runCatching { LocalDate.parse(expense.date) }.getOrNull() ?: return@forEach
+        if (
+            !dueDate.isAfter(today) ||
+            dueDate.isBefore(periodStart) ||
+            dueDate.isAfter(periodEnd)
+        ) return@forEach
+
+        details += CategoryCommitmentDetail(
+            title = expense.title,
+            amount = expense.amount,
+            dueDate = dueDate,
+            sourceLabel = "Запланированный расход"
+        )
+    }
+
+    return details.sortedWith(compareBy<CategoryCommitmentDetail> { it.dueDate }.thenBy { it.title })
+}
+
 /**
  * The single source of truth for recurring commitments reserved from a reporting-period balance.
  * A manually entered expense that exactly matches the recurring payment is treated as already

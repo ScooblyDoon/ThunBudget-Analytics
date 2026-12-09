@@ -52,7 +52,7 @@ class BudgetPlanningTest {
         assertEquals(0.0, result.amountPerDay, 0.001)
     }
     @Test
-    fun upcomingPaymentsReduceSpendableDailyAllowanceButNotTheHeadlineRemainder() {
+    fun upcomingPaymentsAreForecastOnlyAndDoNotReduceActualDailyAllowance() {
         val result = calculateBudgetAvailability(
             remainingBudget = 11_961.0,
             upcomingPaymentsAmount = 1_500.0,
@@ -65,11 +65,101 @@ class BudgetPlanningTest {
         assertEquals(1_500.0, result.upcomingPaymentsAmount, 0.001)
         assertEquals(10_461.0, result.remainingAfterCommitments, 0.001)
         assertEquals(9L, result.daysRemaining)
-        assertEquals(1_162.333333, result.amountPerDay, 0.001)
+        assertEquals(1_329.0, result.amountPerDay, 0.001)
     }
 
     @Test
-    fun screenshotBalanceMatchesCategoryNetAfterOneThousandRublePayment() {
+    fun futureCommitmentsAreSeparatedFromActualSpendingAndShowShortfall() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 97.0,
+            actualSpent = 0.0,
+            reservedAmount = 2_390.0
+        )
+
+        assertEquals(0.0, result.actualSpent, 0.001)
+        assertEquals(2_390.0, result.reservedAmount, 0.001)
+        assertEquals(97.0, result.fundedCommitments, 0.001)
+        assertEquals(97.0, result.freeToSpend, 0.001)
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(2_293.0, result.commitmentShortfall, 0.001)
+        assertEquals(-2_293.0, result.remainingAfterCommitments, 0.001)
+    }
+
+    @Test
+    fun fullyCoveredCommitmentsLeaveOnlyTheTrulyFreeAmount() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 500.0,
+            actualSpent = 100.0,
+            reservedAmount = 150.0
+        )
+
+        assertEquals(400.0, result.freeToSpend, 0.001)
+        assertEquals(150.0, result.fundedCommitments, 0.001)
+        assertEquals(0.0, result.commitmentShortfall, 0.001)
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(80.0, result.freePercent!!, 0.001)
+    }
+
+    @Test
+    fun actualOverspendAndCommitmentShortfallRemainSeparate() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 100.0,
+            actualSpent = 120.0,
+            reservedAmount = 30.0
+        )
+
+        assertEquals(20.0, result.actualOverspend, 0.001)
+        assertEquals(30.0, result.commitmentShortfall, 0.001)
+        assertEquals(0.0, result.fundedCommitments, 0.001)
+        assertEquals(0.0, result.freeToSpend, 0.001)
+        assertEquals(-50.0, result.remainingAfterCommitments, 0.001)
+    }
+
+    @Test
+    fun signedRefundAmountsPreserveThePreviousFreeBalanceCalculation() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 100.0,
+            actualSpent = -20.0,
+            reservedAmount = 10.0
+        )
+
+        assertEquals(-20.0, result.actualSpent, 0.001)
+        assertEquals(110.0, result.remainingAfterCommitments, 0.001)
+        assertEquals(120.0, result.freeToSpend, 0.001)
+        assertEquals(120.0, result.freePercent!!, 0.001)
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(0.0, result.commitmentShortfall, 0.001)
+    }
+
+    @Test
+    fun categoryAvailabilityTreatsMissingBudgetAsUnfundedCommitments() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 0.0,
+            actualSpent = 0.0,
+            reservedAmount = 650.0
+        )
+
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(650.0, result.commitmentShortfall, 0.001)
+        assertEquals(null, result.freePercent)
+    }
+
+    @Test
+    fun invalidCategoryAmountsAreSafelyNormalized() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = Double.NaN,
+            actualSpent = Double.POSITIVE_INFINITY,
+            reservedAmount = -20.0
+        )
+
+        assertEquals(0.0, result.budget, 0.001)
+        assertEquals(0.0, result.actualSpent, 0.001)
+        assertEquals(0.0, result.reservedAmount, 0.001)
+        assertEquals(0.0, result.commitmentShortfall, 0.001)
+    }
+
+    @Test
+    fun screenshotForecastDoesNotReduceTheActualDailyAllowance() {
         val result = calculateBudgetAvailability(
             remainingBudget = 866.0,
             upcomingPaymentsAmount = 1_000.0,
@@ -80,8 +170,24 @@ class BudgetPlanningTest {
 
         assertEquals(866.0, result.remainingBudget, 0.001)
         assertEquals(-134.0, result.remainingAfterCommitments, 0.001)
-        assertEquals(0.0, result.amountPerDay, 0.001)
+        assertEquals(433.0, result.amountPerDay, 0.001)
         assertEquals(2L, result.daysRemaining)
+    }
+
+    @Test
+    fun screenshotWithEightyFourActualRublesAndFuturePaymentsKeepsPositiveDailyAllowance() {
+        val result = calculateBudgetAvailability(
+            remainingBudget = 84.0,
+            upcomingPaymentsAmount = 3_040.0,
+            periodStart = LocalDate.parse("2026-12-09"),
+            periodEnd = LocalDate.parse("2026-12-15"),
+            today = LocalDate.parse("2026-12-09")
+        )
+
+        assertEquals(84.0, result.remainingBudget, 0.001)
+        assertEquals(-2_956.0, result.remainingAfterCommitments, 0.001)
+        assertEquals(12.0, result.amountPerDay, 0.001)
+        assertEquals(7L, result.daysRemaining)
     }
 
     @Test

@@ -33,9 +33,9 @@ fun calculateDailyLimit(
 
 
 /**
- * Budget availability separates the amount left after recorded transactions
- * from the amount that remains spendable after unpaid bills and dated future
- * expenses have been reserved. The headline balance is never silently changed.
+ * Budget availability keeps the actual balance and actual daily allowance
+ * separate from a forecast that includes unpaid bills. Upcoming commitments
+ * never change recorded spending, the headline balance, or the daily allowance.
  */
 internal data class BudgetAvailabilitySummary(
     val remainingBudget: Double,
@@ -59,8 +59,10 @@ internal fun calculateBudgetAvailability(
     // because ReportingPeriodBudgetSummaryCalculator includes every saved row.
     // Only unpaid recurring templates must be deducted separately here.
     val remainingAfterCommitments = remainingBudget - safeUpcomingPayments
+    // Daily allowance is based only on the actual remaining budget. Upcoming
+    // payments are a forecast and must not consume factual available money.
     val dailyLimit = calculateDailyLimit(
-        remainingBudget = remainingAfterCommitments,
+        remainingBudget = remainingBudget,
         periodStart = periodStart,
         periodEnd = periodEnd,
         today = today
@@ -71,6 +73,59 @@ internal fun calculateBudgetAvailability(
         remainingAfterCommitments = remainingAfterCommitments,
         amountPerDay = dailyLimit.amountPerDay,
         daysRemaining = dailyLimit.daysRemaining
+    )
+}
+
+
+/**
+ * Category-level view that keeps recorded spending and available money factual.
+ * Future commitments are shown only as a forecast and never reduce the actual
+ * amount remaining or the actual-spending progress indicator.
+ */
+internal data class CategoryBudgetAvailabilitySummary(
+    val budget: Double,
+    val actualSpent: Double,
+    /** Forecast total of upcoming commitments; no money is actually reserved. */
+    val reservedAmount: Double,
+    /** Actual amount remaining after recorded spending only. */
+    val freeToSpend: Double,
+    val fundedCommitments: Double,
+    val actualOverspend: Double,
+    val commitmentShortfall: Double,
+    val remainingAfterCommitments: Double,
+    val freePercent: Double?
+)
+
+internal fun calculateCategoryBudgetAvailability(
+    budget: Double,
+    actualSpent: Double,
+    reservedAmount: Double
+): CategoryBudgetAvailabilitySummary {
+    val safeBudget = budget.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    // Preserve signed ledger amounts (e.g. refunds) exactly as the previous
+    // category calculation did; only non-finite values are normalized.
+    val safeActualSpent = actualSpent.takeIf { it.isFinite() } ?: 0.0
+    val safeReservedAmount = reservedAmount.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+
+    val availableAfterActual = (safeBudget - safeActualSpent).coerceAtLeast(0.0)
+    val fundedCommitments = minOf(safeReservedAmount, availableAfterActual)
+    val commitmentShortfall = (safeReservedAmount - fundedCommitments).coerceAtLeast(0.0)
+    val actualOverspend = (safeActualSpent - safeBudget).coerceAtLeast(0.0)
+    val freeToSpend = availableAfterActual
+    val remainingAfterCommitments = safeBudget - safeActualSpent - safeReservedAmount
+
+    return CategoryBudgetAvailabilitySummary(
+        budget = safeBudget,
+        actualSpent = safeActualSpent,
+        reservedAmount = safeReservedAmount,
+        freeToSpend = freeToSpend,
+        fundedCommitments = fundedCommitments,
+        actualOverspend = actualOverspend,
+        commitmentShortfall = commitmentShortfall,
+        remainingAfterCommitments = remainingAfterCommitments,
+        freePercent = safeBudget.takeIf { it > 0.0 }?.let {
+            availableAfterActual / it * 100.0
+        }
     )
 }
 
