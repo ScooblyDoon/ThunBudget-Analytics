@@ -116,6 +116,22 @@ class BudgetPlanningTest {
     }
 
     @Test
+    fun signedRefundAmountsPreserveThePreviousFreeBalanceCalculation() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 100.0,
+            actualSpent = -20.0,
+            reservedAmount = 10.0
+        )
+
+        assertEquals(-20.0, result.actualSpent, 0.001)
+        assertEquals(110.0, result.remainingAfterCommitments, 0.001)
+        assertEquals(110.0, result.freeToSpend, 0.001)
+        assertEquals(110.0, result.freePercent!!, 0.001)
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(0.0, result.commitmentShortfall, 0.001)
+    }
+
+    @Test
     fun categoryAvailabilityTreatsMissingBudgetAsUnfundedCommitments() {
         val result = calculateCategoryBudgetAvailability(
             budget = 0.0,
