@@ -95,6 +95,15 @@ class RecurringPaymentCalculatorTest {
         )
 
         assertEquals(2, details.size)
+        val summarizedAmount = RecurringPaymentCalculator.futurePlannedAmountInCategory(
+            unpaidPayments = unpaid,
+            expenses = expenses,
+            category = "Здоровье",
+            periodStart = start,
+            periodEnd = end,
+            today = today
+        )
+        assertEquals(summarizedAmount, details.sumOf { it.amount }, 0.001)
         assertEquals("Лекарства", details[0].title)
         assertEquals(350.0, details[0].amount, 0.001)
         assertEquals(LocalDate.parse("2026-12-05"), details[0].dueDate)
