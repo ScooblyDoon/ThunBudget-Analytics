@@ -8,7 +8,7 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Release artifact: ThunBudget Analytics 1.3.98 (versionCode 111), signed with the established release key.
+    // Release artifact: ThunBudget Analytics 1.3.99 (versionCode 112), signed with the established release key.
     // Connects history-based category learning to confirmed ledger writes and prioritizes user corrections.
     // Bank statement CSV/XLSX/OFX keeps the same preview, duplicate gate and atomic Room writer. [final-apk]
 
@@ -16,8 +16,8 @@ android {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 111
-        versionName = "1.3.98"
+        versionCode = 112
+        versionName = "1.3.99"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
