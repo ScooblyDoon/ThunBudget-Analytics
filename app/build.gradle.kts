@@ -8,16 +8,16 @@ plugins {
 android {
     namespace = "ru.scooblydoon.thunbudget"
     compileSdk = 35
-    // Release artifact: ThunBudget Analytics 1.3.89 (versionCode 102), signed with the established release key.
-    // Extends the reviewed offline bank-statement pipeline to XLSX and OFX alongside CSV.
-    // All formats share the same preview, ambiguity checks, duplicate gate and atomic Room writer. [final-apk]
+    // Release artifact: ThunBudget Analytics 1.3.90 (versionCode 103), signed with the established release key.
+    // Connects history-based category learning to confirmed ledger writes and prioritizes user corrections.
+    // Bank statement CSV/XLSX/OFX keeps the same preview, duplicate gate and atomic Room writer. [final-apk]
 
     defaultConfig {
         applicationId = "ru.scooblydoon.thunbudget.analytics"
         minSdk = 26
         targetSdk = 35
-        versionCode = 102
-        versionName = "1.3.89"
+        versionCode = 103
+        versionName = "1.3.90"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

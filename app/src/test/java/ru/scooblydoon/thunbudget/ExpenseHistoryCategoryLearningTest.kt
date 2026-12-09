@@ -1,6 +1,7 @@
 package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +39,71 @@ class ExpenseHistoryCategoryLearningTest {
         )
 
         assertTrue(rules.isEmpty())
+    }
+
+    @Test
+    fun acceptsExactlyEightyPercentButRejectsSeventyFivePercentHistory() {
+        val exactlyEightyPercent = ExpenseHistoryCategoryLearning.deriveRules(
+            listOf(
+                expense(1, "Покупка: Супермаркет Лента 100 ₽", "Продукты"),
+                expense(2, "Оплата Супермаркет Лента 200 руб.", "Продукты"),
+                expense(3, "Супермаркет Лента 300 RUB", "Продукты"),
+                expense(4, "Супермаркет Лента 400 ₽", "Продукты"),
+                expense(5, "Супермаркет Лента 500 ₽", "Покупки")
+            )
+        )
+
+        assertEquals(1, exactlyEightyPercent.size)
+        assertEquals("Продукты", exactlyEightyPercent.single().categoryName)
+        assertEquals(4, exactlyEightyPercent.single().sampleCount)
+
+        val belowThreshold = ExpenseHistoryCategoryLearning.deriveRules(
+            listOf(
+                expense(6, "Супермаркет Лента 100 ₽", "Продукты"),
+                expense(7, "Супермаркет Лента 200 ₽", "Продукты"),
+                expense(8, "Супермаркет Лента 300 ₽", "Продукты"),
+                expense(9, "Супермаркет Лента 400 ₽", "Покупки")
+            )
+        )
+
+        assertTrue(belowThreshold.isEmpty())
+    }
+
+    @Test
+    fun canonicalizesOperationPrefixesAmountsCurrencyAndMaskedCardSuffixes() {
+        val fromBankNotification = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Списание: Магнит карта *1234 450 ₽"
+        )
+        val fromStatement = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Покупка МАГНИТ 520 руб."
+        )
+        val maskedCardWithoutAmount = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Списание: Магнит карта *1234"
+        )
+        val merchantWithNumberAndAmount = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Оплата Магазин24 450 ₽"
+        )
+        val groupedAmount = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Покупка Кофейня Ёлка 1 250,50 ₽"
+        )
+
+        assertEquals("Магнит", fromBankNotification)
+        assertEquals("Магнит", maskedCardWithoutAmount)
+        assertEquals("Магазин24", merchantWithNumberAndAmount)
+        assertEquals("Кофейня Ёлка", groupedAmount)
+        assertEquals(
+            ExpenseHistoryCategoryLearning.normalize(fromBankNotification),
+            ExpenseHistoryCategoryLearning.normalize(fromStatement)
+        )
+    }
+
+    @Test
+    fun genericBankOperationLabelsAreNotTrainableMerchants() {
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Перевод на карту 1234"))
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Снятие наличных"))
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Комиссия за обслуживание"))
+        assertFalse(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Пополнение вклада"))
+        assertTrue(ExpenseHistoryCategoryLearning.isTrainableMerchantName("Кофейня Ёлка"))
     }
 
     @Test

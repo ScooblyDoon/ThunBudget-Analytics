@@ -275,6 +275,30 @@ class BankStatementTransactionParserTest {
     }
 
     @Test
+    fun previouslyCorrectedMerchantOverridesAValidButConflictingBankCategory() {
+        val table = BankStatementCsvReader.parse(
+            """Date;Description;Amount;Category;Currency
+2026-12-05;Магнит;−100.00;Продукты;RUB"""
+        )
+        val row = BankStatementTransactionParser.parse(
+            table,
+            BankStatementColumnDetector.detect(table.headers),
+            categories,
+            userRules = listOf(
+                UserCategoryKeywordRule(
+                    categoryName = "Покупки",
+                    keywords = listOf("Магнит"),
+                    origin = UserCategoryRuleOrigin.MANUAL
+                )
+            )
+        ).rows.single()
+
+        assertEquals("Покупки", row.categorySuggestion)
+        assertEquals(BankStatementCategorySource.USER_RULE, row.categorySource)
+        assertEquals(BankStatementRowStatus.READY, row.status)
+    }
+
+    @Test
     fun unknownExpenseCategoryStaysInReviewInsteadOfCreatingANewCategory() {
         val table = BankStatementCsvReader.parse(
             """Date;Description;Amount

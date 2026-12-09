@@ -466,13 +466,8 @@ internal object BankStatementTransactionParser {
         userRules: List<UserCategoryKeywordRule>,
         merchantEntries: List<OfflineMerchantCatalog.Entry>
     ): Pair<String, BankStatementCategorySource>? {
-        val bankCandidate = bankCategory.takeIf(String::isNotBlank)?.let { candidate ->
-            availableCategories.firstOrNull { it.equals(candidate, ignoreCase = true) }
-        }
-        if (bankCandidate != null) {
-            return bankCandidate to BankStatementCategorySource.BANK_STATEMENT
-        }
-
+        // User corrections and conservative history learning take precedence over
+        // bank-provided labels, which can be broad or inconsistent for the same merchant.
         val userSuggestion = ExpenseAutoCategorizer.suggest(
             description = description,
             availableCategories = availableCategories,
@@ -480,6 +475,13 @@ internal object BankStatementTransactionParser {
         )?.takeIf { it.source == CategorySuggestionSource.USER_RULE }
         if (userSuggestion != null) {
             return userSuggestion.categoryName to BankStatementCategorySource.USER_RULE
+        }
+
+        val bankCandidate = bankCategory.takeIf(String::isNotBlank)?.let { candidate ->
+            availableCategories.firstOrNull { it.equals(candidate, ignoreCase = true) }
+        }
+        if (bankCandidate != null) {
+            return bankCandidate to BankStatementCategorySource.BANK_STATEMENT
         }
 
         val catalogSuggestion = OfflineMerchantCatalog.findMatch(
