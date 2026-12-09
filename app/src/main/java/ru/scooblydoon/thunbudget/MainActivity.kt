@@ -6013,7 +6013,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         }
                     }
                     if (commitmentDetails.isNotEmpty()) {
-                        HorizontalDivider()
+                        Divider()
                         Text("Ожидаемые списания", fontWeight = FontWeight.SemiBold)
                         commitmentDetails.take(4).forEach { detail ->
                             Row(
