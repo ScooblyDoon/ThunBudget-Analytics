@@ -77,8 +77,20 @@ class ExpenseHistoryCategoryLearningTest {
         val fromStatement = ExpenseHistoryCategoryLearning.cleanMerchantName(
             "Покупка МАГНИТ 520 руб."
         )
+        val maskedCardWithoutAmount = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Списание: Магнит карта *1234"
+        )
+        val merchantWithNumberAndAmount = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Оплата Магазин 24 450 ₽"
+        )
+        val groupedAmount = ExpenseHistoryCategoryLearning.cleanMerchantName(
+            "Покупка Кофейня Ёлка 1 250,50 ₽"
+        )
 
         assertEquals("Магнит", fromBankNotification)
+        assertEquals("Магнит", maskedCardWithoutAmount)
+        assertEquals("Магазин 24", merchantWithNumberAndAmount)
+        assertEquals("Кофейня Ёлка", groupedAmount)
         assertEquals(
             ExpenseHistoryCategoryLearning.normalize(fromBankNotification),
             ExpenseHistoryCategoryLearning.normalize(fromStatement)
