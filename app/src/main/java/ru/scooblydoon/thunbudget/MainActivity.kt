@@ -2328,6 +2328,8 @@ private fun ThunBudgetApp() {
     }
     var selectedExpense by remember { mutableStateOf<Expense?>(null) }
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryDialogRange by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var selectedCategoryDialogBudget by remember { mutableDoubleStateOf(Double.NaN) }
     var addFromCategory by remember { mutableStateOf<String?>(null) }
     var historySort by remember { mutableStateOf("Дата") }
     var historyAscending by remember { mutableStateOf(false) }
@@ -5497,7 +5499,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                             ).filter { it.category.equals(category.name, ignoreCase = true) }
                                 .sumOf { it.amount }
                             val planned = analyticsCyclePlanAmounts[category.name] ?: 0.0
-                            Card {
+                            Card(onClick = {
+                                selectedCategoryDialogRange = analyticsCycleExpenseRange.start.toString() to analyticsCycleExpenseRange.visibleEnd.toString()
+                                selectedCategoryDialogBudget = planned
+                                selectedCategory = category.name
+                            }) {
                                 Column(
                                     Modifier.fillMaxWidth().padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -5616,7 +5622,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         )
                         val periodAdjustments = BudgetRedistributionCalculator.netAdjustments(pStart, pEnd, redistributionLedger)
                         val plan = (basePlan + (periodAdjustments[cat.name] ?: 0.0)).coerceAtLeast(0.0)
-                        Card(colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
+                        Card(modifier = Modifier.clickable {
+                            selectedCategoryDialogRange = pStart.toString() to visibleEnd.toString()
+                            selectedCategoryDialogBudget = plan
+                            selectedCategory = cat.name
+                        }, colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
                             Row { Text(cat.name,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold); Text(money(fact),fontWeight=FontWeight.Bold) }
                             val metrics = AnalyticsBudgetCalculator.metrics(plan, fact)
                             Text("План: ${money(plan)} · "+if(fact>plan) "Превышение: ${money(fact-plan)}" else "Остаток бюджета: ${money(plan-fact)}",style=MaterialTheme.typography.bodySmall,color=if(fact>plan) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
@@ -5692,7 +5702,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         val fact=monthCashExpenses
                             .filter { it.category == cat.name }.sumOf { it.amount.coerceAtLeast(0.0) }
                         val plan=analyticsMonthPlanAmounts[cat.name] ?: 0.0
-                        Card(colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
+                        Card(modifier = Modifier.clickable {
+                            selectedCategoryDialogRange = analyticsMonth.atDay(1).toString() to AnalyticsBudgetCalculator.calendarMonthExpenseEnd(analyticsMonth, today).toString()
+                            selectedCategoryDialogBudget = plan
+                            selectedCategory = cat.name
+                        }, colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
                             Row { Text(cat.name,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold); Text(money(fact),fontWeight=FontWeight.Bold) }
                             LinearProgressIndicator(progress={if(plan>0)(fact/plan).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(vertical=8.dp),color=if(fact>plan) MaterialTheme.colorScheme.error else visualPalette.positive,trackColor=visualPalette.progressTrack)
                             val metrics = AnalyticsBudgetCalculator.metrics(plan, fact)
@@ -5713,7 +5727,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         val fact=AnalyticsBudgetCalculator.cashExpensesInRange(expenses, yearStart, today)
                             .filter { it.category == cat.name }.sumOf { it.amount }
                         val plan=plannedForPeriod(income,cat.percent,yearStart.toString(),today.toString())
-                        Card(colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
+                        Card(modifier = Modifier.clickable {
+                            selectedCategoryDialogRange = yearStart.toString() to today.toString()
+                            selectedCategoryDialogBudget = plan
+                            selectedCategory = cat.name
+                        }, colors = CardDefaults.cardColors(containerColor = visualPalette.categoryCardSurface)) { Column(Modifier.padding(14.dp)) {
                             Row { Text(cat.name,modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold); Text(money(fact),fontWeight=FontWeight.Bold) }
                             Text("План: ${money(plan)} · "+if(fact>plan) "Превышение: ${money(fact-plan)}" else "Остаток: ${money(plan-fact)}",style=MaterialTheme.typography.bodySmall,color=if(fact>plan) MaterialTheme.colorScheme.error else visualPalette.positive)
                             val metrics = AnalyticsBudgetCalculator.metrics(plan, fact)
@@ -6658,9 +6676,12 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     }
     selectedCategory?.let { categoryName ->
         val cat=categories.firstOrNull { it.name==categoryName }
+        val dialogRange = selectedCategoryDialogRange ?: (periodStart to periodEnd)
+        val dialogStart = dialogRange.first
+        val dialogEnd = dialogRange.second
         var categorySort by remember(categoryName) { mutableStateOf("Дата") }
         var categoryAscending by remember(categoryName) { mutableStateOf(false) }
-        val rawPeriod=expenses.filter { it.category==categoryName && it.date>=periodStart && it.date<=periodEnd }
+        val rawPeriod=expenses.filter { it.category==categoryName && it.date>=dialogStart && it.date<=dialogEnd }
         val inPeriod=when(categorySort) {
             "Название" -> if(categoryAscending) rawPeriod.sortedBy { it.title.lowercase() } else rawPeriod.sortedByDescending { it.title.lowercase() }
             "Сумма" -> if(categoryAscending) rawPeriod.sortedBy { it.amount } else rawPeriod.sortedByDescending { it.amount }
@@ -6670,8 +6691,8 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 onDismissRequest={selectedCategory=null},title={Text(categoryName)},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.heightIn(max=500.dp)) {
                 Text("Операции за отчётный период",fontWeight=FontWeight.SemiBold)
-                Text("${LocalDate.parse(periodStart).format(formatter)} — ${LocalDate.parse(periodEnd).format(formatter)}",style=MaterialTheme.typography.bodySmall)
-                val categoryBudget = cat?.let { overviewCategoryBudget(it.name) } ?: 0.0
+                Text("${LocalDate.parse(dialogStart).format(formatter)} — ${LocalDate.parse(dialogEnd).format(formatter)}",style=MaterialTheme.typography.bodySmall)
+                val categoryBudget = selectedCategoryDialogBudget.takeIf { it.isFinite() } ?: (cat?.let { overviewCategoryBudget(it.name) } ?: 0.0)
                 val categoryFact = inPeriod.sumOf { it.amount }
                 if (categoryName.equals("Перенос средств", true)) {
                     Text("Перенесено в следующий отчётный период: ${money(categoryFact)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -6712,7 +6733,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 if(inPeriod.isEmpty()) Text("За этот период операций пока нет.")
                 else LazyColumn(Modifier.heightIn(max=280.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                     items(inPeriod,key={it.id}) { expense ->
-                        Card(onClick={selectedExpense=expense;selectedCategory=null}) {
+                        Card(onClick={selectedExpense=expense;selectedCategory=null;selectedCategoryDialogRange=null;selectedCategoryDialogBudget=Double.NaN}) {
                             Column(Modifier.fillMaxWidth().padding(10.dp)) {
                                 Row(verticalAlignment=Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
@@ -6727,7 +6748,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     }
                 }
             }
-        },confirmButton={Button(onClick={addFromCategory=categoryName;selectedCategory=null;showAdd=true}) { Text("Добавить расход") }},dismissButton={TextButton(onClick={selectedCategory=null}) { Text("Закрыть") }})
+        },confirmButton={Button(onClick={addFromCategory=categoryName;selectedCategory=null;selectedCategoryDialogRange=null;selectedCategoryDialogBudget=Double.NaN;showAdd=true}) { Text("Добавить расход") }},dismissButton={TextButton(onClick={selectedCategory=null;selectedCategoryDialogRange=null;selectedCategoryDialogBudget=Double.NaN}) { Text("Закрыть") }})
     }
     if (showOverviewCategorySortDialog) {
         var selectedOverviewSortModeKey by remember { mutableStateOf(overviewCategorySortModeKey) }
