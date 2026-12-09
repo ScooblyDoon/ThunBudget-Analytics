@@ -76,6 +76,54 @@ internal fun calculateBudgetAvailability(
 
 
 /**
+ * Category-level view that keeps recorded spending separate from future
+ * commitments. A planned payment can reduce spendable money, but it is never
+ * reported as an actual expense or as an actual overspend.
+ */
+internal data class CategoryBudgetAvailabilitySummary(
+    val budget: Double,
+    val actualSpent: Double,
+    val reservedAmount: Double,
+    val freeToSpend: Double,
+    val fundedCommitments: Double,
+    val actualOverspend: Double,
+    val commitmentShortfall: Double,
+    val remainingAfterCommitments: Double,
+    val freePercent: Double?
+)
+
+internal fun calculateCategoryBudgetAvailability(
+    budget: Double,
+    actualSpent: Double,
+    reservedAmount: Double
+): CategoryBudgetAvailabilitySummary {
+    val safeBudget = budget.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val safeActualSpent = actualSpent.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    val safeReservedAmount = reservedAmount.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+
+    val availableAfterActual = (safeBudget - safeActualSpent).coerceAtLeast(0.0)
+    val fundedCommitments = minOf(safeReservedAmount, availableAfterActual)
+    val commitmentShortfall = (safeReservedAmount - fundedCommitments).coerceAtLeast(0.0)
+    val actualOverspend = (safeActualSpent - safeBudget).coerceAtLeast(0.0)
+    val freeToSpend = (availableAfterActual - safeReservedAmount).coerceAtLeast(0.0)
+
+    return CategoryBudgetAvailabilitySummary(
+        budget = safeBudget,
+        actualSpent = safeActualSpent,
+        reservedAmount = safeReservedAmount,
+        freeToSpend = freeToSpend,
+        fundedCommitments = fundedCommitments,
+        actualOverspend = actualOverspend,
+        commitmentShortfall = commitmentShortfall,
+        remainingAfterCommitments = safeBudget - safeActualSpent - safeReservedAmount,
+        freePercent = safeBudget.takeIf { it > 0.0 }?.let {
+            (freeToSpend / it * 100.0).coerceIn(0.0, 100.0)
+        }
+    )
+}
+
+
+/**
  * The one source of truth for the overall remaining balance in a reporting
  * period. Overview and home-screen widgets must use the same period, income
  * fallback and expense selection, including legacy date strings accepted by
