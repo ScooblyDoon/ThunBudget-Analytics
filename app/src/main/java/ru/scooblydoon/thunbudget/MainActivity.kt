@@ -4573,7 +4573,7 @@ private fun ThunBudgetApp() {
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
                                         Text(
-                                            "Остаток после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
+                                            "Прогноз после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
                                             color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
                                                 visualPalette.budgetCardDanger
                                             } else {
@@ -4583,10 +4583,10 @@ private fun ThunBudgetApp() {
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            if (budgetAvailability.remainingAfterCommitments > 0.0) {
-                                                "Средний свободный расход в день: ${money(dailySpendingLimit)}"
+                                            if (budgetAvailability.remainingBudget > 0.0) {
+                                                "Средний расход в день: ${money(dailySpendingLimit)}"
                                             } else {
-                                                "Свободный расход в день: 0 ₽"
+                                                "Средний расход в день: 0 ₽"
                                             },
                                             color = visualPalette.budgetCardContent.copy(alpha = .92f),
                                             style = MaterialTheme.typography.bodyMedium
@@ -5987,9 +5987,9 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     Text(categoryName, fontWeight = FontWeight.SemiBold)
                     Text(
                         if (commitmentSummary.commitmentShortfall > 0.0) {
-                            "Обязательства не полностью покрыты"
+                            "Прогнозируется нехватка на будущие платежи"
                         } else {
-                            "Обязательства покрыты бюджетом"
+                            "Прогноз: будущие платежи покрываются текущим остатком"
                         },
                         color = if (commitmentSummary.commitmentShortfall > 0.0) {
                             MaterialTheme.colorScheme.tertiary
@@ -5999,12 +5999,12 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         fontWeight = FontWeight.Medium
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Зарезервировано", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Прогноз обязательств", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(money(categoryReservedAmount), fontWeight = FontWeight.SemiBold)
                     }
                     if (commitmentSummary.commitmentShortfall > 0.0) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Не хватает", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Прогнозный дефицит", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
                                 money(commitmentSummary.commitmentShortfall),
                                 color = MaterialTheme.colorScheme.tertiary,
