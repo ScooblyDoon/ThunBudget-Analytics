@@ -4583,24 +4583,54 @@ private fun ThunBudgetApp() {
                             }
                             "budget" -> Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Card(colors=CardDefaults.cardColors(containerColor=visualPalette.budgetCardSurface),shape=RoundedCornerShape(26.dp)) {
-                                    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                        Text("Доступно в бюджете",color=visualPalette.budgetCardContent.copy(alpha=.78f),style=MaterialTheme.typography.labelLarge)
-                                        Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
-                                        Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        // Keep the balance prominent, but place its caption on the same row
+                                        // so the card no longer spends a full line on the heading.
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Column(
+                                            Text(
+                                                "Доступно в бюджете",
                                                 modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                color = visualPalette.budgetCardContent.copy(alpha = .78f),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                money(remaining),
+                                                style = MaterialTheme.typography.headlineMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = visualPalette.budgetCardContent,
+                                                maxLines = 1
+                                            )
+                                        }
+                                        Text(
+                                            "Потрачено ${money(totalSpent)} из ${money(planned)}",
+                                            color = visualPalette.budgetCardContent.copy(alpha = .86f),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1
+                                        )
+                                        // One-line metric pairs avoid wrapping each caption above its value.
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 Text(
-                                                    "Прогноз после обязательств",
+                                                    "После обяз.",
                                                     color = visualPalette.budgetCardContent.copy(alpha = .76f),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 2
+                                                    maxLines = 1
                                                 )
                                                 Text(
                                                     money(budgetAvailability.remainingAfterCommitments),
@@ -4609,7 +4639,7 @@ private fun ThunBudgetApp() {
                                                     } else {
                                                         visualPalette.budgetCardContent
                                                     },
-                                                    style = MaterialTheme.typography.titleMedium,
+                                                    style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1
                                                 )
@@ -4617,18 +4647,19 @@ private fun ThunBudgetApp() {
                                             Box(
                                                 modifier = Modifier
                                                     .width(1.dp)
-                                                    .height(42.dp)
+                                                    .height(28.dp)
                                                     .background(visualPalette.budgetCardContent.copy(alpha = .18f))
                                             )
-                                            Column(
+                                            Row(
                                                 modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                                             ) {
                                                 Text(
-                                                    "Средний расход в день",
+                                                    "В день",
                                                     color = visualPalette.budgetCardContent.copy(alpha = .76f),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 2
+                                                    maxLines = 1
                                                 )
                                                 Text(
                                                     if (budgetAvailability.remainingBudget > 0.0) {
@@ -4637,7 +4668,7 @@ private fun ThunBudgetApp() {
                                                         "0 ₽"
                                                     },
                                                     color = visualPalette.budgetCardContent,
-                                                    style = MaterialTheme.typography.titleMedium,
+                                                    style = MaterialTheme.typography.titleSmall,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1
                                                 )
