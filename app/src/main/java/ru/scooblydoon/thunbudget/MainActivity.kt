@@ -6688,7 +6688,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             else -> if(categoryAscending) rawPeriod.sortedBy { it.date } else rawPeriod.sortedByDescending { it.date }
         }
         AppAlertDialog(
-                onDismissRequest={selectedCategory=null},title={Text(categoryName)},text={
+                onDismissRequest={selectedCategory=null;selectedCategoryDialogRange=null;selectedCategoryDialogBudget=Double.NaN},title={Text(categoryName)},text={
             Column(verticalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.heightIn(max=500.dp)) {
                 Text("Операции за отчётный период",fontWeight=FontWeight.SemiBold)
                 Text("${LocalDate.parse(dialogStart).format(formatter)} — ${LocalDate.parse(dialogEnd).format(formatter)}",style=MaterialTheme.typography.bodySmall)
