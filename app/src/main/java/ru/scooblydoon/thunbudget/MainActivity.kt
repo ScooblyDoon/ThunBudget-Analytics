@@ -4587,25 +4587,62 @@ private fun ThunBudgetApp() {
                                         Text("Доступно в бюджете",color=visualPalette.budgetCardContent.copy(alpha=.78f),style=MaterialTheme.typography.labelLarge)
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
-                                        Text(
-                                            "Прогноз после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
-                                            color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
-                                                visualPalette.budgetCardDanger
-                                            } else {
-                                                visualPalette.budgetCardContent.copy(alpha = .92f)
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            if (budgetAvailability.remainingBudget > 0.0) {
-                                                "Средний расход в день: ${money(dailySpendingLimit)}"
-                                            } else {
-                                                "Средний расход в день: 0 ₽"
-                                            },
-                                            color = visualPalette.budgetCardContent.copy(alpha = .92f),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    "Прогноз после обязательств",
+                                                    color = visualPalette.budgetCardContent.copy(alpha = .76f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2
+                                                )
+                                                Text(
+                                                    money(budgetAvailability.remainingAfterCommitments),
+                                                    color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
+                                                        visualPalette.budgetCardDanger
+                                                    } else {
+                                                        visualPalette.budgetCardContent
+                                                    },
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(42.dp)
+                                                    .background(visualPalette.budgetCardContent.copy(alpha = .18f))
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    "Средний расход в день",
+                                                    color = visualPalette.budgetCardContent.copy(alpha = .76f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2
+                                                )
+                                                Text(
+                                                    if (budgetAvailability.remainingBudget > 0.0) {
+                                                        money(dailySpendingLimit)
+                                                    } else {
+                                                        "0 ₽"
+                                                    },
+                                                    color = visualPalette.budgetCardContent,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                         if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
                                             Row(
                                                 modifier=Modifier.fillMaxWidth(),
