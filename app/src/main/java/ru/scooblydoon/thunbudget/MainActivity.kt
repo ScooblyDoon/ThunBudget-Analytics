@@ -4700,23 +4700,26 @@ private fun ThunBudgetApp() {
                                             periodEnd = overviewPeriodEnd,
                                             today = today
                                         )
-                                        val cap = overviewCategoryBudget(category.name)
-                                        category.name to Triple(cap - spent - futurePlanned, spent, futurePlanned)
+                                        category.name to calculateCategoryBudgetAvailability(
+                                            budget = overviewCategoryBudget(category.name),
+                                            actualSpent = spent,
+                                            reservedAmount = futurePlanned
+                                        )
                                     }
                                     val displayCategoryOrder = CategoryDisplayOrder.sort(
                                         savedOrder = overviewCategoryOrder,
                                         currentNames = orderedOverviewCategories.map { it.name },
                                         mode = overviewCategorySortMode,
-                                        remainingByName = categoryMetrics.mapValues { it.value.first },
-                                        spentByName = categoryMetrics.mapValues { it.value.second }
+                                        remainingByName = categoryMetrics.mapValues { it.value.remainingAfterCommitments },
+                                        spentByName = categoryMetrics.mapValues { it.value.actualSpent }
                                     )
                                     val categoriesByName = orderedOverviewCategories.associateBy { it.name }
                                     displayCategoryOrder.mapNotNull(categoriesByName::get).forEach { cat ->
-                                        val metrics = categoryMetrics[cat.name] ?: Triple(0.0, 0.0, 0.0)
-                                        val spent = metrics.second
-                                        val futurePlanned = metrics.third
-                                        val committed = spent + futurePlanned
-                                        val cap = overviewCategoryBudget(cat.name)
+                                        val metrics = categoryMetrics[cat.name]
+                                            ?: calculateCategoryBudgetAvailability(0.0, 0.0, 0.0)
+                                        val spent = metrics.actualSpent
+                                        val futurePlanned = metrics.reservedAmount
+                                        val cap = metrics.budget
                                         val planPercent = BudgetRedistributionCalculator.effectiveCategoryPercent(
                                             adjustedCategoryBudget = cap,
                                             totalPeriodBudget = planned,
@@ -4755,15 +4758,22 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                     Row(verticalAlignment=Alignment.CenterVertically) {
                                                         Column(Modifier.weight(1f)) {
                                                             Text(cat.name,fontWeight=FontWeight.SemiBold)
-                                                            val free=BudgetAllocationCalculator.freePercent(cap,committed)
+                                                            val statusText = when {
+                                                                metrics.actualOverspend > 0.0 -> "Фактическое превышение расходов"
+                                                                metrics.commitmentShortfall > 0.0 -> "Обязательства не полностью покрыты"
+                                                                metrics.freePercent != null -> "Свободно: ${String.format(Locale("ru", "RU"), "%.1f", metrics.freePercent)}%"
+                                                                else -> "Нет бюджета"
+                                                            }
+                                                            val statusColor = when {
+                                                                metrics.actualOverspend > 0.0 -> MaterialTheme.colorScheme.error
+                                                                metrics.commitmentShortfall > 0.0 -> MaterialTheme.colorScheme.tertiary
+                                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                            }
                                                             Text(
-                                                                free?.let {
-                                                                    if(it>=0.0) "Свободно: ${String.format(Locale("ru","RU"),"%.1f",it)}%"
-                                                                    else "Превышение: ${String.format(Locale("ru","RU"),"%.1f",-it)}%"
-                                                                } ?: "Нет бюджета",
-                                                                style=MaterialTheme.typography.labelSmall,
-                                                                color=if((free?:0.0)<0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines=1
+                                                                statusText,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = statusColor,
+                                                                maxLines = 1
                                                             )
                                                         }
                                                         Text("${String.format(Locale("ru", "RU"), "%.1f", planPercent)}% · ${money(cap)}",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurface,fontWeight=FontWeight.SemiBold,maxLines=1)
@@ -4781,26 +4791,74 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                                         }
 if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategoryDragHandle(cat.name)
                                                     }
-                                                    LinearProgressIndicator(
-                                                        progress={if(cap>0)(committed/cap).coerceIn(0.0,1.0).toFloat() else 0f},
-                                                        modifier=Modifier.fillMaxWidth().padding(vertical=4.dp),
-                                                        color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,
-                                                        trackColor=visualPalette.progressTrack
-                                                    )
-                                                    Row(verticalAlignment=Alignment.CenterVertically) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            Text(
+                                                                "Факт: ${money(spent)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1
+                                                            )
+                                                            LinearProgressIndicator(
+                                                                progress = { if (cap > 0.0) (spent / cap).coerceIn(0.0, 1.0).toFloat() else 0f },
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                color = if (metrics.actualOverspend > 0.0) MaterialTheme.colorScheme.error else visualPalette.positive,
+                                                                trackColor = visualPalette.progressTrack
+                                                            )
+                                                        }
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        ) {
+                                                            Text(
+                                                                "Зарезервировано: ${money(futurePlanned)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1
+                                                            )
+                                                            LinearProgressIndicator(
+                                                                progress = { if (cap > 0.0) (futurePlanned / cap).coerceIn(0.0, 1.0).toFloat() else 0f },
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                color = MaterialTheme.colorScheme.tertiary,
+                                                                trackColor = visualPalette.progressTrack
+                                                            )
+                                                        }
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.Top
+                                                    ) {
                                                         Text(
-                                                            "Факт: ${money(spent)} · Обязательства: ${money(futurePlanned)}",
-                                                            style=MaterialTheme.typography.labelSmall,
-                                                            color=MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines=1
+                                                            "Свободно: ${money(metrics.freeToSpend)}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1
                                                         )
                                                         Spacer(Modifier.weight(1f))
-                                                        Text(
-                                                            if(committed>cap) "Превышение: ${money(committed-cap)}" else "Осталось: ${money(cap-committed)}",
-                                                            style=MaterialTheme.typography.labelSmall,
-                                                            color=if(committed>cap) MaterialTheme.colorScheme.error else visualPalette.positive,
-                                                            maxLines=1
-                                                        )
+                                                        Column(horizontalAlignment = Alignment.End) {
+                                                            if (metrics.actualOverspend > 0.0) {
+                                                                Text(
+                                                                    "Превышение факта: ${money(metrics.actualOverspend)}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.error,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                            if (metrics.commitmentShortfall > 0.0) {
+                                                                Text(
+                                                                    "Нехватка на обязательства: ${money(metrics.commitmentShortfall)}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.tertiary,
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
