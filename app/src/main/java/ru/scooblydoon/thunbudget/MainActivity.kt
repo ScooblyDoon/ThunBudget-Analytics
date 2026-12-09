@@ -2216,6 +2216,7 @@ private fun ThunBudgetApp() {
     var showExpenseForecast by rememberSaveable { mutableStateOf(false) }
     var analyticsIncomeMode by rememberUiInt(context, "analytics_income_source_mode_v2", 0)
     var showIncomePeriodBreakdown by rememberUiExpanded(context, "analytics_income_period_breakdown", false)
+    var showCalendarIncomeBreakdown by rememberUiExpanded(context, "analytics_calendar_income_breakdown", false)
     var autoAllocationEnabled by remember { mutableStateOf(false) }
     var autoRedistributionEnabled by remember { mutableStateOf(false) }
     var redistributionLedger by remember { mutableStateOf(emptyList<AppliedBudgetRedistributionTransfer>()) }
@@ -5261,10 +5262,83 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                             }
                             if (analyticsIncomeMode == 0) {
                                 Text(
-                                    "Доход за календарный месяц: ${money(analyticsIncomeForBudget)}",
+                                    "Ожидаемый доход за календарный месяц: ${money(analyticsIncomeForBudget)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Состав оценки",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            showCalendarIncomeBreakdown = !showCalendarIncomeBreakdown
+                                            persistUiExpanded(
+                                                context,
+                                                "analytics_calendar_income_breakdown",
+                                                showCalendarIncomeBreakdown
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (showCalendarIncomeBreakdown) "Скрыть ▲" else "Показать ▼")
+                                    }
+                                }
+                                if (showCalendarIncomeBreakdown) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Учтено по периодам и поступлениям",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                money(calendarMonthIncomeEstimate.enteredIncome),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Прогноз на незакрытые дни",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                money(calendarMonthIncomeEstimate.forecastIncome),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        if (calendarMonthIncomeEstimate.forecastDays > 0 &&
+                                            calendarMonthIncomeEstimate.medianDailyIncome != null
+                                        ) {
+                                            Text(
+                                                "${calendarMonthIncomeEstimate.forecastDays} дн. × ${money(calendarMonthIncomeEstimate.medianDailyIncome)} в день",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else {
+                                            Text(
+                                                "Незакрытых будущих дней для прогноза нет.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             } else {
                                 Text(
                                     "Итого за 2 отчётных периода: ${money(analyticsIncomeForBudget)}",
