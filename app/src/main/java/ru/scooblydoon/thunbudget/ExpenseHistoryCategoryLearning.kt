@@ -124,9 +124,11 @@ internal object ExpenseHistoryCategoryLearning {
 
     internal fun cleanMerchantName(value: String): String =
         value.trim()
-            // Older imported titles may contain the operation amount after the merchant.
+            // Remove only the final amount token. A strict thousands-group
+            // pattern prevents a preceding masked card tail (or merchant number)
+            // from being swallowed together with the amount.
             .replace(
-                Regex("""(?iu)\s*[-−]?\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)\s*$"""),
+                Regex("""(?iu)(?<![\p{L}\p{N}])[-−]?(?:\d{1,3}(?:[ \u00A0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)\s*$"""),
                 ""
             )
             // A masked card tail is not part of the merchant identity either.
