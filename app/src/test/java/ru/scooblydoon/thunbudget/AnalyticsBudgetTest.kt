@@ -150,6 +150,47 @@ class AnalyticsBudgetTest {
         assertEquals(31, december.coveredDays)
     }
 
+    @Test
+    fun reportingCycleIncomeBreakdownFollowsSelectedMonthAcrossCalendarBoundaries() {
+        val periods = listOf(
+            PeriodIncome("2026-11-09", "2026-11-23", 60_854.0),
+            PeriodIncome("2026-11-24", "2026-12-08", 46_895.0),
+            PeriodIncome("2026-12-09", "2026-12-23", 57_455.0)
+        )
+
+        val november = AnalyticsBudgetCalculator.reportingCycleIncome(
+            periodIncomes = periods,
+            month = YearMonth.of(2026, 11),
+            firstStartDay = 9,
+            firstEndDay = 23
+        )
+        assertEquals("2026-11-09", november.firstStart.toString())
+        assertEquals("2026-11-23", november.firstEnd.toString())
+        assertEquals("2026-11-24", november.secondStart.toString())
+        assertEquals("2026-12-08", november.secondEnd.toString())
+        assertEquals(60_854.0, november.firstIncome, 0.001)
+        assertEquals(46_895.0, november.secondIncome, 0.001)
+        assertEquals(107_749.0, november.totalIncome, 0.001)
+
+        val december = AnalyticsBudgetCalculator.reportingCycleIncome(
+            periodIncomes = periods,
+            month = YearMonth.of(2026, 12),
+            firstStartDay = 9,
+            firstEndDay = 23
+        )
+        assertEquals("2026-12-09", december.firstStart.toString())
+        assertEquals("2026-12-23", december.firstEnd.toString())
+        assertEquals("2026-12-24", december.secondStart.toString())
+        assertEquals("2027-01-08", december.secondEnd.toString())
+        assertEquals(57_455.0, december.firstIncome, 0.001)
+        assertEquals(0.0, december.secondIncome, 0.001)
+        assertEquals(
+            december.firstIncome + december.secondIncome,
+            december.totalIncome,
+            0.001
+        )
+    }
+
     @Test fun reportingCycleIncomeAddsTwoFullPeriodsAndExcludesCarryover() {
         val result = AnalyticsBudgetCalculator.reportingCycleIncome(
             listOf(
