@@ -4584,53 +4584,38 @@ private fun ThunBudgetApp() {
                             "budget" -> Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Card(colors=CardDefaults.cardColors(containerColor=visualPalette.budgetCardSurface),shape=RoundedCornerShape(26.dp)) {
                                     Column(
-                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        Modifier.fillMaxWidth().padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        // Keep the balance prominent, but place its caption on the same row
-                                        // so the card no longer spends a full line on the heading.
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Text(
-                                                "Доступно в бюджете",
-                                                modifier = Modifier.weight(1f),
-                                                color = visualPalette.budgetCardContent.copy(alpha = .78f),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                maxLines = 1
-                                            )
-                                            Text(
-                                                money(remaining),
-                                                style = MaterialTheme.typography.headlineMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = visualPalette.budgetCardContent,
-                                                maxLines = 1
-                                            )
-                                        }
+                                        Text(
+                                            "Доступно в бюджете",
+                                            color = visualPalette.budgetCardContent.copy(alpha = .78f),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                        Text(
+                                            money(remaining),
+                                            style = MaterialTheme.typography.headlineLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = visualPalette.budgetCardContent
+                                        )
                                         Text(
                                             "Потрачено ${money(totalSpent)} из ${money(planned)}",
-                                            color = visualPalette.budgetCardContent.copy(alpha = .86f),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1
+                                            color = visualPalette.budgetCardContent.copy(alpha = .86f)
                                         )
-                                        // One-line metric pairs avoid wrapping each caption above its value.
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                verticalArrangement = Arrangement.spacedBy(0.dp)
                                             ) {
                                                 Text(
-                                                    "После обяз.",
+                                                    "Прогноз после обязательств",
                                                     color = visualPalette.budgetCardContent.copy(alpha = .76f),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1
+                                                    maxLines = 2
                                                 )
                                                 Text(
                                                     money(budgetAvailability.remainingAfterCommitments),
@@ -4639,7 +4624,7 @@ private fun ThunBudgetApp() {
                                                     } else {
                                                         visualPalette.budgetCardContent
                                                     },
-                                                    style = MaterialTheme.typography.titleSmall,
+                                                    style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1
                                                 )
@@ -4647,19 +4632,18 @@ private fun ThunBudgetApp() {
                                             Box(
                                                 modifier = Modifier
                                                     .width(1.dp)
-                                                    .height(28.dp)
+                                                    .height(36.dp)
                                                     .background(visualPalette.budgetCardContent.copy(alpha = .18f))
                                             )
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                verticalArrangement = Arrangement.spacedBy(0.dp)
                                             ) {
                                                 Text(
-                                                    "В день",
+                                                    "Средний расход в день",
                                                     color = visualPalette.budgetCardContent.copy(alpha = .76f),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1
+                                                    maxLines = 2
                                                 )
                                                 Text(
                                                     if (budgetAvailability.remainingBudget > 0.0) {
@@ -4668,7 +4652,7 @@ private fun ThunBudgetApp() {
                                                         "0 ₽"
                                                     },
                                                     color = visualPalette.budgetCardContent,
-                                                    style = MaterialTheme.typography.titleSmall,
+                                                    style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1
                                                 )
@@ -4676,8 +4660,8 @@ private fun ThunBudgetApp() {
                                         }
                                         if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
                                             Row(
-                                                modifier=Modifier.fillMaxWidth(),
-                                                verticalAlignment=Alignment.CenterVertically
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
                                                     "Платежи: " + unpaidRecurringPayments
@@ -4686,21 +4670,27 @@ private fun ThunBudgetApp() {
                                                         .joinToString(" · ") {
                                                             "${it.payment.title} — ${money(it.payment.amount)}"
                                                         },
-                                                    modifier=Modifier.weight(1f),
-                                                    color=visualPalette.budgetCardContent.copy(alpha=.72f),
-                                                    style=MaterialTheme.typography.labelSmall,
-                                                    maxLines=1
+                                                    modifier = Modifier.weight(1f),
+                                                    color = visualPalette.budgetCardContent.copy(alpha = .72f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1
                                                 )
                                                 TextButton(
-                                                    onClick={tab=5},
-                                                    contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
+                                                    onClick = { tab = 5 },
+                                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                                                 ) {
-                                                    Text(money(budgetAvailability.upcomingPaymentsAmount),fontWeight=FontWeight.Bold)
+                                                    Text(money(budgetAvailability.upcomingPaymentsAmount), fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                         }
-                                        LinearProgressIndicator(progress={if(planned>0)(totalSpent/planned).coerceIn(0.0,1.0).toFloat() else 0f},modifier=Modifier.fillMaxWidth().padding(top=2.dp),color=visualPalette.budgetCardProgress,trackColor=visualPalette.budgetCardProgressTrack)
-                                    }
+                                        LinearProgressIndicator(
+                                            progress = {
+                                                if (planned > 0) (totalSpent / planned).coerceIn(0.0, 1.0).toFloat() else 0f
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            color = visualPalette.budgetCardProgress,
+                                            trackColor = visualPalette.budgetCardProgressTrack
+                                        )                                    }
                                 }
                                 if(canUndo) OutlinedButton(onClick={showUndoConfirmation=true},modifier=Modifier.fillMaxWidth()) { Text("Отменить последнее действие") }
                             }
