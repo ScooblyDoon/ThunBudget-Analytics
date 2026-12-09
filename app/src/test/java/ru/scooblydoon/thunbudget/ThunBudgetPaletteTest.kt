@@ -51,6 +51,28 @@ class ThunBudgetPaletteTest {
     }
 
     @Test
+    fun budgetCardWarningTextHasAccessibleContrastAndMutedThemeSpecificColors() {
+        fun contrast(foreground: Color, background: Color): Double {
+            val first = foreground.luminance().toDouble()
+            val second = background.luminance().toDouble()
+            val lighter = maxOf(first, second)
+            val darker = minOf(first, second)
+            return (lighter + 0.05) / (darker + 0.05)
+        }
+
+        assertEquals(Color(0xFFFFDAD6), ThunBudgetPalette.Light.budgetCardDanger)
+        assertEquals(Color(0xFF69263A), ThunBudgetPalette.Dark.budgetCardDanger)
+        assertTrue(
+            "Light budget-card warning contrast must be at least 4.5:1",
+            contrast(ThunBudgetPalette.Light.budgetCardDanger, ThunBudgetPalette.Light.budgetCardSurface) >= 4.5
+        )
+        assertTrue(
+            "Dark budget-card warning contrast must be at least 4.5:1",
+            contrast(ThunBudgetPalette.Dark.budgetCardDanger, ThunBudgetPalette.Dark.budgetCardSurface) >= 4.5
+        )
+    }
+
+    @Test
     fun primaryButtonTextHasAccessibleContrastInBothThemes() {
         fun contrast(foreground: Color, background: Color): Double {
             val first = foreground.luminance().toDouble()
