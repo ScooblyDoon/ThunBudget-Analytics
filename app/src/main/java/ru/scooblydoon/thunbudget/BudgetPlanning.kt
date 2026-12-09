@@ -108,6 +108,7 @@ internal fun calculateCategoryBudgetAvailability(
     val commitmentShortfall = (safeReservedAmount - fundedCommitments).coerceAtLeast(0.0)
     val actualOverspend = (safeActualSpent - safeBudget).coerceAtLeast(0.0)
     val freeToSpend = (availableAfterActual - safeReservedAmount).coerceAtLeast(0.0)
+    val remainingAfterCommitments = safeBudget - safeActualSpent - safeReservedAmount
 
     return CategoryBudgetAvailabilitySummary(
         budget = safeBudget,
@@ -117,7 +118,7 @@ internal fun calculateCategoryBudgetAvailability(
         fundedCommitments = fundedCommitments,
         actualOverspend = actualOverspend,
         commitmentShortfall = commitmentShortfall,
-        remainingAfterCommitments = safeBudget - safeActualSpent - safeReservedAmount,
+        remainingAfterCommitments = remainingAfterCommitments,
         freePercent = safeBudget.takeIf { it > 0.0 }?.let {
             remainingAfterCommitments / it * 100.0
         }
