@@ -183,7 +183,7 @@ class BudgetWidgetSizingTest {
         assertEquals(8_003.0, summary.remaining, 0.001)
     }
 
-    @Test fun widgetSummaryKeepsHeadlineBalanceAndSubtractsPendingPaymentsFromDailyAllowance() {
+    @Test fun widgetSummaryKeepsPendingPaymentsAsForecastWithoutReducingActualDailyAllowance() {
         val today = LocalDate.parse("2026-09-10")
         val snapshot = BudgetScreenDataSnapshot(
             expenses = listOf(
@@ -239,7 +239,9 @@ class BudgetWidgetSizingTest {
         assertEquals(16_000.0, summary.remaining, 0.001)
         assertEquals(5_000.0, summary.upcomingPaymentsAmount, 0.001)
         assertEquals(14L, summary.daysRemaining)
-        assertEquals(11_000.0 / 14.0, summary.dailyAvailableAmount, 0.001)
+        // The 5,000 ₽ recurring payment remains a forecast and does not
+        // reduce the actual 16,000 ₽ balance used for the daily allowance.
+        assertEquals(16_000.0 / 14.0, summary.dailyAvailableAmount, 0.001)
         assertEquals(20, summary.progressPercent)
         assertEquals(1, summary.categoryRisks.size)
         assertEquals("Продукты", summary.categoryRisks.single().name)
