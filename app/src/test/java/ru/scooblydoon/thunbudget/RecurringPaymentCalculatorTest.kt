@@ -57,6 +57,89 @@ class RecurringPaymentCalculatorTest {
 
 
     @Test
+    fun categoryCommitmentDetailsIncludeUpcomingRecurringAndDatedExpensesInDueDateOrder() {
+        val today = LocalDate.parse("2026-12-03")
+        val start = LocalDate.parse("2026-11-24")
+        val end = LocalDate.parse("2026-12-08")
+        val unpaid = listOf(
+            UnpaidRecurringPayment(
+                payment = RecurringPayment(
+                    id = "gym", title = "Спортзал", amount = 2_390.0,
+                    category = "Здоровье", dayOfMonth = 7
+                ),
+                dueDate = LocalDate.parse("2026-12-07"),
+                isOverdue = false
+            ),
+            UnpaidRecurringPayment(
+                payment = RecurringPayment(
+                    id = "late", title = "Просроченная оплата", amount = 900.0,
+                    category = "Здоровье", dayOfMonth = 1
+                ),
+                dueDate = LocalDate.parse("2026-12-01"),
+                isOverdue = true
+            )
+        )
+        val expenses = listOf(
+            Expense(1L, "Лекарства", "Здоровье", 350.0, "2026-12-05"),
+            Expense(2L, "Уже куплено", "Здоровье", 120.0, "2026-12-02"),
+            Expense(3L, "Следующий период", "Здоровье", 700.0, "2026-12-09")
+        )
+
+        val details = categoryCommitmentDetails(
+            unpaidPayments = unpaid,
+            expenses = expenses,
+            category = "Здоровье",
+            periodStart = start,
+            periodEnd = end,
+            today = today
+        )
+
+        assertEquals(2, details.size)
+        assertEquals("Лекарства", details[0].title)
+        assertEquals(350.0, details[0].amount, 0.001)
+        assertEquals(LocalDate.parse("2026-12-05"), details[0].dueDate)
+        assertEquals("Запланированный расход", details[0].sourceLabel)
+        assertEquals("Спортзал", details[1].title)
+        assertEquals(2_390.0, details[1].amount, 0.001)
+        assertEquals(LocalDate.parse("2026-12-07"), details[1].dueDate)
+        assertEquals("Регулярный платёж", details[1].sourceLabel)
+    }
+
+    @Test
+    fun categoryCommitmentDetailsDoNotIncludeOverdueOrOtherCategoryItems() {
+        val today = LocalDate.parse("2026-12-10")
+        val unpaid = listOf(
+            UnpaidRecurringPayment(
+                payment = RecurringPayment(
+                    id = "overdue", title = "Просрочено", amount = 500.0,
+                    category = "Здоровье", dayOfMonth = 1
+                ),
+                dueDate = LocalDate.parse("2026-12-01"),
+                isOverdue = true
+            ),
+            UnpaidRecurringPayment(
+                payment = RecurringPayment(
+                    id = "other", title = "Интернет", amount = 800.0,
+                    category = "Жильё и ЖКХ", dayOfMonth = 15
+                ),
+                dueDate = LocalDate.parse("2026-12-15"),
+                isOverdue = false
+            )
+        )
+
+        val details = categoryCommitmentDetails(
+            unpaidPayments = unpaid,
+            expenses = emptyList(),
+            category = "Здоровье",
+            periodStart = LocalDate.parse("2026-12-01"),
+            periodEnd = LocalDate.parse("2026-12-31"),
+            today = today
+        )
+
+        assertTrue(details.isEmpty())
+    }
+
+    @Test
     fun manuallyRecordedExpenseBeforeDueDateClosesTheMatchingRecurringPayment() {
         val today = LocalDate.parse("2026-12-07")
         val payment = RecurringPayment(
