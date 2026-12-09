@@ -69,6 +69,80 @@ class BudgetPlanningTest {
     }
 
     @Test
+    fun futureCommitmentsAreSeparatedFromActualSpendingAndShowShortfall() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 97.0,
+            actualSpent = 0.0,
+            reservedAmount = 2_390.0
+        )
+
+        assertEquals(0.0, result.actualSpent, 0.001)
+        assertEquals(2_390.0, result.reservedAmount, 0.001)
+        assertEquals(97.0, result.fundedCommitments, 0.001)
+        assertEquals(0.0, result.freeToSpend, 0.001)
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(2_293.0, result.commitmentShortfall, 0.001)
+        assertEquals(-2_293.0, result.remainingAfterCommitments, 0.001)
+    }
+
+    @Test
+    fun fullyCoveredCommitmentsLeaveOnlyTheTrulyFreeAmount() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 500.0,
+            actualSpent = 100.0,
+            reservedAmount = 150.0
+        )
+
+        assertEquals(250.0, result.freeToSpend, 0.001)
+        assertEquals(150.0, result.fundedCommitments, 0.001)
+        assertEquals(0.0, result.commitmentShortfall, 0.001)
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(50.0, result.freePercent!!, 0.001)
+    }
+
+    @Test
+    fun actualOverspendAndCommitmentShortfallRemainSeparate() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 100.0,
+            actualSpent = 120.0,
+            reservedAmount = 30.0
+        )
+
+        assertEquals(20.0, result.actualOverspend, 0.001)
+        assertEquals(30.0, result.commitmentShortfall, 0.001)
+        assertEquals(0.0, result.fundedCommitments, 0.001)
+        assertEquals(0.0, result.freeToSpend, 0.001)
+        assertEquals(-50.0, result.remainingAfterCommitments, 0.001)
+    }
+
+    @Test
+    fun categoryAvailabilityTreatsMissingBudgetAsUnfundedCommitments() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = 0.0,
+            actualSpent = 0.0,
+            reservedAmount = 650.0
+        )
+
+        assertEquals(0.0, result.actualOverspend, 0.001)
+        assertEquals(650.0, result.commitmentShortfall, 0.001)
+        assertEquals(null, result.freePercent)
+    }
+
+    @Test
+    fun invalidCategoryAmountsAreSafelyNormalized() {
+        val result = calculateCategoryBudgetAvailability(
+            budget = Double.NaN,
+            actualSpent = Double.POSITIVE_INFINITY,
+            reservedAmount = -20.0
+        )
+
+        assertEquals(0.0, result.budget, 0.001)
+        assertEquals(0.0, result.actualSpent, 0.001)
+        assertEquals(0.0, result.reservedAmount, 0.001)
+        assertEquals(0.0, result.commitmentShortfall, 0.001)
+    }
+
+    @Test
     fun screenshotBalanceMatchesCategoryNetAfterOneThousandRublePayment() {
         val result = calculateBudgetAvailability(
             remainingBudget = 866.0,
