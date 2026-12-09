@@ -98,7 +98,9 @@ internal fun calculateCategoryBudgetAvailability(
     reservedAmount: Double
 ): CategoryBudgetAvailabilitySummary {
     val safeBudget = budget.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
-    val safeActualSpent = actualSpent.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+    // Preserve signed ledger amounts (e.g. refunds) exactly as the previous
+    // category calculation did; only non-finite values are normalized.
+    val safeActualSpent = actualSpent.takeIf { it.isFinite() } ?: 0.0
     val safeReservedAmount = reservedAmount.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
 
     val availableAfterActual = (safeBudget - safeActualSpent).coerceAtLeast(0.0)
@@ -117,7 +119,7 @@ internal fun calculateCategoryBudgetAvailability(
         commitmentShortfall = commitmentShortfall,
         remainingAfterCommitments = safeBudget - safeActualSpent - safeReservedAmount,
         freePercent = safeBudget.takeIf { it > 0.0 }?.let {
-            (freeToSpend / it * 100.0).coerceIn(0.0, 100.0)
+            remainingAfterCommitments / it * 100.0
         }
     )
 }
