@@ -4639,7 +4639,7 @@ private fun ThunBudgetApp() {
                             "income" -> Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape=RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                     Row(verticalAlignment=Alignment.CenterVertically) {
-                                        Text("Операции дохода за период",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                                        Text("Доход за период",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                                         TextButton(
                                             onClick={showIncomeEntries=!showIncomeEntries;persistUiExpanded(context,"income_entries",showIncomeEntries)},
                                             contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
@@ -4647,24 +4647,26 @@ private fun ThunBudgetApp() {
                                             Text(if(showIncomeEntries) "Скрыть ▲" else "Показать ▼")
                                         }
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TextButton(
-                                            onClick = { showPeriodIncomeEditor = true },
-                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    if (showIncomeEntries) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text("Основной доход")
-                                        }
-                                        TextButton(
-                                            onClick = { showAdditionalIncomeEditor = true },
-                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-                                        ) {
-                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text("Разовое поступление")
+                                            TextButton(
+                                                onClick = { showPeriodIncomeEditor = true },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Text("Основной доход")
+                                            }
+                                            TextButton(
+                                                onClick = { showAdditionalIncomeEditor = true },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Text("Разовое поступление")
+                                            }
                                         }
                                     }
                                     if(showIncomeEntries) {
