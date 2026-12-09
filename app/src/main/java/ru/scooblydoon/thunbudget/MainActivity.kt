@@ -2214,6 +2214,7 @@ private fun ThunBudgetApp() {
     var showDynamicAllocationDialog by remember { mutableStateOf(false) }
     var showExpenseForecast by rememberSaveable { mutableStateOf(false) }
     var analyticsIncomeMode by rememberUiInt(context, "analytics_income_source_mode_v2", 0)
+    var showIncomePeriodBreakdown by rememberUiExpanded(context, "analytics_income_period_breakdown", false)
     var autoAllocationEnabled by remember { mutableStateOf(false) }
     var autoRedistributionEnabled by remember { mutableStateOf(false) }
     var redistributionLedger by remember { mutableStateOf(emptyList<AppliedBudgetRedistributionTransfer>()) }
@@ -5201,7 +5202,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         }
                     }
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Источник дохода для расчёта бюджета", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                                 SegmentedButton(selected = analyticsIncomeMode == 0, onClick = { analyticsIncomeMode = 0 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
@@ -5211,22 +5212,106 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                     Text("За 2 периода")
                                 }
                             }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(
+                                    onClick = { analyticsMonth = analyticsMonth.minusMonths(1) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) { Text("‹") }
+                                Text(
+                                    analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale("ru", "RU"))),
+                                    modifier = Modifier.weight(1f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                TextButton(
+                                    onClick = { if (analyticsMonth < YearMonth.now()) analyticsMonth = analyticsMonth.plusMonths(1) },
+                                    enabled = analyticsMonth < YearMonth.now(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) { Text("›") }
+                            }
                             if (analyticsIncomeMode == 0) {
                                 Text(
-                                    "Доход за месяц: ${money(analyticsIncomeForBudget)}",
+                                    "Доход за календарный месяц: ${money(analyticsIncomeForBudget)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             } else {
                                 Text(
-                                    "Итого за 2 периода: ${money(analyticsIncomeForBudget)}",
+                                    "Итого за 2 отчётных периода: ${money(analyticsIncomeForBudget)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Разбивка по периодам",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            showIncomePeriodBreakdown = !showIncomePeriodBreakdown
+                                            persistUiExpanded(
+                                                context,
+                                                "analytics_income_period_breakdown",
+                                                showIncomePeriodBreakdown
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (showIncomePeriodBreakdown) "Скрыть ▲" else "Показать ▼")
+                                    }
+                                }
+                                if (showIncomePeriodBreakdown) {
+                                    if (analyticsCycleIncome.totalIncome > 0.0) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("1-й отчётный период", fontWeight = FontWeight.Medium)
+                                                    Text(
+                                                        "${analyticsCycleIncome.firstStart.format(formatter)} — ${analyticsCycleIncome.firstEnd.format(formatter)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Text(money(analyticsCycleIncome.firstIncome), fontWeight = FontWeight.SemiBold)
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("2-й отчётный период", fontWeight = FontWeight.Medium)
+                                                    Text(
+                                                        "${analyticsCycleIncome.secondStart.format(formatter)} — ${analyticsCycleIncome.secondEnd.format(formatter)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Text(money(analyticsCycleIncome.secondIncome), fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            "За выбранные периоды доход ещё не внесён. Для расчёта бюджета используется установленный доход: ${money(analyticsIncomeForBudget)}.",
+                                            modifier = Modifier.padding(start = 8.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                    item { Text("Выбранный отчётный месяц: " + analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale("ru","RU"))),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -5379,11 +5464,6 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     }
                     item { Text("Расходы за отчётный месяц",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold) }
                     item {
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick={analyticsMonth=analyticsMonth.minusMonths(1)}) { Text("‹") }
-                            Text(analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale("ru","RU")).withLocale(Locale("ru","RU"))),modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
-                            TextButton(onClick={if(analyticsMonth<YearMonth.now()) analyticsMonth=analyticsMonth.plusMonths(1)}) { Text("›") }
-                        }
                         val monthTotal = AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
                             expenses, analyticsMonth, today
                         )
