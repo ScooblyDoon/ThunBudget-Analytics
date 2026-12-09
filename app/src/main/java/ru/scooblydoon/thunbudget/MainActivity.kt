@@ -4633,17 +4633,30 @@ private fun ThunBudgetApp() {
                                         ) {
                                             Text(if(showIncomeEntries) "Скрыть ▲" else "Показать ▼")
                                         }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TextButton(
+                                            onClick = { showPeriodIncomeEditor = true },
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text("Основной доход")
+                                        }
                                         TextButton(
                                             onClick = { showAdditionalIncomeEditor = true },
-                                            contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                                         ) {
-                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier=Modifier.size(16.dp))
-                                            Text("Добавить")
+                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text("Разовое поступление")
                                         }
                                     }
                                     if(showIncomeEntries) {
                                         val visibleIncomeEntries=incomeEntries.filter{it.periodStart==periodStart&&it.periodEnd==periodEnd}.sortedByDescending{it.date}
-                                        if(visibleIncomeEntries.isEmpty()) Text("Отдельных поступлений пока нет. Добавь доход голосом или кнопкой «Добавить».",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if(visibleIncomeEntries.isEmpty()) Text("Отдельных поступлений пока нет. Основной доход задаётся отдельно; разовые поступления добавляются кнопкой выше.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                         else visibleIncomeEntries.forEach { entry ->
                                             Row(verticalAlignment=Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
