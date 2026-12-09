@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -2214,6 +2215,8 @@ private fun ThunBudgetApp() {
     var showDynamicAllocationDialog by remember { mutableStateOf(false) }
     var showExpenseForecast by rememberSaveable { mutableStateOf(false) }
     var analyticsIncomeMode by rememberUiInt(context, "analytics_income_source_mode_v2", 0)
+    var showIncomePeriodBreakdown by rememberUiExpanded(context, "analytics_income_period_breakdown", false)
+    var showCalendarIncomeBreakdown by rememberUiExpanded(context, "analytics_calendar_income_breakdown", false)
     var autoAllocationEnabled by remember { mutableStateOf(false) }
     var autoRedistributionEnabled by remember { mutableStateOf(false) }
     var redistributionLedger by remember { mutableStateOf(emptyList<AppliedBudgetRedistributionTransfer>()) }
@@ -2362,7 +2365,9 @@ private fun ThunBudgetApp() {
     }
     val filteredExpenses = historySelection.filteredExpenses
     val sortedExpenses = historySelection.sortedExpenses
+    // Income and expense analysis months are separate navigation states.
     var analyticsMonth by remember { mutableStateOf(YearMonth.now()) }
+    var analyticsIncomeMonth by remember { mutableStateOf(YearMonth.now()) }
     var annualChartYear by rememberSaveable { mutableIntStateOf(LocalDate.now().year) }
     var selectedAnnualChartCategoryNames by rememberSaveable { mutableStateOf("") }
     var analyticsPeriodMonth by remember { mutableStateOf(if (today.dayOfMonth < firstPeriodStartDay) YearMonth.now().minusMonths(1) else YearMonth.now()) }
@@ -2374,7 +2379,7 @@ private fun ThunBudgetApp() {
     val carryoverIncome = AnalyticsBudgetCalculator.carryoverBefore(periodStart, periodIncomes, expenses, firstPeriodStartDay, firstPeriodEndDay)
     val effectivePeriodIncome = periodIncome + carryoverIncome
     val analyticsCycleIncome = AnalyticsBudgetCalculator.reportingCycleIncome(
-        periodIncomes, analyticsMonth, firstPeriodStartDay, firstPeriodEndDay
+        periodIncomes, analyticsIncomeMonth, firstPeriodStartDay, firstPeriodEndDay
     )
     // Reporting-month income is the sum of the two complete reporting periods.
     val calculatedMonthlyIncome = analyticsCycleIncome.totalIncome.takeIf { it > 0.0 } ?: income
@@ -2382,6 +2387,16 @@ private fun ThunBudgetApp() {
     // period with the 1st..last day of the selected calendar month. Do not use
     // the fixed monthly setting here when reporting-period income history exists.
     val calendarMonthIncomeEstimate = AnalyticsBudgetCalculator.calendarMonthIncome(
+        periodIncomes = periodIncomes,
+        month = analyticsIncomeMonth,
+        asOf = today,
+        firstStartDay = firstPeriodStartDay,
+        firstEndDay = firstPeriodEndDay,
+        incomeEntries = incomeEntries
+    )
+    // The expense-analysis month keeps its own calendar-month income basis for
+    // the category plan shown alongside expenses in that selected month.
+    val expenseCalendarMonthIncomeEstimate = AnalyticsBudgetCalculator.calendarMonthIncome(
         periodIncomes = periodIncomes,
         month = analyticsMonth,
         asOf = today,
@@ -3214,7 +3229,7 @@ private fun ThunBudgetApp() {
         periodIncomes = periodIncomes,
         savedPlans = plansForAnalytics,
         month = analyticsMonth,
-        forecastIncome = calendarMonthIncomeEstimate.forecastIncome,
+        forecastIncome = expenseCalendarMonthIncomeEstimate.forecastIncome,
         firstStartDay = firstPeriodStartDay,
         firstEndDay = firstPeriodEndDay,
         incomeEntries = incomeEntries
@@ -4572,25 +4587,62 @@ private fun ThunBudgetApp() {
                                         Text("Доступно в бюджете",color=visualPalette.budgetCardContent.copy(alpha=.78f),style=MaterialTheme.typography.labelLarge)
                                         Text(money(remaining),style=MaterialTheme.typography.headlineLarge,fontWeight=FontWeight.Bold,color=visualPalette.budgetCardContent)
                                         Text("Потрачено ${money(totalSpent)} из ${money(planned)}",color=visualPalette.budgetCardContent.copy(alpha=.86f))
-                                        Text(
-                                            "Прогноз после обязательств: ${money(budgetAvailability.remainingAfterCommitments)}",
-                                            color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
-                                                visualPalette.budgetCardDanger
-                                            } else {
-                                                visualPalette.budgetCardContent.copy(alpha = .92f)
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            if (budgetAvailability.remainingBudget > 0.0) {
-                                                "Средний расход в день: ${money(dailySpendingLimit)}"
-                                            } else {
-                                                "Средний расход в день: 0 ₽"
-                                            },
-                                            color = visualPalette.budgetCardContent.copy(alpha = .92f),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    "Прогноз после обязательств",
+                                                    color = visualPalette.budgetCardContent.copy(alpha = .76f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2
+                                                )
+                                                Text(
+                                                    money(budgetAvailability.remainingAfterCommitments),
+                                                    color = if (budgetAvailability.remainingAfterCommitments < 0.0) {
+                                                        visualPalette.budgetCardDanger
+                                                    } else {
+                                                        visualPalette.budgetCardContent
+                                                    },
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(42.dp)
+                                                    .background(visualPalette.budgetCardContent.copy(alpha = .18f))
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    "Средний расход в день",
+                                                    color = visualPalette.budgetCardContent.copy(alpha = .76f),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 2
+                                                )
+                                                Text(
+                                                    if (budgetAvailability.remainingBudget > 0.0) {
+                                                        money(dailySpendingLimit)
+                                                    } else {
+                                                        "0 ₽"
+                                                    },
+                                                    color = visualPalette.budgetCardContent,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                         if (budgetAvailability.upcomingPaymentsAmount > 0.0) {
                                             Row(
                                                 modifier=Modifier.fillMaxWidth(),
@@ -4624,24 +4676,39 @@ private fun ThunBudgetApp() {
                             "income" -> Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape=RoundedCornerShape(16.dp)) {
                                 Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                     Row(verticalAlignment=Alignment.CenterVertically) {
-                                        Text("Операции дохода за период",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
+                                        Text("Доход за период",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                                         TextButton(
                                             onClick={showIncomeEntries=!showIncomeEntries;persistUiExpanded(context,"income_entries",showIncomeEntries)},
                                             contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
                                         ) {
                                             Text(if(showIncomeEntries) "Скрыть ▲" else "Показать ▼")
                                         }
-                                        TextButton(
-                                            onClick = { showAdditionalIncomeEditor = true },
-                                            contentPadding=PaddingValues(horizontal=4.dp, vertical=0.dp)
+                                    }
+                                    if (showIncomeEntries) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier=Modifier.size(16.dp))
-                                            Text("Добавить")
+                                            TextButton(
+                                                onClick = { showPeriodIncomeEditor = true },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Text("Основной доход")
+                                            }
+                                            TextButton(
+                                                onClick = { showAdditionalIncomeEditor = true },
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                            ) {
+                                                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Text("Разовое поступление")
+                                            }
                                         }
                                     }
                                     if(showIncomeEntries) {
                                         val visibleIncomeEntries=incomeEntries.filter{it.periodStart==periodStart&&it.periodEnd==periodEnd}.sortedByDescending{it.date}
-                                        if(visibleIncomeEntries.isEmpty()) Text("Отдельных поступлений пока нет. Добавь доход голосом или кнопкой «Добавить».",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                        if(visibleIncomeEntries.isEmpty()) Text("Отдельных поступлений пока нет. Основной доход задаётся отдельно; разовые поступления добавляются кнопкой выше.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                         else visibleIncomeEntries.forEach { entry ->
                                             Row(verticalAlignment=Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
@@ -5201,7 +5268,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         }
                     }
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Источник дохода для расчёта бюджета", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                                 SegmentedButton(selected = analyticsIncomeMode == 0, onClick = { analyticsIncomeMode = 0 }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
@@ -5211,22 +5278,180 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                     Text("За 2 периода")
                                 }
                             }
+                            Text("Месяц доходов", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(
+                                    onClick = { analyticsIncomeMonth = analyticsIncomeMonth.minusMonths(1) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) { Text("‹") }
+                                Text(
+                                    analyticsIncomeMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale("ru", "RU"))),
+                                    modifier = Modifier.weight(1f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                TextButton(
+                                    onClick = { if (analyticsIncomeMonth < YearMonth.now()) analyticsIncomeMonth = analyticsIncomeMonth.plusMonths(1) },
+                                    enabled = analyticsIncomeMonth < YearMonth.now(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) { Text("›") }
+                            }
                             if (analyticsIncomeMode == 0) {
                                 Text(
-                                    "Доход за месяц: ${money(analyticsIncomeForBudget)}",
+                                    "Ожидаемый доход за календарный месяц: ${money(analyticsIncomeForBudget)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Состав оценки",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            showCalendarIncomeBreakdown = !showCalendarIncomeBreakdown
+                                            persistUiExpanded(
+                                                context,
+                                                "analytics_calendar_income_breakdown",
+                                                showCalendarIncomeBreakdown
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (showCalendarIncomeBreakdown) "Скрыть ▲" else "Показать ▼")
+                                    }
+                                }
+                                if (showCalendarIncomeBreakdown) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Учтено по периодам и поступлениям",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                money(calendarMonthIncomeEstimate.enteredIncome),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Прогноз на незакрытые дни",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                money(calendarMonthIncomeEstimate.forecastIncome),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        if (calendarMonthIncomeEstimate.forecastDays > 0 &&
+                                            calendarMonthIncomeEstimate.medianDailyIncome != null
+                                        ) {
+                                            Text(
+                                                "${calendarMonthIncomeEstimate.forecastDays} дн. × ${money(calendarMonthIncomeEstimate.medianDailyIncome)} в день",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else {
+                                            Text(
+                                                "Незакрытых будущих дней для прогноза нет.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                             } else {
                                 Text(
-                                    "Итого за 2 периода: ${money(analyticsIncomeForBudget)}",
+                                    "Итого за 2 отчётных периода: ${money(analyticsIncomeForBudget)}",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "Разбивка по периодам",
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            showIncomePeriodBreakdown = !showIncomePeriodBreakdown
+                                            persistUiExpanded(
+                                                context,
+                                                "analytics_income_period_breakdown",
+                                                showIncomePeriodBreakdown
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(if (showIncomePeriodBreakdown) "Скрыть ▲" else "Показать ▼")
+                                    }
+                                }
+                                if (showIncomePeriodBreakdown) {
+                                    if (analyticsCycleIncome.totalIncome > 0.0) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("1-й отчётный период", fontWeight = FontWeight.Medium)
+                                                    Text(
+                                                        "${analyticsCycleIncome.firstStart.format(formatter)} — ${analyticsCycleIncome.firstEnd.format(formatter)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Text(money(analyticsCycleIncome.firstIncome), fontWeight = FontWeight.SemiBold)
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Text("2-й отчётный период", fontWeight = FontWeight.Medium)
+                                                    Text(
+                                                        "${analyticsCycleIncome.secondStart.format(formatter)} — ${analyticsCycleIncome.secondEnd.format(formatter)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Text(money(analyticsCycleIncome.secondIncome), fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            "За выбранные периоды доход ещё не внесён. Для расчёта бюджета используется установленный доход: ${money(analyticsIncomeForBudget)}.",
+                                            modifier = Modifier.padding(start = 8.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                    item { Text("Выбранный отчётный месяц: " + analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale("ru","RU"))),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -5379,17 +5604,33 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     }
                     item { Text("Расходы за отчётный месяц",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold) }
                     item {
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick={analyticsMonth=analyticsMonth.minusMonths(1)}) { Text("‹") }
-                            Text(analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy",Locale("ru","RU")).withLocale(Locale("ru","RU"))),modifier=Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
-                            TextButton(onClick={if(analyticsMonth<YearMonth.now()) analyticsMonth=analyticsMonth.plusMonths(1)}) { Text("›") }
+                        Text("Месяц расходов", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TextButton(
+                                onClick = { analyticsMonth = analyticsMonth.minusMonths(1) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("‹") }
+                            Text(
+                                analyticsMonth.format(DateTimeFormatter.ofPattern("LLLL yyyy", Locale("ru", "RU"))),
+                                modifier = Modifier.weight(1f),
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                            TextButton(
+                                onClick = { if (analyticsMonth < YearMonth.now()) analyticsMonth = analyticsMonth.plusMonths(1) },
+                                enabled = analyticsMonth < YearMonth.now(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("›") }
                         }
                         val monthTotal = AnalyticsBudgetCalculator.calendarMonthCashExpenseTotal(
                             expenses, analyticsMonth, today
                         )
                         MetricCard("Итого за отчётный месяц",money(monthTotal),Modifier.fillMaxWidth())
                         Text(
-                            "Получено за календарный месяц: ${money(calendarMonthIncomeEstimate.enteredIncome)}",
+                            "Получено за календарный месяц: ${money(expenseCalendarMonthIncomeEstimate.enteredIncome)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
