@@ -308,6 +308,14 @@ object TBankNotificationParser {
             containsAny(s, "между счетами", "mezhdu schetami")
         ) return true
 
+        // Incoming SBP credits explicitly sourced from the user's own account
+        // are transfers between owned accounts, not external income.
+        if (
+            containsAny(s, "поступление", "поступило", "зачисление", "зачислено", "пополнение") &&
+            containsAny(s, "со своего счета", "со своего счёта", "с собственного счета", "с собственного счёта", "so svoego scheta") &&
+            containsAny(s, "сбп", "система быстрых платежей", "sbp")
+        ) return true
+
         val parties = Regex(
             """(?iu)\bперевод\b.{0,120}?\bсо\s+сч[её]та\s+(.+?)\s+в\s+пользу\s+(.+?)(?=\.|║|\||\s+(?:остаток|баланс|доступно)\b|$)"""
         ).find(s) ?: return false
