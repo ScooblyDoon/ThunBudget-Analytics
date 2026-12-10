@@ -351,8 +351,8 @@ object TBankNotificationParser {
                 "карта пополнена", "счет пополнен", "счёт пополнен", "пополнение", "внесение наличных",
                 "вам перевели", "входящий перевод", "получен перевод",
                 "oplata", "pokupka", "spisanie", "perevod", "postuplenie", "postupilo", "zachislenie", "zachisleno", "popolnenie"
-            ) -> OperationType.BALANCE_NOTICE
-        containsAny(
+            ) && !containsWholeWord(s, "приход") && !containsWholeWord(s, "расход") -> OperationType.BALANCE_NOTICE
+        (containsWholeWord(s, "приход") || containsAny(
             s,
             "поступление", "зачисление", "пополнение на", "пополнение счета",
             "пополнение счёта", "пополнение карты", "зачисление на карту",
@@ -365,7 +365,7 @@ object TBankNotificationParser {
             "пополнена карта", "вам перевели", "перевод от", "входящий перевод", "получен перевод",
             "postuplenie", "postupleniye", "postupilo", "zachislenie", "zachisleno", "popolnenie",
             "popolneniye", "vam pereveli", "perevod ot", "vkhodyashchiy perevod", "poluchen perevod"
-        ) -> OperationType.TRANSFER_IN
+        )) -> OperationType.TRANSFER_IN
         // Signed SBP amounts are directional only when the notification explicitly identifies SBP.
         containsAny(s, "сбп", "система быстрых платежей", "sbp") &&
             Regex("""(?iu)(?:^|[\s:])[-−]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))""")
@@ -383,13 +383,13 @@ object TBankNotificationParser {
         ) -> OperationType.TRANSFER_OUT
         containsAny(s, "перевод", "перевели", "перечисление", "perevod", "pereveli", "perechislenie") &&
             containsAny(s, "кому:", "получатель", "перевод на", "в пользу", "отправлен", "списано", "poluchatel", "komu", "otpravlen", "spisano") -> OperationType.TRANSFER_OUT
-        containsAny(
+        (containsWholeWord(s, "расход") || containsAny(
             s,
             "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
             "заплатили", "заплатил", "заплатила", "списание", "списано",
             "платеж", "платёж", "purchase", "payment",
             "pokupka", "oplata", "spisanie", "spisano", "platezh"
-        ) -> OperationType.PURCHASE
+        )) -> OperationType.PURCHASE
         else -> OperationType.UNKNOWN
     }
     private fun resolveExpenseCategory(
@@ -571,6 +571,7 @@ object TBankNotificationParser {
         val transactionLabels = buildList {
             addAll(
                 listOf(
+                    "приход", "расход",
                     "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
                     "заплатили", "заплатил", "заплатила", "списание", "списано",
                     "purchase", "payment", "перевод", "переведено", "перевели",
@@ -652,7 +653,7 @@ object TBankNotificationParser {
     }
 
     private fun hasAmountButNoDirection(s: String): Boolean =
-        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат")
+        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "приход", "расход", "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат")
 
     private fun normalize(value: String): String =
         Normalizer.normalize(value.lowercase(Locale("ru", "RU")).replace('ё', 'е'), Normalizer.Form.NFKC)
@@ -660,4 +661,8 @@ object TBankNotificationParser {
 
     private fun containsAny(value: String, vararg needles: String): Boolean =
         needles.any { normalize(value).contains(normalize(it)) }
+
+    private fun containsWholeWord(value: String, word: String): Boolean =
+        Regex("""(?iu)(?:^|[^\\p{L}\\p{N}])${Regex.escape(word)}(?:$|[^\\p{L}\\p{N}])""")
+            .containsMatchIn(normalize(value))
 }
