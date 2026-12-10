@@ -1255,6 +1255,50 @@ class TBankNotificationParserTest {
         assertEquals(150_000L, event.amountKopecks)
     }
 
+    @Test fun genericTochkaTransferBetweenAccountsIsInternalNotIncomingIncome() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод 580 000 RUB между счетами ИП Савчук Илья Сергеевич ║ Поступление платежа",
+                title = "Точка"
+            ).copy(packageName = "ru.tochka")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(58_000_000L, event.amountKopecks)
+        assertTrue(event.requiresReview)
+    }
+
+    @Test fun genericTochkaTransferToSameNamedBusinessOwnerIsInternalNotExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "21.05.2018 11:15 (MSK) Перевод 1518 RUB со счёта Индивидуальный предприниматель Карпов Андрей Вадимович в пользу Карпов Андрей Вадимович. Остаток на счёте Индивидуальный предприниматель Карпов Андрей Вадимович: 96057.43 RUB.",
+                title = "Точка"
+            ).copy(packageName = "ru.tochka")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(151_800L, event.amountKopecks)
+        assertNull(event.category)
+        assertNull(event.merchant)
+    }
+
+    @Test fun genericTochkaTransferToDifferentBeneficiaryIsExpenseAndKeepsCounterparty() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод 1518 RUB со счёта Индивидуальный предприниматель Карпов Андрей Вадимович в пользу Петрова Анна Сергеевна. Остаток 90 000 RUB.",
+                title = "Точка"
+            ).copy(packageName = "ru.tochka")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(151_800L, event.amountKopecks)
+        assertEquals("Петрова Анна Сергеевна", event.merchant)
+        assertEquals("Другое", event.category)
+    }
+
     @Test fun genericQrPaymentVerbIsRecognizedAsCompletedPurchase() {
         val event = TBankNotificationParser.parse(
             input(
