@@ -646,6 +646,36 @@ class TBankNotificationParserTest {
         assertEquals(80_000L, event.amountKopecks)
     }
 
+    @Test fun genericBankOperationLabelPrihodRecognizesIncomeAndIgnoresBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Приход 1 250,00 RUB; Остаток 8 750,00 RUB",
+                title = "Unknown bank",
+                key = "generic-prihod-label"
+            ).copy(packageName = "ru.example.anybank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(125_000L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
+    @Test fun genericBankOperationLabelRaskhodRecognizesExpenseAndIgnoresBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Расход 650,50 RUB; Остаток 12 300,00 RUB",
+                title = "Unknown bank",
+                key = "generic-raskhod-label"
+            ).copy(packageName = "ru.example.anybank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(65_050L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
     @Test fun genericBankCardPopolnenaIsRecognizedAsIncoming() {
         val event = TBankNotificationParser.parse(
             input(
