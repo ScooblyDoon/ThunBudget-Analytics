@@ -16,6 +16,24 @@ internal data class ForecastBacktestMetrics(
 )
 
 /**
+ * Value key for one exact set of inputs to the asynchronous forecast backtest.
+ * List fields use structural equality so a stale result cannot be applied after
+ * a transaction, category, date, or reporting-cycle setting changes.
+ */
+internal data class ForecastBacktestInputKey(
+    val expenses: List<ForecastExpense>,
+    val categories: List<String>,
+    val asOf: LocalDate,
+    val firstStartDay: Int,
+    val firstEndDay: Int
+)
+
+internal data class ForecastBacktestResultState(
+    val input: ForecastBacktestInputKey,
+    val metrics: ForecastBacktestMetrics
+)
+
+/**
  * Rolling-origin validation. Every tested period is forecast only from
  * transactions dated before that period starts. The latest 24 completed
  * reporting periods are evaluated to keep the work bounded on-device.

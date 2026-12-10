@@ -3341,30 +3341,39 @@ private fun ThunBudgetApp() {
     val redistributionForecastCategories = remember(categories) {
         categories.filterNot { it.name.equals("Перенос средств", true) }.map { it.name }
     }
-    var redistributionForecastBacktest by remember {
-        mutableStateOf(ForecastBacktestMetrics(0, 0, 0.0, 0.0, null, null, null))
-    }
-    var redistributionForecastBacktestReady by remember { mutableStateOf(false) }
-    LaunchedEffect(
+    val redistributionForecastBacktestInput = remember(
         redistributionForecastRows,
         redistributionForecastCategories,
         today,
         firstPeriodStartDay,
         firstPeriodEndDay
     ) {
-        redistributionForecastBacktestReady = false
+        ForecastBacktestInputKey(
+            expenses = redistributionForecastRows,
+            categories = redistributionForecastCategories,
+            asOf = today,
+            firstStartDay = firstPeriodStartDay,
+            firstEndDay = firstPeriodEndDay
+        )
+    }
+    var redistributionForecastBacktestState by remember {
+        mutableStateOf<ForecastBacktestResultState?>(null)
+    }
+    LaunchedEffect(redistributionForecastBacktestInput) {
         try {
             val result = withContext(Dispatchers.Default) {
                 BudgetForecastBacktester.evaluate(
-                    categories = redistributionForecastCategories,
-                    expenses = redistributionForecastRows,
-                    asOf = today,
-                    firstStartDay = firstPeriodStartDay,
-                    firstEndDay = firstPeriodEndDay
+                    categories = redistributionForecastBacktestInput.categories,
+                    expenses = redistributionForecastBacktestInput.expenses,
+                    asOf = redistributionForecastBacktestInput.asOf,
+                    firstStartDay = redistributionForecastBacktestInput.firstStartDay,
+                    firstEndDay = redistributionForecastBacktestInput.firstEndDay
                 )
             }
-            redistributionForecastBacktest = result
-            redistributionForecastBacktestReady = true
+            redistributionForecastBacktestState = ForecastBacktestResultState(
+                input = redistributionForecastBacktestInput,
+                metrics = result
+            )
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
             android.util.Log.w(
@@ -3374,6 +3383,11 @@ private fun ThunBudgetApp() {
             )
         }
     }
+    val currentRedistributionForecastBacktest = redistributionForecastBacktestState
+        ?.takeIf { it.input == redistributionForecastBacktestInput }
+    val redistributionForecastBacktest = currentRedistributionForecastBacktest?.metrics
+        ?: ForecastBacktestMetrics(0, 0, 0.0, 0.0, null, null, null)
+    val redistributionForecastBacktestReady = currentRedistributionForecastBacktest != null
     val redistributionForecast = remember(
         redistributionForecastRows, categories, today, firstPeriodStartDay, firstPeriodEndDay,
         redistributionForecastDays, redistributionForecastBacktest.calibration, selectedOverviewPeriodEnd

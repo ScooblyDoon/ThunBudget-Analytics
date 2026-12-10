@@ -70,17 +70,17 @@ Measure each backtest call independently and compare its inputs. If results are 
 
 **Priority:** P1 — measure and prove duplicate work before changing code.
 
-### OPT-003A — Initial synthetic performance measurements and duplicate backtest removal
+### OPT-003A — CI synthetic performance measurements and duplicate backtest removal
 
 **CI evidence**
 Instrumentation test `RoomFinancialReadPerformanceBaselineTest` passed on the GitHub Actions AOSP Android 15 emulator. It uses synthetic data only and reports median timings after warm-up:
 
-| Synthetic expense rows | Full Room domain snapshot | One rolling-origin backtest |
+| Synthetic expense rows | Full Room domain snapshot | One rolling-origin backtest | One forecast calculation |
 |---:|---:|---:|
-| 100 | 2.20 ms | 124.66 ms |
-| 1,000 | 10.75 ms | 357.84 ms |
-| 5,000 | 34.29 ms | 1,360.28 ms |
-| 10,000 | 60.39 ms | 2,557.25 ms |
+| 100 | 2.25 ms | 125.32 ms | 3.85 ms |
+| 1,000 | 8.96 ms | 375.19 ms | 12.66 ms |
+| 5,000 | 32.17 ms | 1,415.10 ms | 51.73 ms |
+| 10,000 | 52.59 ms | 2,680.93 ms | 103.47 ms |
 
 At 10,000 synthetic rows, the forecast backtest was about 42 times the duration of a full Room domain snapshot in this emulator test. These are CI emulator measurements, not Pixel 8 timings. They are directional evidence, not release performance targets.
 
@@ -107,6 +107,17 @@ The backtest now runs in `Dispatchers.Default` from `LaunchedEffect`. Automatic 
 CI run for this revision compiles and exercises the app and performance instrumentation. Manual Pixel 8 responsiveness and automatic-redistribution behavior still require device acceptance.
 
 **Priority:** P1 — implemented; CI and device verification pending.
+
+### OPT-003C — Backtest completion is now bound to the exact input snapshot
+
+**Change made**
+The completed backtest result carries a value key containing the exact forecast rows, categories, as-of date, and reporting-period boundary settings. The UI only exposes the calibration as ready when the stored result key equals the current key. Automatic redistribution remains blocked for any mismatched or failed calculation. This closes the short recomposition window in which a previous completed backtest could otherwise still be considered ready after financial inputs changed.
+
+**Priority:** P1 — implemented; CI and Pixel 8 verification pending.
+
+### OPT-004A — Notification queue benchmark added
+
+A synthetic Android instrumentation benchmark is added for 100, 500, 1,000, 2,500, and 5,000 serialized queue records. It measures load and enqueue independently and seeds the current V3 persistence format directly so fixture creation does not contaminate the measured path. It does not modify queue storage or retention behavior.
 
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
