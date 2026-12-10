@@ -277,7 +277,9 @@ object TBankNotificationParser {
             "недостаточно средств", "недостаточно денег",
             "не хватает средств", "не хватает денег",
             "оплата не прошла", "платеж не выполнен", "платёж не выполнен",
-            "не удалось оплатить", "не удалось провести оплату"
+            "не удалось оплатить", "не удалось провести оплату",
+            "перевод отклонен", "перевод не выполнен", "перевод не прошел",
+            "отказано в переводе", "transfer declined", "transfer failed"
         )
         return verificationNotice || scheduledOrReminderNotice ||
             requestOrProcessingNotice || authorizationHoldNotice || failedOperationNotice
@@ -382,7 +384,12 @@ object TBankNotificationParser {
             "perevod na kartu", "perevod na schet"
         ) -> OperationType.TRANSFER_OUT
         containsAny(s, "перевод", "перевели", "перечисление", "perevod", "pereveli", "perechislenie") &&
-            containsAny(s, "кому:", "получатель", "перевод на", "в пользу", "отправлен", "списано", "poluchatel", "komu", "otpravlen", "spisano") -> OperationType.TRANSFER_OUT
+            containsAny(
+                s,
+                "кому:", "получатель", "перевод на", "в пользу", "отправлен",
+                "списано", "клиенту", "получателю", "контрагенту",
+                "poluchatel", "komu", "otpravlen", "spisano"
+            ) -> OperationType.TRANSFER_OUT
         (containsWholeWord(s, "расход") || containsAny(
             s,
             "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
