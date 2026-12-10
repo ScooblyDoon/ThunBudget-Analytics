@@ -70,6 +70,29 @@ Measure each backtest call independently and compare its inputs. If results are 
 
 **Priority:** P1 — measure and prove duplicate work before changing code.
 
+### OPT-003A — Initial synthetic performance measurements and duplicate backtest removal
+
+**CI evidence**
+Instrumentation test `RoomFinancialReadPerformanceBaselineTest` passed on the GitHub Actions AOSP Android 15 emulator. It uses synthetic data only and reports median timings after warm-up:
+
+| Synthetic expense rows | Full Room domain snapshot | One rolling-origin backtest |
+|---:|---:|---:|
+| 100 | 2.20 ms | 124.66 ms |
+| 1,000 | 10.75 ms | 357.84 ms |
+| 5,000 | 34.29 ms | 1,360.28 ms |
+| 10,000 | 60.39 ms | 2,557.25 ms |
+
+At 10,000 synthetic rows, the forecast backtest was about 42 times the duration of a full Room domain snapshot in this emulator test. These are CI emulator measurements, not Pixel 8 timings. They are directional evidence, not release performance targets.
+
+**Additional source finding**
+The overview independently executed two memoized backtests with identical history filtering, categories, as-of date, and reporting-period settings: one for budget redistribution and one for the forecast card.
+
+**Change made**
+The forecast card now reuses the already-calculated redistribution backtest and the same forecast-row input. This removes one complete rolling-origin evaluation from each relevant overview refresh without changing forecast formulas, calibration, reporting dates, or financial writes.
+
+**Next validation**
+CI run #1502 must pass. Then compare the same synthetic benchmark against this revision and perform a Pixel 8 cold-start/foreground-return check.
+
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
 **Evidence**
