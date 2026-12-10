@@ -93,6 +93,21 @@ The forecast card now reuses the already-calculated redistribution backtest and 
 **Next validation**
 CI run #1502 must pass. Then compare the same synthetic benchmark against this revision and perform a Pixel 8 cold-start/foreground-return check.
 
+### OPT-003B — Forecast backtesting was executed synchronously during Compose composition
+
+**Evidence**
+- The main screen originally invoked `BudgetForecastBacktester.evaluate(...)` from a `remember { ... }` calculation. The synthetic 10,000-row CI measurement was approximately 2.56 seconds per backtest on the AOSP emulator.
+- Compose executes a `remember` calculation as part of composition, so a long backtest could block the UI thread.
+- Automatic redistribution depends on the proposal built from the forecast calibration.
+
+**Change made**
+The backtest now runs in `Dispatchers.Default` from `LaunchedEffect`. Automatic redistribution is gated until the current input set has a completed backtest. A failed calculation leaves automatic redistribution paused rather than applying a proposal using an incomplete calibration.
+
+**Validation**
+CI run for this revision compiles and exercises the app and performance instrumentation. Manual Pixel 8 responsiveness and automatic-redistribution behavior still require device acceptance.
+
+**Priority:** P1 — implemented; CI and device verification pending.
+
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
 **Evidence**
@@ -137,17 +152,20 @@ Use Compose recomposition tracing/profiling on the Pixel 8 before extracting com
 
 ## Findings — functional gaps relevant to the next stages
 
-### BANK-001 — Notification review confirmation does not yet write to the financial ledger
+### BANK-001 — Active history import flow is already connected to the financial ledger
 
 **Evidence**
-- `NotificationReviewQueueScreen` currently labels the action as “Пометить проверенным” and calls `repository.confirm(...)`.
-- The screen itself states that confirmation does not add an operation to the budget.
-- The queue repository has an `IMPORTED` state and `markImported(...)` transition, but this UI action is not the same as a successful expense/income Room write.
+- `MainActivity` does not instantiate `NotificationReviewQueueScreen`; the active History tab uses `BankNotificationHistorySection`.
+- Its primary action calls `importBankNotification`, which validates the candidate, writes an expense or income through the existing financial data source, and calls `markImported(...)` only after the ledger write succeeds.
+- Expense and income imports use stable IDs derived from the queue item and check for an existing ledger row before writing.
+- Internal transfers use a separate acknowledgement path and are intentionally not counted as income or expense.
+- The standalone `NotificationReviewQueueScreen` is an unreferenced legacy component; its “Пометить проверенным” button only changes the queue state. It must not be mistaken for the active production flow.
+- Refunds and reversals are classified as `REVIEW` by the parser rather than being silently imported as ordinary income.
 
 **Action**
-In the banking-notification stage, implement an explicit, atomic review-to-ledger flow: edit candidate → confirm → write expense/income through the existing financial data source → mark queue item IMPORTED only after successful ledger persistence. Internal transfers, refunds, reversals, ambiguous direction, and duplicates require their own safe handling. A failed write must leave the item actionable and must never create a false IMPORTED status.
+Do not build a second import flow. During the banking-notification stage, accept the active flow on the Pixel 8 with tests for expense, income, edited amount/category, duplicate delivery, retry after a successful ledger write, internal transfer, refund, and reversal. Verify that a failed write leaves the queue item actionable and that a successful write is eventually reflected as `IMPORTED`. Consider removing or clearly deprecating the unused legacy screen in a separate cleanup.
 
-**Priority:** P0 for the notification feature, before broadening automatic capture.
+**Priority:** P1 — acceptance and edge-case hardening of the existing import flow, not a missing core feature.
 
 ### VOICE-001 — On-device speech recognizer availability is platform-dependent
 

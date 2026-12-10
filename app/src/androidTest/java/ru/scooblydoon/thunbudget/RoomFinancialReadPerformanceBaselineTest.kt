@@ -95,7 +95,7 @@ class RoomFinancialReadPerformanceBaselineTest {
                         date = LocalDate.parse(row.dateIso)
                     )
                 }
-                // Warm the forecast path once, then time two identical backtests.
+                // Warm the rolling-origin backtest, then time two identical evaluations.
                 val warmupBacktest = BudgetForecastBacktester.evaluate(
                     categories = categories,
                     expenses = forecastRows,
@@ -119,11 +119,46 @@ class RoomFinancialReadPerformanceBaselineTest {
                     evaluatedPeriods = result.evaluatedPeriods
                 }
 
+                val forecastStart = asOf.plusDays(1)
+                val forecastEnd = forecastStart.plusDays(12)
+                val warmupForecast = BudgetForecastCalculator.calculate(
+                    categories = categories,
+                    expenses = forecastRows,
+                    asOf = asOf,
+                    firstStartDay = 9,
+                    firstEndDay = 23,
+                    monthsToAnalyze = 6,
+                    nextPeriodDays = 13,
+                    calibration = warmupBacktest.calibration,
+                    forecastStartDate = forecastStart,
+                    forecastEndDate = forecastEnd
+                )
+                assertTrue(warmupForecast.totalPeriodForecast.isFinite())
+                val forecastCalculationSamples = mutableListOf<Long>()
+                repeat(3) {
+                    val started = SystemClock.elapsedRealtimeNanos()
+                    val result = BudgetForecastCalculator.calculate(
+                        categories = categories,
+                        expenses = forecastRows,
+                        asOf = asOf,
+                        firstStartDay = 9,
+                        firstEndDay = 23,
+                        monthsToAnalyze = 6,
+                        nextPeriodDays = 13,
+                        calibration = warmupBacktest.calibration,
+                        forecastStartDate = forecastStart,
+                        forecastEndDate = forecastEnd
+                    )
+                    forecastCalculationSamples += SystemClock.elapsedRealtimeNanos() - started
+                    assertEquals(categories.size, result.categories.size)
+                }
+
                 Log.i(
                     TAG,
                     "rows=$rowCount " +
                         "roomSnapshotMedianMs=${medianMillis(readSamples)} " +
                         "forecastBacktestMedianMs=${medianMillis(forecastSamples)} " +
+                        "forecastCalculationMedianMs=${medianMillis(forecastCalculationSamples)} " +
                         "evaluatedPeriods=$evaluatedPeriods"
                 )
             }
