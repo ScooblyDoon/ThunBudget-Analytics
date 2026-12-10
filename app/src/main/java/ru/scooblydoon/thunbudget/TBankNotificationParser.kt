@@ -127,6 +127,7 @@ object TBankNotificationParser {
         if (raw.isBlank()) return null
 
         val normalized = normalize(raw)
+        if (isNonFinalBankNotice(normalized)) return null
         val signedSberMerchantPurchase = isSignedSberMerchantPurchase(raw, source)
         val classifiedType = classify(normalized)
         val type = if (classifiedType == OperationType.UNKNOWN && signedSberMerchantPurchase) {
@@ -234,6 +235,54 @@ object TBankNotificationParser {
         ) != null
     }
 
+    /**
+     * Exclude notices that describe an attempted, scheduled or pending action,
+     * not a completed financial event. They may contain both an operation word
+     * and a currency amount, so the guard must run before classification.
+     */
+    private fun isNonFinalBankNotice(s: String): Boolean {
+        val verificationNotice = containsAny(
+            s,
+            "код подтверждения", "код для подтверждения", "подтвердите перевод",
+            "подтвердите операцию", "подтвердите платеж", "подтвердите платёж",
+            "одноразовый код", "одноразовый пароль", "никому не сообщайте код",
+            "не сообщайте код", "код из смс", "код из sms"
+        )
+        val scheduledOrReminderNotice = containsAny(
+            s,
+            "будет выполнен платеж", "будет выполнен платёж",
+            "будет исполнен платеж", "будет исполнен платёж",
+            "внесите платеж", "внесите платёж",
+            "напоминание о платеже", "напоминание о платёже",
+            "напоминаем о платеже", "напоминаем о платёже"
+        ) || (
+            containsAny(s, "по расписанию", "по графику") &&
+                containsAny(s, "будет", "запланирован", "следующий", "предстоящий")
+        )
+        val requestOrProcessingNotice = containsAny(
+            s,
+            "запрос на перевод", "запрос на пополнение", "заявка на перевод",
+            "отправили запрос", "отправлен запрос на перевод",
+            "принят в обработку", "принято в обработку",
+            "перевод обрабатывается", "заявка обрабатывается"
+        )
+        val authorizationHoldNotice = containsAny(
+            s,
+            "предавторизац", "зарезервировано", "зарезервирован",
+            "резерв по карте", "ожидает подтверждения",
+            "authorization hold", "pre-authorization", "preauthorization"
+        )
+        val failedOperationNotice = containsAny(
+            s,
+            "недостаточно средств", "недостаточно денег",
+            "не хватает средств", "не хватает денег",
+            "оплата не прошла", "платеж не выполнен", "платёж не выполнен",
+            "не удалось оплатить", "не удалось провести оплату"
+        )
+        return verificationNotice || scheduledOrReminderNotice ||
+            requestOrProcessingNotice || authorizationHoldNotice || failedOperationNotice
+    }
+
     private fun classify(s: String): OperationType = when {
         containsAny(s, "кэшбэк", "кешбэк", "cashback", "начислен бонус", "бонусы за покуп", "keshbek", "cash back") &&
             !containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment", "oplata", "pokupka") -> OperationType.CASHBACK
@@ -301,7 +350,9 @@ object TBankNotificationParser {
             containsAny(s, "кому:", "получатель", "перевод на", "отправлен", "списано", "poluchatel", "komu", "otpravlen", "spisano") -> OperationType.TRANSFER_OUT
         containsAny(
             s,
-            "покупка", "оплата", "оплачено", "списание", "списано", "платеж", "платёж", "purchase", "payment",
+            "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
+            "заплатили", "заплатил", "заплатила", "списание", "списано",
+            "платеж", "платёж", "purchase", "payment",
             "pokupka", "oplata", "spisanie", "spisano", "platezh"
         ) -> OperationType.PURCHASE
         else -> OperationType.UNKNOWN
@@ -481,7 +532,8 @@ object TBankNotificationParser {
         val transactionLabels = buildList {
             addAll(
                 listOf(
-                    "покупка", "оплата", "оплачено", "списание", "списано",
+                    "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
+                    "заплатили", "заплатил", "заплатила", "списание", "списано",
                     "purchase", "payment", "перевод", "переведено", "перевели",
                     "поступление", "поступило", "поступил", "зачисление", "зачислено",
                     "зачислены средства", "зарплата пришла", "пришла зарплата",
