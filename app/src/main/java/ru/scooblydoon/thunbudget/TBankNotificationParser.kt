@@ -653,7 +653,7 @@ object TBankNotificationParser {
     }
 
     private fun hasAmountButNoDirection(s: String): Boolean =
-        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "приход", "расход", "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат")
+        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат") && !containsWholeWord(s, "приход") && !containsWholeWord(s, "расход")
 
     private fun normalize(value: String): String =
         Normalizer.normalize(value.lowercase(Locale("ru", "RU")).replace('ё', 'е'), Normalizer.Form.NFKC)
@@ -663,6 +663,6 @@ object TBankNotificationParser {
         needles.any { normalize(value).contains(normalize(it)) }
 
     private fun containsWholeWord(value: String, word: String): Boolean =
-        Regex("""(?iu)(?:^|[^\\p{L}\\p{N}])${Regex.escape(word)}(?:$|[^\\p{L}\\p{N}])""")
+        Regex("""(?iu)(?:^|[^\p{L}\p{N}])${Regex.escape(word)}(?:$|[^\p{L}\p{N}])""")
             .containsMatchIn(normalize(value))
 }
