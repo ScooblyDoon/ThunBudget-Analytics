@@ -88,7 +88,7 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         // "Перевели деньги со скоростью света" for a completed outgoing transfer.
         // Keep this interpretation source-specific; do not generalize it to other apps.
         val hasFriendlyOutgoingTransferPhrase = Regex(
-            """(?iu)\\bперевели\\s+деньги\\s+со\\s+скоростью\\s+света\\b"""
+            """(?iu)\bперевели\s+деньги\s+со\s+скоростью\s+света\b"""
         ).containsMatchIn(raw)
         if (hasFriendlyOutgoingTransferPhrase) {
             val title = listOf("Исходящий перевод", input.title?.trim()?.takeIf(String::isNotBlank))
