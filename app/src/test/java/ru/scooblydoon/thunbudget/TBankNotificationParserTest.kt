@@ -1255,4 +1255,72 @@ class TBankNotificationParserTest {
         assertEquals(150_000L, event.amountKopecks)
     }
 
+    @Test fun genericQrPaymentVerbIsRecognizedAsCompletedPurchase() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Вы заплатили по QR-коду в Ленте 780 RUB. Остаток 2 000 RUB",
+                title = "Банк"
+            ).copy(packageName = "com.example.genericbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(78_000L, event.amountKopecks)
+    }
+
+    @Test fun genericOtpTransferConfirmationIsNotImportedAsTransaction() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Подтвердите перевод 5 000 RUB. Код подтверждения 123456. Никому не сообщайте код.",
+                title = "Банк"
+            ).copy(packageName = "com.example.genericbank")
+        )
+
+        assertNull(event)
+    }
+
+    @Test fun genericScheduledPaymentReminderIsNotImportedAsCompletedExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Будет выполнен платёж по расписанию 1 200 RUB завтра",
+                title = "Банк"
+            ).copy(packageName = "com.example.genericbank")
+        )
+
+        assertNull(event)
+    }
+
+    @Test fun genericTransferRequestInProcessingIsNotImportedAsCompletedTransfer() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод на сумму 1 500 RUB со счёта принят в обработку",
+                title = "Банк"
+            ).copy(packageName = "com.example.genericbank")
+        )
+
+        assertNull(event)
+    }
+
+    @Test fun genericReservedCardPurchaseIsNotImportedAsCompletedExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Покупка по карте 1 200 RUB в MARKET зарезервирована. Остаток 5 000 RUB",
+                title = "Банк"
+            ).copy(packageName = "com.example.genericbank")
+        )
+
+        assertNull(event)
+    }
+
+    @Test fun genericFailedPaymentWithInsufficientFundsIsNotImportedAsExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Оплата 1 000 RUB в Магните не прошла: недостаточно средств",
+                title = "Банк"
+            ).copy(packageName = "com.example.genericbank")
+        )
+
+        assertNull(event)
+    }
+
 }
