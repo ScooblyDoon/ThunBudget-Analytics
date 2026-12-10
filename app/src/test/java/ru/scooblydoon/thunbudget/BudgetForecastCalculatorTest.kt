@@ -10,6 +10,25 @@ class BudgetForecastCalculatorTest {
     private val startDay = 9
     private val endDay = 23
 
+
+    @Test fun forecastBacktestInputKeyChangesWhenFinancialInputsChange() {
+        val expense = ForecastExpense("Продукты", 1500.0, LocalDate.parse("2026-11-25"))
+        val base = ForecastBacktestInputKey(
+            expenses = listOf(expense),
+            categories = listOf("Продукты"),
+            asOf = LocalDate.parse("2026-11-26"),
+            firstStartDay = startDay,
+            firstEndDay = endDay
+        )
+
+        assertEquals(base, base.copy())
+        assertTrue(base != base.copy(expenses = listOf(expense.copy(amount = 1501.0))))
+        assertTrue(base != base.copy(categories = listOf("Продукты", "Транспорт")))
+        assertTrue(base != base.copy(asOf = LocalDate.parse("2026-11-27")))
+        assertTrue(base != base.copy(firstStartDay = 10))
+        assertTrue(base != base.copy(firstEndDay = 22))
+    }
+
     @Test fun usesAllCompletedReportingPeriodsAcrossMonths() {
         val result = BudgetForecastCalculator.calculate(
             categories = listOf("Продукты", "Транспорт"),
