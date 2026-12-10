@@ -249,7 +249,7 @@ class NotificationReviewQueueRepositoryTest {
             store.value!!.lineSequence().filter(String::isNotBlank).drop(1).single()
         }
         val legacyStore = MemoryStore().apply {
-            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\\n" + rows.joinToString("\\n") + "\\n"
+            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\n" + rows.joinToString("\n") + "\n"
         }
 
         val items = NotificationReviewQueueRepository(legacyStore).loadAll()
