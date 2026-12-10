@@ -674,6 +674,54 @@ class TBankNotificationParserTest {
         assertEquals(8_500_000L, event.amountKopecks)
     }
 
+    @Test fun sberFriendlySalaryStylesAreRecognizedAsIncome() {
+        val messages = listOf(
+            "Зарплата! Пусть хватит на всё, что хотите 85 000 ₽. Остаток 92 000 ₽",
+            "Зарплата на твои хотелки 85 000 ₽. Остаток 92 000 ₽",
+            "Уи-и-и! Твоя награда за труд! (≧◡≦) 85 000 ₽. Остаток 92 000 ₽"
+        )
+
+        messages.forEachIndexed { index, message ->
+            val event = TBankNotificationParser.parse(
+                input(
+                    message,
+                    title = "СберБанк",
+                    key = "sber-friendly-salary-style-$index"
+                ).copy(packageName = "ru.sberbankmobile")
+            )!!
+
+            assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+            assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+            assertEquals(8_500_000L, event.amountKopecks)
+        }
+    }
+
+    @Test fun sberFriendlyInsufficientFundsMessageDoesNotCreateExpense() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input(
+                    "Упс! Не хватает денег для покупки 1 200 ₽. Доступно 500 ₽",
+                    title = "СберБанк",
+                    key = "sber-friendly-insufficient-funds"
+                ).copy(packageName = "ru.sberbankmobile")
+            )
+        )
+    }
+
+    @Test fun sberAnimeFriendlyPurchaseIsExpenseAndBalanceIsIgnored() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Тинь-динь (⌒▽⌒)☆ оплата прошла 1 200 ₽. Остаток 9 000 ₽",
+                title = "СберБанк",
+                key = "sber-anime-purchase"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(120_000L, event.amountKopecks)
+    }
+
     @Test fun genericBankSberFriendlyIncomingFromPersonPreservesCounterpartyAndIgnoresBalance() {
         val event = TBankNotificationParser.parse(
             input(
