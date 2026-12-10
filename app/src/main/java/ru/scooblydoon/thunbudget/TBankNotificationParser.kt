@@ -242,7 +242,11 @@ object TBankNotificationParser {
         containsAny(
             s,
             "между своими счетами", "перевод между своими", "перевод себе", "с собственного счета на свой",
-            "mezhdu svoimi schetami", "perevod mezhdu svoimi", "perevod sebe", "so sobstvennogo scheta na svoi"
+            "перевод на свой счет", "перевод на собственный счет", "между своими картами",
+            "пополнение своего счета", "пополнение собственного счета",
+            "mezhdu svoimi schetami", "perevod mezhdu svoimi", "perevod sebe", "so sobstvennogo scheta na svoi",
+            "perevod na svoi schet", "perevod na sobstvennyy schet", "mezhdu svoimi kartami",
+            "popolnenie svoego scheta", "popolnenie sobstvennogo scheta"
         ) -> OperationType.OWN_ACCOUNT_TRANSFER
         containsAny(s, "снятие наличных", "выдача наличных", "cash withdrawal", "snyatie nalichnyh", "vydacha nalichnyh") -> OperationType.CASH_WITHDRAWAL
         containsAny(s, "внесение наличных", "пополнение наличными", "cash deposit", "vnesenie nalichnyh", "popolnenie nalichnymi") -> OperationType.CASH_DEPOSIT
@@ -488,6 +492,16 @@ object TBankNotificationParser {
             )
             if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback", "keshbek"))
         }
+        // Some general bank notifications mark an incoming top-up by a leading
+        // plus sign ("+5 188.50 RUR Пополнение") and then show a separate balance.
+        // Direction must already have been established from incoming-operation text.
+        if (type == OperationType.TRANSFER_IN) {
+            val signedCredits = matches.filter { match ->
+                match.value.trimStart().firstOrNull() == '+'
+            }
+            if (signedCredits.size == 1) return amountToKopecks(signedCredits.single())
+        }
+
         // Sber SBP notifications may show the transaction amount with a sign
         // and then a separate card-balance amount. Use only the signed transaction
         // amount; for outgoing transfers the stored amount remains positive.

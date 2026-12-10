@@ -577,6 +577,36 @@ class TBankNotificationParserTest {
         assertEquals(60_000L, event.amountKopecks)
     }
 
+    @Test fun genericBankTransferToOwnAccountIsInternalNotExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод на свой счёт 1 000 RUB",
+                title = "Unknown bank",
+                key = "generic-own-transfer-ru"
+            ).copy(packageName = "ru.example.unknownbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(100_000L, event.amountKopecks)
+        assertNull(event.category)
+    }
+
+    @Test fun genericBankTransliteratedTransferToOwnAccountIsInternalNotExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Perevod na svoi schet 1 000 RUR",
+                title = "Unknown bank",
+                key = "generic-own-transfer-translit"
+            ).copy(packageName = "ru.example.unknownbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(100_000L, event.amountKopecks)
+        assertNull(event.category)
+    }
+
     @Test fun genericBankTransferAmbiguousBarePerevodIsNotAutomaticallyClassified() {
         val event = TBankNotificationParser.parse(
             input(
