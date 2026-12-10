@@ -236,6 +236,28 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(300L, items.first { it.id == editedItem.id }.effectiveAmountKopecks)
     }
 
+    @Test fun loadAllKeepsSeparateWindowsForRepeatedIdenticalSberTransfers() {
+        val payload = "➖ 2 ₽ Альфа-Банк\\n📉 30,81 ₽ ••8551"
+        val timestamps = listOf(1_795_000_000_000L, 1_795_000_006_000L, 1_795_000_007_000L)
+        val rows = timestamps.mapIndexed { index, timestamp ->
+            val store = MemoryStore()
+            NotificationReviewQueueRepository(store) { "sber-window-$index" }.enqueue(
+                sberTransfer(timestamp, "sber-window-key-$index"),
+                "ru.sberbankmobile",
+                payload
+            )
+            store.value!!.lineSequence().filter(String::isNotBlank).drop(1).single()
+        }
+        val legacyStore = MemoryStore().apply {
+            value = "THUNBUDGET_NOTIFICATION_QUEUE_V3\\n" + rows.joinToString("\\n") + "\\n"
+        }
+
+        val items = NotificationReviewQueueRepository(legacyStore).loadAll()
+
+        assertEquals(2, items.size)
+        assertEquals(setOf("sber-window-0", "sber-window-1"), items.map { it.id }.toSet())
+    }
+
     @Test fun stableIdentityPreventsDuplicateDelivery() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         val candidate = event("Покупка Магнит 100 ₽", key = "same-key")

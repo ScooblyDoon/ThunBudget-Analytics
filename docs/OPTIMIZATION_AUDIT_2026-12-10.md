@@ -119,6 +119,33 @@ The completed backtest result carries a value key containing the exact forecast 
 
 A synthetic Android instrumentation benchmark is added for 100, 500, 1,000, 2,500, and 5,000 serialized queue records. It measures load and enqueue independently and seeds the current V3 persistence format directly so fixture creation does not contaminate the measured path. It does not modify queue storage or retention behavior.
 
+**CI run #1506 baseline (before the queue optimization)**
+
+The synthetic Android 15 emulator benchmark completed successfully. Median timings:
+
+| Queue records | Load | Enqueue |
+|---:|---:|---:|
+| 100 | 13.72 ms | 16.24 ms |
+| 500 | 104.04 ms | 131.55 ms |
+| 1,000 | 374.80 ms | 408.14 ms |
+| 2,500 | 2,215.12 ms | 2,305.58 ms |
+| 5,000 | 8,724.09 ms | 8,901.93 ms |
+
+The benchmark uses synthetic T-Bank purchase entries. These are CI emulator measurements, not Pixel 8 timings. Unit reports contained 694 passing tests, with no failures or skips; the signed release artifact and signature verification also succeeded.
+
+### OPT-004B — Restrict historical Sber coalescing to eligible transfer fingerprints
+
+**Evidence**
+The previous coalescer put every queue row into a group and scanned existing groups for every candidate. Ordinary purchases and notifications from other banks could never match the Sber-only transfer predicate, but still participated in the growing scan. This produced near-quadratic work even when no Sber redeliveries were present.
+
+**Change made**
+The coalescer now separates ineligible rows from Sber transfers and creates a key containing every field used by the former equality predicate, including amount, direction, currency, category, bank reference, review reasons, counterparty, user edits, imported ledger link, and normalized source payload. It only compares records within an exact-key bucket and tracks the latest still-open 5-second group. Non-Sber rows and non-transfer events pass through unchanged. The winner rule remains the same: stronger reviewed/imported status takes precedence, with the older observation winning ties.
+
+A regression test covers two identical Sber transfers outside one another's 5-second window followed by a re-delivery inside the newer window. Existing tests for changed balances, user-edited rows, and reviewed-state preservation remain in place.
+
+**Next validation**
+Run the full CI workflow and compare the same 100-to-5,000-row queue benchmark. Any observed improvement is still an emulator result; the Pixel 8 and installed bank-notification acceptance checks remain outstanding.
+
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
 **Evidence**

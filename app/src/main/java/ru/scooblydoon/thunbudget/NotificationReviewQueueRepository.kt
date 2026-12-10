@@ -74,6 +74,26 @@ class NotificationReviewQueueRepository(
         private const val SBER_REDELIVERY_WINDOW_MILLIS = 5_000L
     }
 
+    private data class SberQueueEventKey(
+        val sourcePackage: String,
+        val operationType: String,
+        val flow: String,
+        val amountKopecks: Long,
+        val currency: String?,
+        val category: String?,
+        val bankReferenceId: String?,
+        val reviewReasons: List<String>,
+        val normalizedCounterparty: String,
+        val editedAmountKopecks: Long?,
+        val amountWasCleared: Boolean,
+        val editedFlow: String?,
+        val editedMerchant: String?,
+        val editedCategory: String?,
+        val editedDateIso: String?,
+        val importedLedgerId: String?,
+        val normalizedSourcePayload: String
+    )
+
     @Synchronized
     fun loadAll(): List<NotificationQueueItem> {
         val decoded = decode(store.read().orEmpty())
@@ -359,27 +379,75 @@ class NotificationReviewQueueRepository(
     private fun coalescePersistedSberRedeliveries(
         items: List<NotificationQueueItem>
     ): List<NotificationQueueItem> {
+        // Only Sber transfer pairs can ever satisfy isSameSberQueueEvent().
+        // Keep every other bank event out of the grouping scan entirely.
+        val untouched = mutableListOf<NotificationQueueItem>()
+        val candidates = mutableListOf<Pair<SberQueueEventKey, NotificationQueueItem>>()
+        items.forEach { item ->
+            val key = sberQueueEventKeyOrNull(item)
+            if (key == null) untouched += item else candidates += key to item
+        }
+        if (candidates.isEmpty()) return items
+
+        // Items are grouped by every field used by isSameSberQueueEvent().
+        // Within one exact-key bucket, only the newest group can still be
+        // inside the 5-second window: a later group starts only after the
+        // preceding group's window has expired. This preserves the old
+        // first-match grouping rule without scanning all historical groups.
+        candidates.sortBy { it.second.observedAtMillis }
         val groups = mutableListOf<MutableList<NotificationQueueItem>>()
-        items.sortedBy { it.observedAtMillis }.forEach { candidate ->
-            val group = groups.firstOrNull { existingGroup ->
-                val first = existingGroup.first()
-                isSameSberQueueEvent(first, candidate) &&
-                    (maxOf(existingGroup.maxOf { it.observedAtMillis }, candidate.observedAtMillis) -
-                        minOf(existingGroup.minOf { it.observedAtMillis }, candidate.observedAtMillis)) <=
-                    SBER_REDELIVERY_WINDOW_MILLIS
-            }
-            if (group == null) {
-                groups += mutableListOf(candidate)
+        val latestGroupByKey = mutableMapOf<SberQueueEventKey, MutableList<NotificationQueueItem>>()
+
+        candidates.forEach { (key, candidate) ->
+            val latestGroup = latestGroupByKey[key]
+            if (latestGroup != null &&
+                candidate.observedAtMillis - latestGroup.first().observedAtMillis <= SBER_REDELIVERY_WINDOW_MILLIS
+            ) {
+                latestGroup += candidate
             } else {
-                group += candidate
+                val newGroup = mutableListOf(candidate)
+                groups += newGroup
+                latestGroupByKey[key] = newGroup
             }
         }
-        return groups.map { group ->
+
+        val keepers = groups.map { group ->
             group.maxWithOrNull(
                 compareBy<NotificationQueueItem> { duplicateStatusPriority(it.status) }
                     .thenBy { -it.observedAtMillis }
             )!!
         }
+        return untouched + keepers
+    }
+
+    private fun sberQueueEventKeyOrNull(item: NotificationQueueItem): SberQueueEventKey? {
+        if (!SberBankNotificationSourceAdapter.supports(item.sourcePackage)) return null
+        if (item.operationType !in setOf(
+                TBankNotificationParser.OperationType.TRANSFER_IN.name,
+                TBankNotificationParser.OperationType.TRANSFER_OUT.name
+            )
+        ) return null
+        val amount = item.amountKopecks ?: return null
+
+        return SberQueueEventKey(
+            sourcePackage = item.sourcePackage,
+            operationType = item.operationType,
+            flow = item.flow,
+            amountKopecks = amount,
+            currency = item.currency,
+            category = item.category,
+            bankReferenceId = item.bankReferenceId,
+            reviewReasons = item.reviewReasons,
+            normalizedCounterparty = normalizeDuplicatePayload(item.merchant.orEmpty()),
+            editedAmountKopecks = item.editedAmountKopecks,
+            amountWasCleared = item.amountWasCleared,
+            editedFlow = item.editedFlow,
+            editedMerchant = item.editedMerchant,
+            editedCategory = item.editedCategory,
+            editedDateIso = item.editedDateIso,
+            importedLedgerId = item.importedLedgerId,
+            normalizedSourcePayload = normalizeDuplicatePayload(item.sourcePayload)
+        )
     }
 
     private fun isSameSberQueueEvent(
