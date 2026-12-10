@@ -1,0 +1,183 @@
+# ThunBudget — Optimization and Reliability Audit
+
+**Date:** 2026-12-10  
+**Verified baseline:** ThunBudget Analytics 1.3.102, versionCode 115, GitHub Actions run #1499  
+**Baseline commit:** `39b74218c0371ae1595623d04f1fcfe46d7c0a42`  
+**Working branch:** `feature/optimization-audit-2026-12-10`
+
+## Scope and evidence
+
+This is a static source audit and a plan for measurement. It is not a benchmark and does not claim that a suspected bottleneck has already caused visible lag on Pixel 8. No financial formulas, Room schema, user data, release signing settings, or UI behavior were changed for this audit.
+
+The baseline was verified against the successful Actions run #1499 on the exact commit above. The feature branch is intentionally kept separate from the stale/diverged `main` branch. Do not merge or rebase it without an explicit decision.
+
+## Confirmed architecture
+
+- Android-first, offline-first application using Kotlin and Jetpack Compose.
+- Room is the selected local financial data source after the verified startup migration.
+- Monetary amounts in Room are stored as integer kopecks (`Long`).
+- The main screen uses a single `BudgetScreenDataSnapshot` read contract.
+- Room backup/restore, Undo, and corruption recovery are implemented with integration tests.
+- Banking notifications are captured by `NotificationListenerService`, parsed locally, and queued for review separately from the actual income/expense ledger.
+- Voice text interpretation has local parser and date/amount utilities with unit coverage.
+- CSV/XLSX/OFX statement parsing, preview, duplicate classification, and Room write path are already present. They remain a secondary reconciliation/import channel, not the daily entry method.
+
+## Findings — performance and reliability
+
+### OPT-001 — Full financial snapshot is loaded on startup and foreground return
+
+**Evidence**
+- `BudgetScreenDataSource.load()` returns all expenses, income entries, categories, plans, recurring payments, flexible periods, and redistribution rows.
+- `RoomBudgetRepository.readSnapshotFromDaos()` calls `getAll()` for the financial tables.
+- `MainActivity.refreshScreenData` loads this full snapshot on initial readiness and again from the activity `ON_RESUME` observer.
+
+**Risk**
+Read and mapping cost grows with the complete transaction history. The same read model is appropriate for correctness but may become expensive as the ledger grows.
+
+**Action**
+Measure cold start, foreground return, Room query time, mapping time, memory, and UI-ready time using synthetic ledgers of 100, 1,000, 5,000, and 10,000 operations. Only then consider summary queries, incremental reads, or screen-specific projections. Preserve a single financial source of truth and exact totals.
+
+**Priority:** P1 — benchmark first; no formula changes.
+
+### OPT-002 — A Room write performs full before/after snapshots and a verified backup
+
+**Evidence**
+- `RoomBudgetRepositoryProvider.withWriteRepository` reads a full snapshot before the action and another full snapshot after it to detect changes.
+- On changed data it stores an Undo snapshot and calls `RoomAutomaticBackupWriter.save`.
+- The backup writer exports a verified Room snapshot and rotates six automatic backups.
+
+**Risk**
+A small operation edit can trigger multiple full-table reads and a full archive serialization. This is a deliberate safety design, so removing it without replacement would weaken Undo and recovery guarantees.
+
+**Action**
+Benchmark common writes (add expense, edit expense, delete expense, confirm recurring payment, category update) at several ledger sizes. Record transaction time separately from Undo snapshot time and automatic backup time. Any future optimization must retain atomicity, rollback, six-copy rotation, and the guarantee that backup failure does not falsely report a committed write as failed.
+
+**Priority:** P1 — benchmark first; safety behavior is non-negotiable.
+
+### OPT-003 — Forecast backtesting may be a repeated CPU hotspot
+
+**Evidence**
+- `BudgetForecastBacktester` evaluates up to 24 completed reporting periods.
+- For each target period it filters the training history, calls `BudgetForecastCalculator.calculate`, filters target actuals, then aggregates actuals by category.
+- The main screen contains two backtest call sites: one for redistribution inputs and one for the displayed forecast.
+- The forecast calculator filters valid expense rows and groups history by iterating expense rows and requested categories.
+
+**Risk**
+The work scales with history size, category count, and evaluated periods. Similar inputs may be evaluated independently by the redistribution and forecast paths.
+
+**Action**
+Measure each backtest call independently and compare its inputs. If results are equivalent, share a memoized result keyed by the exact history revision, categories, date, and reporting-period settings. Otherwise optimize aggregation in a pure calculation layer and keep all current outputs and boundary rules unchanged. Add regression tests before refactoring.
+
+**Priority:** P1 — measure and prove duplicate work before changing code.
+
+### OPT-004 — Notification review queue is a serialized whole-history store
+
+**Evidence**
+- `NotificationReviewQueueRepository.loadAll()` decodes the complete persisted queue, coalesces selected Sber redeliveries, and sorts the complete result.
+- `enqueue`, edit, confirm, reject, dismiss, and import-state transitions read and rewrite the serialized queue.
+- Source payload length is limited to 2,000 characters, but the inspected repository has no comparable overall item-count or age-retention limit.
+
+**Risk**
+Queue load/encode/write cost grows with all pending and resolved notification records. This can affect capture latency and settings/history screens after long use.
+
+**Action**
+Measure queue operations at 100, 500, 1,000, and 5,000 rows. Decide on a bounded resolved-history retention or a Room-backed queue/paged history. Never delete actionable pending items automatically; preserve imported/rejected audit semantics and duplicate identity. Keep notification callbacks off the main thread.
+
+**Priority:** P1 — important for notification reliability.
+
+### OPT-005 — Merchant learning refresh reads the financial history
+
+**Evidence**
+- `TBankNotificationListenerService.refreshHistoricalCategoryRulesBestEffort()` loads the main financial snapshot and derives merchant rules from expense history.
+- A 60-second in-process refresh interval limits frequency, but notification processing calls this refresh method and it may run again after the interval.
+
+**Risk**
+A notification event can indirectly trigger a complete financial snapshot read and a rebuild of merchant rules. This may add background I/O during notification bursts.
+
+**Action**
+Measure refresh duration and number of rows scanned. Prefer a ledger revision/last-updated marker or an explicit post-write refresh signal rather than re-reading the entire history on a timer, if measurements justify the change. Manual corrections must always retain precedence.
+
+**Priority:** P1 — notification pipeline.
+
+### OPT-006 — MainActivity is a large stateful Compose entry point
+
+**Evidence**
+At the baseline commit, `MainActivity.kt` is approximately 9,368 lines and contains 26 `@Composable` declarations, 50 `remember` calls, 11 `LaunchedEffect` calls, and 4 `DisposableEffect` calls.
+
+**Risk**
+A large state owner can make dependencies and recomposition boundaries hard to reason about. This is a maintainability and potential recomposition risk, not proof that all state changes currently redraw the entire screen.
+
+**Action**
+Use Compose recomposition tracing/profiling on the Pixel 8 before extracting components. Extract only well-bounded state/logic owners with explicit inputs; do not perform a full UI rewrite or change approved layout/design.
+
+**Priority:** P2 — structural cleanup only when profiling identifies a boundary.
+
+## Findings — functional gaps relevant to the next stages
+
+### BANK-001 — Notification review confirmation does not yet write to the financial ledger
+
+**Evidence**
+- `NotificationReviewQueueScreen` currently labels the action as “Пометить проверенным” and calls `repository.confirm(...)`.
+- The screen itself states that confirmation does not add an operation to the budget.
+- The queue repository has an `IMPORTED` state and `markImported(...)` transition, but this UI action is not the same as a successful expense/income Room write.
+
+**Action**
+In the banking-notification stage, implement an explicit, atomic review-to-ledger flow: edit candidate → confirm → write expense/income through the existing financial data source → mark queue item IMPORTED only after successful ledger persistence. Internal transfers, refunds, reversals, ambiguous direction, and duplicates require their own safe handling. A failed write must leave the item actionable and must never create a false IMPORTED status.
+
+**Priority:** P0 for the notification feature, before broadening automatic capture.
+
+### VOICE-001 — On-device speech recognizer availability is platform-dependent
+
+**Evidence**
+- `MainActivity` creates `SpeechRecognizer.createOnDeviceSpeechRecognizer` only on Android S (API 31) or later when the device reports on-device recognition available.
+- On lower API levels or unsupported devices, the inspected path sets the offline recognizer to null.
+- Parser tests cover spoken amounts and date expressions, but they do not prove on-device speech recognition quality on a physical Pixel 8 or compatibility across Android versions.
+
+**Action**
+During the voice stage, test the actual recognizer availability and Russian-language behavior on the primary Pixel 8. Define the offline fallback for older API levels explicitly; do not silently substitute network recognition when offline privacy is a product requirement.
+
+**Priority:** P1 for the voice stage.
+
+### BANK-002 — Bank-source support must be verified by real notification fixtures
+
+**Evidence**
+The current source adapter registry contains a dedicated T-Bank adapter, a Sber adapter, and a conservative generic adapter. No separate Alpha-specific adapter was identified in the registry. This does not prove that Alpha notifications fail; the generic adapter may support some patterns.
+
+**Action**
+Build a sanitized fixture set from real Sber, T-Bank, Alpha, and other supported bank notification templates. Verify amount, currency, direction, merchant, transaction date, duplicate key, confidence, and review reasons independently. Do not expose raw banking payloads in external telemetry.
+
+**Priority:** P1 for the notification stage.
+
+## Existing test coverage to preserve and extend
+
+- CI run #1499 passed its configured unit, Room instrumentation compile/schema, emulator integration, Release assembly, and persistent-signature verification gates.
+- `VoiceInputUtilsTest` covers spoken thousands, decimal amounts, dates, and category matching.
+- `AssistantLocalParserTest` covers representative Russian natural-language queries.
+- `NotificationReviewQueueRepositoryTest` has broad coverage for duplicate delivery, concurrent enqueue, review states, and Sber redelivery.
+- Room integration tests cover repository behavior, automatic backup rotation, restoration, and corruption recovery.
+- Bank statement parsing and Room write integration tests already exist.
+
+These checks do not replace manual Pixel 8 acceptance or real notification fixtures from the installed bank apps.
+
+## Measurement protocol before optimization
+
+Use synthetic data only; never export or send the user's real transactions to benchmarks.
+
+| Scenario | Data size | Measurements |
+|---|---:|---|
+| Cold app start | 100 / 1k / 5k / 10k expenses | first frame, financial data ready, peak memory |
+| Return to app | same | time to refreshed overview, number of Room reads |
+| Add/edit/delete expense | same | total write time, before/after snapshot time, backup time |
+| Forecast/backtest | same + 5 / 10 / 20 categories | elapsed time per call, allocations, duplicate invocations |
+| Notification queue | 100 / 500 / 1k / 5k records | load, enqueue, edit, confirm, serialization time |
+| Merchant learning | same history sizes | refresh duration, rows scanned, rule count |
+
+Primary manual device: Google Pixel 8. Automated emulator checks remain useful for regression, but are not a substitute for the physical-device measurements.
+
+## Work rules for this phase
+
+1. Preserve commit #1499 as the recovery point.
+2. Do not change financial formulas, Room schema, backup/restore semantics, signing, or approved visual design during the initial measurement cycle.
+3. Fix the smallest proven bottleneck first.
+4. Separate optimization commits from banking-notification and voice-input feature commits.
+5. Every completed optimization requires a regression test and Pixel 8 verification where the behavior is user-visible.
