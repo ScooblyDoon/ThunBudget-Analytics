@@ -101,7 +101,7 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         // "зачисление/поступление" terms. Restrict this mapping to Sber so a
         // generic app cannot turn a motivational message into a financial income.
         val hasFriendlySalaryPhrase = Regex(
-            """(?iu)(?:зарплата\\s+на\\s+твои\\s+хотелки|зарплата\\s*[,!:—-]?\\s*пусть\\s+хватит\\s+на\\s+вс[её]|твоя\\s+награда\\s+за\\s+труд)"""
+            """(?iu)(?:зарплата\s+на\s+твои\s+хотелки|зарплата\s*[,!:—-]?\s*пусть\s+хватит\s+на\s+вс[её]|твоя\s+награда\s+за\s+труд)"""
         ).containsMatchIn(raw)
         if (hasFriendlySalaryPhrase) {
             val title = listOf("Зачисление зарплаты", input.title?.trim()?.takeIf(String::isNotBlank))
