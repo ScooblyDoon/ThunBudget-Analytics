@@ -256,8 +256,12 @@ object TBankNotificationParser {
                 s,
                 "покупка", "оплата", "списание", "перевод",
                 "поступление", "поступило", "поступил", "зачисление", "зачислено", "зачислены средства",
+                "зарплата пришла", "пришла зарплата", "зарплата поступила", "зачислена зарплата",
+                "деньги прилетели от", "деньги пришли от", "вам пришли деньги", "вам поступили деньги",
                 "карта пополнена", "счет пополнен", "счёт пополнен", "пополнение", "внесение наличных",
                 "вам перевели", "входящий перевод", "получен перевод",
+                "зарплата пришла", "пришла зарплата", "зарплата поступила", "зачислена зарплата",
+                "деньги прилетели от", "деньги пришли от", "вам пришли деньги", "вам поступили деньги",
                 "oplata", "pokupka", "spisanie", "perevod", "postuplenie", "postupilo", "zachislenie", "zachisleno", "popolnenie"
             ) -> OperationType.BALANCE_NOTICE
         containsAny(
@@ -327,11 +331,11 @@ object TBankNotificationParser {
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
         // Preserve a named transfer counterparty as the operation title.
-        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR)|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
+        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR)|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
         val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
             ?.trim(' ', '.', ',', ':', '—', '-')
             ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }
-        if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление", "сбп", "perevod", "postuplenie", "zachislenie")) {
+        if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление", "прилетели", "пришли", "сбп", "perevod", "postuplenie", "zachislenie")) {
             return counterparty.take(80)
         }
 
@@ -472,7 +476,8 @@ object TBankNotificationParser {
                     "покупка", "оплата", "оплачено", "списание", "списано",
                     "purchase", "payment", "перевод", "переведено", "перевели",
                     "поступление", "поступило", "поступил", "зачисление", "зачислено",
-                    "зачислены средства", "карта пополнена", "счет пополнен", "счёт пополнен", "пополнение",
+                    "зачислены средства", "зарплата пришла", "пришла зарплата",
+                    "зарплата поступила", "зачислена зарплата", "деньги прилетели", "деньги пришли", "карта пополнена", "счет пополнен", "счёт пополнен", "пополнение",
                     "снятие наличных", "выдача наличных", "внесение наличных",
                     "перечисление", "подписка", "возврат", "возвращено", "вернули", "refund",
                     "отмена", "аннулирован", "otmena", "annulirovan",
@@ -547,7 +552,7 @@ object TBankNotificationParser {
     }
 
     private fun hasAmountButNoDirection(s: String): Boolean =
-        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "возврат")
+        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат")
 
     private fun normalize(value: String): String =
         Normalizer.normalize(value.lowercase(Locale("ru", "RU")).replace('ё', 'е'), Normalizer.Form.NFKC)
