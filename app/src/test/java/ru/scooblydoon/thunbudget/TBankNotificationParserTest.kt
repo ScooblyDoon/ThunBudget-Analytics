@@ -660,6 +660,47 @@ class TBankNotificationParserTest {
         assertEquals(50_000L, event.amountKopecks)
     }
 
+    @Test fun genericBankSberFriendlySalaryCreditIsRecognizedAndBalanceIsIgnored() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Радость! Зарплата пришла 85 000,00 ₽. Остаток 92 000,00 ₽",
+                title = "СберБанк",
+                key = "sber-friendly-salary"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(8_500_000L, event.amountKopecks)
+    }
+
+    @Test fun genericBankSberFriendlyIncomingFromPersonPreservesCounterpartyAndIgnoresBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Деньги прилетели от Иван Петров 3 500 ₽. Доступно 12 000 ₽",
+                title = "СберБанк",
+                key = "sber-friendly-incoming-person"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(350_000L, event.amountKopecks)
+        assertEquals("Иван Петров", event.merchant)
+    }
+
+    @Test fun genericBankSberFriendlyAmbiguousTransferWordingDoesNotGuessDirection() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input(
+                    "Перевели деньги со скоростью света 3 500 ₽",
+                    title = "СберБанк",
+                    key = "sber-friendly-ambiguous-transfer"
+                ).copy(packageName = "ru.sberbankmobile")
+            )
+        )
+    }
+
     @Test fun genericBankReversalRemainsReviewInsteadOfIncomeOrExpense() {
         val event = TBankNotificationParser.parse(
             input(
