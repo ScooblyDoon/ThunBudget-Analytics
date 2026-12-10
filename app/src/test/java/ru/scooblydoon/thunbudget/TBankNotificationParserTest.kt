@@ -835,6 +835,20 @@ class TBankNotificationParserTest {
         assertEquals(400L, event.amountKopecks)
     }
 
+    @Test fun genericOzonSbpOwnAccountTopUpIsInternalNotIncome() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Пополнение со своего счёта через СБП на 1 000 ₽ из Тинькофф Банк. Баланс 57 701 ₽",
+                title = "Банк Ozon",
+                key = "ozon-sbp-own-account-topup"
+            ).copy(packageName = "ru.ozon.finance")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(100_000L, event.amountKopecks)
+    }
+
     @Test fun genericOzonSbpTopUpWithCounterpartyIsIncoming() {
         val event = TBankNotificationParser.parse(
             input(
