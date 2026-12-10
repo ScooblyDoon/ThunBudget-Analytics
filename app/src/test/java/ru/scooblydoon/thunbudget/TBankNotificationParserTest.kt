@@ -764,6 +764,105 @@ class TBankNotificationParserTest {
         )
     }
 
+    @Test fun genericVtbAmountFirstPaymentWithBalanceUsesTransactionAmount() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Oplata 180.00 RUB Karta *1183 FRESH KAFE Balans 128.49 RUB",
+                title = "ВТБ",
+                key = "vtb-amount-first-payment"
+            ).copy(packageName = "ru.vtb24.mobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(18_000L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
+    @Test fun genericGazpromCompactCyrillicRubleSuffixAndOneDecimalAreParsed() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Оплата 1 329,9р GAZPROMNEFT AZS 001 Доступно 10 383,51р",
+                title = "Газпромбанк",
+                key = "gazprom-compact-ruble"
+            ).copy(packageName = "ru.gazprombank.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(132_990L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
+    @Test fun genericGazpromRefundWithCompactRubleSuffixRemainsReview() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "*1119 Возврат 1 757р OZON NON3DS Доступно 121 856,64р",
+                title = "Газпромбанк",
+                key = "gazprom-refund-compact-ruble"
+            ).copy(packageName = "ru.gazprombank.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.REFUND, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertEquals(175_700L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
+    @Test fun genericGazpromPreAuthorizationIsNotImportedAsPurchase() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input(
+                    "*0372 Предавторизация ok 1329.9р GAZPROMNEFT AZS 001 Доступно 10383.51р",
+                    title = "Газпромбанк",
+                    key = "gazprom-preauthorization"
+                ).copy(packageName = "ru.gazprombank.android")
+            )
+        )
+    }
+
+    @Test fun genericMtsIncomingCreditIgnoresAvailableBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Зачисление 4,00 RUB MTSB pr. Andropova Остаток: 180,25 RUB; *1607",
+                title = "МТС Банк",
+                key = "mts-incoming-credit"
+            ).copy(packageName = "ru.mtsbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(400L, event.amountKopecks)
+    }
+
+    @Test fun genericOzonSbpTopUpWithCounterpartyIsIncoming() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Пополнение через СБП. 730 RUB. Михаил Юрьевич Х.",
+                title = "Банк Ozon",
+                key = "ozon-sbp-topup"
+            ).copy(packageName = "ru.ozon.finance")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(73_000L, event.amountKopecks)
+    }
+
+    @Test fun alfaIncomingSbpFromOwnAccountIsInternalNotIncome() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Поступление на счёт 408*24710 суммы 1 000.00 RUR из Sberbank of Russia со своего счёта через СБП; 07.08.2022 10:53:10",
+                title = "Альфа-Банк",
+                key = "alfa-sbp-own-account-incoming"
+            ).copy(packageName = "ru.alfabank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(100_000L, event.amountKopecks)
+    }
+
     @Test fun genericBankReversalRemainsReviewInsteadOfIncomeOrExpense() {
         val event = TBankNotificationParser.parse(
             input(
