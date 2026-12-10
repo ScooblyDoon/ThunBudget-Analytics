@@ -689,14 +689,29 @@ class TBankNotificationParserTest {
         assertEquals("Иван Петров", event.merchant)
     }
 
-    @Test fun genericBankSberFriendlyAmbiguousTransferWordingDoesNotGuessDirection() {
+    @Test fun sberFriendlyOutgoingTransferPhraseIsExpenseAndBalanceIsIgnored() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевели деньги со скоростью света 3 500 ₽. Остаток 12 000 ₽",
+                title = "СберБанк",
+                key = "sber-friendly-outgoing-transfer"
+            ).copy(packageName = "ru.sberbankmobile")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(350_000L, event.amountKopecks)
+        assertEquals("Другое", event.category)
+    }
+
+    @Test fun genericBankFriendlyTransferPhraseDoesNotGuessDirection() {
         assertNull(
             TBankNotificationParser.parse(
                 input(
                     "Перевели деньги со скоростью света 3 500 ₽",
-                    title = "СберБанк",
-                    key = "sber-friendly-ambiguous-transfer"
-                ).copy(packageName = "ru.sberbankmobile")
+                    title = "Unknown bank",
+                    key = "generic-friendly-ambiguous-transfer"
+                ).copy(packageName = "ru.example.unknownbank")
             )
         )
     }
