@@ -83,6 +83,20 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
             .filter { it.isNotBlank() }
             .joinToString("\n")
             .let(::normalizeBankNotificationWhitespace)
+
+        // Sber's published friendly notification style includes the exact phrase
+        // "Перевели деньги со скоростью света" for a completed outgoing transfer.
+        // Keep this interpretation source-specific; do not generalize it to other apps.
+        val hasFriendlyOutgoingTransferPhrase = Regex(
+            """(?iu)\\bперевели\\s+деньги\\s+со\\s+скоростью\\s+света\\b"""
+        ).containsMatchIn(raw)
+        if (hasFriendlyOutgoingTransferPhrase) {
+            val title = listOf("Исходящий перевод", input.title?.trim()?.takeIf(String::isNotBlank))
+                .filterNotNull()
+                .joinToString("\n")
+            return input.copy(title = title)
+        }
+
         val hasSignedNegativeAmount = Regex(
             """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
