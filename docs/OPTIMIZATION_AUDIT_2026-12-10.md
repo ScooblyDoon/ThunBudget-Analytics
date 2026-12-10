@@ -145,6 +145,18 @@ The benchmark uses synthetic T-Bank purchase entries. These are CI emulator meas
 
 Compared with the #1506 pre-optimization baseline, 5,000-row load time is 98.0% lower and enqueue time is 95.4% lower. This measures the synthetic T-Bank purchase workload only; it is not a physical-device result.
 
+**CI run #1509 after the Sber enqueue fast-path change** completed successfully. The queue benchmark medians were:
+
+| Queue records | Load | Enqueue |
+|---:|---:|---:|
+| 100 | 8.43 ms | 10.90 ms |
+| 500 | 18.20 ms | 38.15 ms |
+| 1,000 | 33.73 ms | 70.57 ms |
+| 2,500 | 72.17 ms | 155.96 ms |
+| 5,000 | 126.28 ms | 294.90 ms |
+
+At 5,000 synthetic rows, queue load is about 69 times faster and enqueue about 30 times faster than the #1506 pre-optimization baseline. These are AOSP Android 15 emulator figures, not Pixel 8 timings. Run #1509 passed 695 unit tests and 70 Android instrumentation tests; signed Release APK assembly and signature verification passed.
+
 ### OPT-004B — Restrict historical Sber coalescing to eligible transfer fingerprints
 
 **Evidence**
@@ -161,6 +173,29 @@ The enqueue path now avoids scanning the full queue for Sber-only semantic dupli
 
 **Next validation**
 Run the full CI workflow, verify the existing Sber duplicate/review/edit tests, and compare the same 100-to-5,000-row queue benchmark. Any observed improvement is still an emulator result; the Pixel 8 and installed bank-notification acceptance checks remain outstanding.
+
+### BANK-003 — Universal Russian bank notification parsing
+
+**Architecture finding**
+The notification listener is already source-agnostic in its default mode. \`BankNotificationSourceSettingsStore\` defaults to \`ALL_APPLICATIONS\`; all nonblank package names resolve to \`GenericBankNotificationSourceAdapter\` unless an exact T-Bank or Sber adapter applies. The selected-app allowlist is opt-in. The main coverage gap is semantic: the shared classifier and amount/merchant parsers understood a narrower set of words and message layouts than appear in community-maintained bank message formats.
+
+**External corpus review**
+The public \`zenmoney/sms-formats\` repository describes a community-maintained collection of bank SMS senders and regex formats, with example messages and CI validation of regex groups and examples. A tree review found 270 Russian bank/family directories, including historic or inactive entities, and 1,093 SMS format files across a sample of 20 major banks. This is an SMS corpus, not a catalog of Android push layouts and not proof that any given bank exposes those strings through \`NotificationListenerService\`. Its root has no explicit license file in the inspected tree, so this project does not copy its regexes or raw examples. It is used only to identify general format families for independently authored, synthetic tests.
+
+Common variations observed across the sample include Romanized Russian operation terms, \`RUR\` as a currency spelling, amount-first lines, merchant-before-operation clauses, and separate available-balance/date fields.
+
+**Change made**
+The generic parser now recognizes common Russian and Romanized terms for purchases/debits, incoming top-ups, explicit outgoing transfers, cash withdrawals/deposits, refunds and reversals. It accepts \`RUR\` as a spelling of RUB, handles a plus-signed amount only after an incoming operation has already been classified, and adds conservative extraction for amount-first and delimited merchant layouts. Bank counterparty cues and diagnostic-source markers were broadened for additional Russian institutions. No per-bank package allowlist was introduced.
+
+**Safety boundaries**
+- A bare amount or ambiguous generic word such as \`Perevod\` is not enough to create an income or expense.
+- Refunds and reversals remain \`REVIEW\`; internal transfers remain separate from income/expense.
+- Amounts in non-RUB currencies are not converted or treated as RUB.
+- Current transaction date still prefers Android \`Notification.when\` and falls back to notification post time; a date embedded in arbitrary bank text is not yet a universal source of transaction time.
+- Android can redact OTP/authentication content from notification listeners, and an app may expose only shortened/custom notification text. No parser can recover text Android or the bank app does not expose.
+
+**Next validation**
+Run full CI with the added generic-bank fixtures. CI validates synthetic parser behavior only. Physical notification availability and actual layouts still require final Pixel 8 acceptance, which remains scheduled after the other Stage 1 work (including voice input).
 
 ### OPT-004 — Notification review queue is a serialized whole-history store
 

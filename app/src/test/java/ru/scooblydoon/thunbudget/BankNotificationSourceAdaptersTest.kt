@@ -285,6 +285,17 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun counterpartyCueRecognizesAdditionalRussianBankBrandsWithoutChangingGenericRouting() {
+        listOf("Уралсиб", "Московский Кредитный Банк", "Модульбанк", "Точка", "Банк ДОМ.РФ", "Синара").forEach {
+            assertTrue(containsKnownBankCounterpartyCue(it))
+        }
+        assertSame(
+            GenericBankNotificationSourceAdapter,
+            BankNotificationSourceAdapterRegistry.resolve("ru.example.anybank")
+        )
+    }
+
+    @Test
     fun blankPackageDoesNotResolveToAnAdapter() {
         assertTrue(BankNotificationSourceAdapterRegistry.resolve(" ") == null)
     }

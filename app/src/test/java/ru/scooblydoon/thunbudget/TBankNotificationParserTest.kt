@@ -473,6 +473,143 @@ class TBankNotificationParserTest {
         assertEquals("Покупки", event.category)
     }
 
+    @Test fun genericBankParserRecognizesRurAndAmountBeforeMerchant() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Karta *2190: Oplata 141 RUB; UBER BV; data: 08/07/2016 15:38; dostupno 423211.56 RUB",
+                title = "VTB",
+                key = "generic-vtb-amount-first"
+            ).copy(packageName = "ru.vtb.mobilebanking")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(14_100L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+        assertEquals("UBER BV", event.merchant)
+    }
+
+    @Test fun genericBankParserRecognizesTransliteratedAlfaDebitWithoutTreatingBankNameAsMerchant() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Dobry den. S Vashego scheta 40817******9145 spisano 3000000.00 rub. Alfa-Bank",
+                title = "Alfa-Bank",
+                key = "generic-alfa-translit"
+            ).copy(packageName = "ru.alfabank.mobile.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(300_000_000L, event.amountKopecks)
+        assertEquals(null, event.merchant)
+    }
+
+    @Test fun genericBankParserRecognizesOzonSignedTopUpInRur() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "+5 188.50 RUR Popolnenie. Ostatok 6 244.50 RUR. Card *1593",
+                title = "Ozon Bank",
+                key = "generic-ozon-topup"
+            ).copy(packageName = "ru.ozon.fintech")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(518_850L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
+    @Test fun genericBankParserRecognizesYandexIncomingTransferAndIgnoresAvailableBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Пополнение на 25000.00 RUB. 26.08.2023 07:56. Доступно 25000.00 RUB. Входящий перевод",
+                title = "Yandex Bank",
+                key = "generic-yandex-in"
+            ).copy(packageName = "ru.yandex.bank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(2_500_000L, event.amountKopecks)
+    }
+
+    @Test fun genericBankParserRecognizesGazpromMerchantBeforeOperationClause() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Telecard; Card7895; 06.04.13 14:43:54; MCDONALDS 24443; Oplata; 277 RUR; dostupno: 212069.96 RUR",
+                title = "Gazprombank",
+                key = "generic-gazprom-purchase"
+            ).copy(packageName = "ru.gazprombank.android.mobilebank.app")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(27_700L, event.amountKopecks)
+        assertEquals("MCDONALDS 24443", event.merchant)
+    }
+
+    @Test fun genericBankParserRecognizesMtsAmountFirstDebit() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Оплата 510,60 RUB OOO U DOMA Остаток: 9 668,48 RUB; *0924",
+                title = "МТС Банк",
+                key = "generic-mts-purchase"
+            ).copy(packageName = "ru.mts.money")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(51_060L, event.amountKopecks)
+        assertEquals("OOO U DOMA", event.merchant)
+    }
+
+    @Test fun genericBankParserRecognizesPsBTransliteratedPayment() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Oplata Avtoplatezha 9051234567, so scheta 526280..3115 na summu 600 RUR 06.12.18 12:23:42",
+                title = "PSB",
+                key = "generic-psb-payment"
+            ).copy(packageName = "logo.com.mbanking")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(60_000L, event.amountKopecks)
+    }
+
+    @Test fun genericBankTransferAmbiguousBarePerevodIsNotAutomaticallyClassified() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Perevod 500 RUB",
+                title = "Unknown bank",
+                key = "generic-ambiguous-perevod"
+            ).copy(packageName = "ru.example.unknownbank")
+        )
+        assertNull(event)
+    }
+
+    @Test fun genericBankReversalRemainsReviewInsteadOfIncomeOrExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Otmena operatsii: 500 RUB. Pokupka canceled",
+                title = "Unknown bank",
+                key = "generic-reversal"
+            ).copy(packageName = "ru.example.unknownbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.REVERSAL, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+    }
+
+    @Test fun genericBankBareSignedAmountIsNotAutomaticallyIncome() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input("+ 500 RUR", title = "Unknown bank", key = "generic-bare-plus")
+                    .copy(packageName = "ru.example.unknownbank")
+            )
+        )
+    }
+
     @Test fun eventTimestampPrefersNotificationWhenAndFallsBackToPostTime() {
         val notificationWhen = java.time.Instant.parse("2026-12-03T00:30:00Z").toEpochMilli()
         val postTime = java.time.Instant.parse("2026-12-03T00:31:00Z").toEpochMilli()

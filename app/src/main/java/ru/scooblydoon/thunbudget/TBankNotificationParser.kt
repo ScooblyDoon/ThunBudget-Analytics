@@ -138,7 +138,7 @@ object TBankNotificationParser {
         // Vendor adapters decide how much evidence is required before a callback
         // can enter the review queue. The generic fallback is intentionally strict.
         if (!adapter.accepts(type, amount)) return null
-        val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB)""").containsMatchIn(raw)) "RUB" else null
+        val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB|RUR)""").containsMatchIn(raw)) "RUB" else null
         val extractedMerchant = extractMerchant(raw, normalized, source.title)
         val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, merchantCatalog)
         val merchant = catalogMatch?.canonicalName ?: extractedMerchant
@@ -194,7 +194,7 @@ object TBankNotificationParser {
     }
 
     private val signedSberMerchantLinePattern = Regex(
-        """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
+        """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
     )
 
     /**
@@ -235,57 +235,59 @@ object TBankNotificationParser {
     }
 
     private fun classify(s: String): OperationType = when {
-        containsAny(s, "кэшбэк", "кешбэк", "cashback", "начислен бонус", "бонусы за покуп") &&
-            !containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment") -> OperationType.CASHBACK
-        containsAny(s, "возврат", "возвращено", "вернули", "refund") -> OperationType.REFUND
-        containsAny(s, "отмен", "аннулирован", "операция отклонена", "реверс", "reversal") -> OperationType.REVERSAL
-        containsAny(s, "между своими счетами", "перевод между своими", "перевод себе", "с собственного счета на свой") -> OperationType.OWN_ACCOUNT_TRANSFER
-        containsAny(s, "снятие наличных", "выдача наличных", "cash withdrawal") -> OperationType.CASH_WITHDRAWAL
-        containsAny(s, "внесение наличных", "пополнение наличными", "cash deposit") -> OperationType.CASH_DEPOSIT
-        containsAny(s, "подписка", "subscription", "ежемесячное списание") -> OperationType.SUBSCRIPTION
-        containsAny(s, "баланс", "остаток", "доступно на счете", "доступно на карте") &&
+        containsAny(s, "кэшбэк", "кешбэк", "cashback", "начислен бонус", "бонусы за покуп", "keshbek", "cash back") &&
+            !containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment", "oplata", "pokupka") -> OperationType.CASHBACK
+        containsAny(s, "возврат", "возвращено", "вернули", "refund", "vozvrat", "vozvrashcheno", "vernuli") -> OperationType.REFUND
+        containsAny(s, "отмен", "аннулирован", "операция отклонена", "реверс", "reversal", "otmena", "annulirovan", "operatsiya otklonena") -> OperationType.REVERSAL
+        containsAny(
+            s,
+            "между своими счетами", "перевод между своими", "перевод себе", "с собственного счета на свой",
+            "mezhdu svoimi schetami", "perevod mezhdu svoimi", "perevod sebe", "so sobstvennogo scheta na svoi"
+        ) -> OperationType.OWN_ACCOUNT_TRANSFER
+        containsAny(s, "снятие наличных", "выдача наличных", "cash withdrawal", "snyatie nalichnyh", "vydacha nalichnyh") -> OperationType.CASH_WITHDRAWAL
+        containsAny(s, "внесение наличных", "пополнение наличными", "cash deposit", "vnesenie nalichnyh", "popolnenie nalichnymi") -> OperationType.CASH_DEPOSIT
+        containsAny(s, "подписка", "subscription", "ежемесячное списание", "podpiska", "ezhemesyachnoe spisanie") -> OperationType.SUBSCRIPTION
+        containsAny(s, "баланс", "остаток", "доступно на счете", "доступно на карте", "ostatok", "dostupno", "balans") &&
             !containsAny(
                 s,
                 "покупка", "оплата", "списание", "перевод",
                 "поступление", "зачисление", "пополнение", "внесение наличных",
-                "вам перевели", "входящий перевод", "получен перевод"
+                "вам перевели", "входящий перевод", "получен перевод",
+                "oplata", "pokupka", "spisanie", "perevod", "postuplenie", "zachislenie", "popolnenie"
             ) -> OperationType.BALANCE_NOTICE
         containsAny(
             s,
             "поступление", "зачисление", "пополнение на", "пополнение счета",
             "пополнение счёта", "пополнение карты", "зачисление на карту",
             "зачисление карты", "зачисление средств", "пополнена карта",
-            "вам перевели", "перевод от", "входящий перевод", "получен перевод"
+            "вам перевели", "перевод от", "входящий перевод", "получен перевод",
+            "postuplenie", "postupleniye", "zachislenie", "zachisleno", "popolnenie",
+            "popolneniye", "vam pereveli", "perevod ot", "vkhodyashchiy perevod", "poluchen perevod"
         ) -> OperationType.TRANSFER_IN
-        // Sber notifications can indicate SBP direction by the sign alone:
-        // "+" means incoming funds and "-" / "−" means an outgoing transfer.
-        containsAny(s, "сбп", "система быстрых платежей") &&
-            Regex("""(?iu)(?:^|[\s:])[-−]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)""")
+        // Signed SBP amounts are directional only when the notification explicitly identifies SBP.
+        containsAny(s, "сбп", "система быстрых платежей", "sbp") &&
+            Regex("""(?iu)(?:^|[\s:])[-−]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)""")
                 .containsMatchIn(s) -> OperationType.TRANSFER_OUT
-        containsAny(s, "сбп", "система быстрых платежей") &&
-            Regex("""(?iu)(?:^|[\s:])\+\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)""")
+        containsAny(s, "сбп", "система быстрых платежей", "sbp") &&
+            Regex("""(?iu)(?:^|[\s:])\+\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)""")
                 .containsMatchIn(s) -> OperationType.TRANSFER_IN
-        // The bank can put the direction in the expanded title and the amount on a separate line.
-        // Explicit incoming phrases are handled above; this rule must not infer direction from a bare amount.
-        containsAny(s, "исходящий перевод", "перевод исходящий") -> OperationType.TRANSFER_OUT
-        // Sber card-to-card transfers often identify the outgoing direction
-        // by the source card ("перевод с карты") without "получатель" or "отправлен".
+        containsAny(s, "исходящий перевод", "перевод исходящий", "iskhodyashchiy perevod", "perevod iskhodyashchiy", "otpravlen perevod") -> OperationType.TRANSFER_OUT
         containsAny(
             s,
-            "перевод с карты",
-            "перевод с банковской карты",
-            "перевод со счета",
-            "перевод со счёта",
-            "перевели с карты",
-            "с карты переведено",
-            "вы перевели"
+            "перевод с карты", "перевод с банковской карты", "перевод со счета", "перевод со счёта",
+            "перевели с карты", "с карты переведено", "вы перевели",
+            "perevod s karty", "perevod so scheta", "s karty perevedeno", "vy pereveli",
+            "perevod na kartu", "perevod na schet"
         ) -> OperationType.TRANSFER_OUT
-        containsAny(s, "перевод", "перевели", "перечисление") &&
-            containsAny(s, "кому:", "получатель", "перевод на", "отправлен", "списано") -> OperationType.TRANSFER_OUT
-        containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment") -> OperationType.PURCHASE
+        containsAny(s, "перевод", "перевели", "перечисление", "perevod", "pereveli", "perechislenie") &&
+            containsAny(s, "кому:", "получатель", "перевод на", "отправлен", "списано", "poluchatel", "komu", "otpravlen", "spisano") -> OperationType.TRANSFER_OUT
+        containsAny(
+            s,
+            "покупка", "оплата", "оплачено", "списание", "списано", "платеж", "платёж", "purchase", "payment",
+            "pokupka", "oplata", "spisanie", "spisano", "platezh"
+        ) -> OperationType.PURCHASE
         else -> OperationType.UNKNOWN
     }
-
     private fun resolveExpenseCategory(
         merchant: String?,
         normalized: String,
@@ -319,11 +321,11 @@ object TBankNotificationParser {
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
         // Preserve a named transfer counterparty as the operation title.
-        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4}|баланс|остаток)|$)""")
+        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR)|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
         val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
             ?.trim(' ', '.', ',', ':', '—', '-')
             ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }
-        if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление", "сбп")) {
+        if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление", "сбп", "perevod", "postuplenie", "zachislenie")) {
             return counterparty.take(80)
         }
 
@@ -331,7 +333,7 @@ object TBankNotificationParser {
         // the signed amount: "− 3 ₽ Альфа-Банк". Preserve that bank name
         // as the visible counterparty instead of leaving a generic transfer title.
         val signedBankCounterparty = Regex(
-            """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
+            """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
         ).find(raw)?.groupValues?.getOrNull(1)?.trim()
         if (
             signedBankCounterparty != null &&
@@ -340,13 +342,33 @@ object TBankNotificationParser {
         ) {
             return signedBankCounterparty.take(80)
         }
-        if (containsAny(normalized, "входящий перевод", "исходящий перевод", "поступление", "зачисление", "пополнение на")) {
+        if (containsAny(normalized, "входящий перевод", "исходящий перевод", "поступление", "зачисление", "пополнение на", "vkhodyashchiy perevod", "iskhodyashchiy perevod", "postuplenie", "zachislenie", "popolnenie")) {
             return null
         }
+        // Common card/SMS templates put the amount before the merchant:
+        // "Oplata 141 RUB; UBER BV; data: ...; dostupno ...".
+        // Stop at separators and informational fields to avoid capturing balances.
+        val amountFirstMerchant = Regex(
+            """(?iu)(?:покупка|оплата|оплачено|списание|списано|плат[её]ж|purchase|payment|pokupka|oplata|spisanie|spisano|platezh)\s*[:—-]?\s*[-+]?\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)\s*[;,:|—-]?\s*([^\r\n;|]{2,64}?)(?=\s*(?:[;|]|\b(?:дата|data|date|доступно|dostupno|остаток|ostatok|баланс|balans|комиссия|komissiya|лимит|limit)\b)|$)"""
+        ).find(raw)?.groupValues?.getOrNull(1)?.trim()
+            ?.let(::usableMerchantCandidate)
+        if (amountFirstMerchant != null) return amountFirstMerchant.take(80)
+
+        // Corporate/card alerts may put the merchant before a separate operation token.
+        val delimitedParts = raw.split(Regex("""[;|]"""))
+            .map { it.trim().trim('.', ',', ':') }
+            .filter(String::isNotBlank)
+        val operationPartIndex = delimitedParts.indexOfFirst { part ->
+            containsAny(part, "оплата", "покупка", "списание", "платеж", "oplata", "pokupka", "spisanie", "platezh", "payment", "purchase")
+        }
+        val merchantBeforeOperation = delimitedParts.getOrNull(operationPartIndex - 1)
+            ?.let(::usableMerchantCandidate)
+        if (merchantBeforeOperation != null) return merchantBeforeOperation.take(80)
+
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
         val candidates = lines.flatMap { line ->
             listOf(
-                Regex("""(?i)(?:покупка|оплата|оплачено|перевод на|перевод от|списание)\s*[:—-]?\s*(.+?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб)|карта\s*\*|\*\d{4})|$)""").find(line)?.groupValues?.get(1),
+                Regex("""(?iu)(?:покупка|оплата|оплачено|перевод на|перевод от|списание|плат[её]ж|pokupka|oplata|perevod na|perevod ot|spisanie|platezh)\s*[:—-]?\s*(.+?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR)|карта\s*\*|\*\d{4})|$)""").find(line)?.groupValues?.get(1),
                 Regex("""(?i)(?:в|у)\s+([A-Za-zА-Яа-яЁё0-9 .&'-]{3,40})\s*$""").find(line)?.groupValues?.get(1)
             )
         }.filterNotNull().mapNotNull(::usableMerchantCandidate)
@@ -383,22 +405,29 @@ object TBankNotificationParser {
         // Strip a grammatical preposition, but never turn a bare amount clause
         // ("на 48 ₽") into a merchant name.
         val candidate = rawCandidate.replace(
-            Regex("""(?iu)^(?:на|в|у|по|за|с|со|от|до|к|из|для|при|через)\s+"""),
+            Regex("""(?iu)^(?:на|в|у|по|за|с|со|от|до|к|из|для|при|через|na|v|u|po|za|s|so|ot|do|k|iz|dlya|pri|cherez)\s+"""),
             ""
         ).trim()
         if (candidate.length < 2) return null
         if (
-            Regex("""(?iu)\d[\d\s.,]*\s*(?:₽|руб(?:\.|лей|ля)?|RUB)|\bкарта\s*\*""")
+            Regex("""(?iu)\d[\d\s.,]*\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)|\bкарта\s*\*""")
                 .containsMatchIn(candidate)
         ) return null
 
+        if (Regex("""(?iu)^(?:доступно|остаток|баланс|дата|комиссия|dostupno|ostatok|balans|data|date|komissiya)\b""").containsMatchIn(candidate)) return null
         val normalizedCandidate = normalize(candidate)
             .replace(Regex("""[\s-]+"""), "")
         val genericWords = setOf(
             "на", "в", "у", "по", "за", "с", "со", "от", "до", "к", "из",
             "для", "при", "через", "покупка", "оплата", "оплачено", "списание",
             "платеж", "перевод", "операция", "тбанк", "тинькофф", "альфабанк",
-            "сбербанк", "втб", "банк"
+            "сбербанк", "втб", "банк", "card", "karta", "ostatok", "balans", "dostupno",
+            "date", "data", "summa", "rur", "rub", "telecard",
+            "alfa bank", "alfa-bank", "alfabank", "sber bank", "sberbank", "t bank", "t-bank", "tinkoff",
+            "gazprombank", "gazprom bank", "raiffeisen", "uralsib", "psb", "promsvyazbank",
+            "sovcombank", "mts bank", "pochta bank", "rosselkhozbank", "rshb", "mkb",
+            "tochka", "modulbank", "delobank", "yandex bank", "sinara", "dom rf",
+            "russian standard", "otp bank", "unicredit", "zenit", "avangard", "bks bank"
         )
         if (normalizedCandidate in genericWords) return null
         if (candidate.matches(Regex("""(?iu)(\d[\d\s.,]*\s*(?:₽|руб.*)|карта.*)"""))) return null
@@ -416,7 +445,7 @@ object TBankNotificationParser {
         signedSberMerchantPurchase: Boolean = false
     ): Long? {
         val amountPattern =
-            """(?<![\p{L}\d])(?:\+|[-−–—])?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
+            """(?<![\p{L}\d])(?:\+|[-−–—])?\s*(\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR)"""
         val matches = Regex(amountPattern, RegexOption.IGNORE_CASE).findAll(raw).toList()
         if (matches.isEmpty()) return null
 
@@ -436,25 +465,29 @@ object TBankNotificationParser {
                 listOf(
                     "покупка", "оплата", "оплачено", "списание", "списано",
                     "purchase", "payment", "перевод", "переведено", "перевели",
-                    "поступление", "зачисление",
-                    "пополнение", "снятие наличных", "выдача наличных",
-                    "внесение наличных", "перечисление", "подписка",
-                    "возврат", "возвращено", "вернули", "refund"
+                    "поступление", "зачисление", "пополнение",
+                    "снятие наличных", "выдача наличных", "внесение наличных",
+                    "перечисление", "подписка", "возврат", "возвращено", "вернули", "refund",
+                    "отмена", "аннулирован", "otmena", "annulirovan",
+                    "pokupka", "oplata", "spisanie", "spisano", "platezh",
+                    "perevod", "perevedeno", "pereveli", "postuplenie", "zachislenie", "zachisleno",
+                    "popolnenie", "snyatie nalichnyh", "vydacha nalichnyh", "vnesenie nalichnyh",
+                    "perechislenie", "podpiska", "vozvrat", "vozvrashcheno", "vernuli"
                 )
             )
-            if (type == OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback"))
+            if (type == OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback", "keshbek"))
         }
         val informationalLabels = buildList {
             addAll(
                 listOf(
                     "баланс", "остаток", "доступно на счете",
                     "доступно на карте", "комиссия", "комисс",
-                    "лимит", "задолженность"
+                    "лимит", "задолженность",
+                    "balans", "ostatok", "dostupno", "komissiya", "komiss", "limit", "zadolzhennost"
                 )
             )
-            if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback"))
+            if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback", "keshbek"))
         }
-
         // Sber SBP notifications may show the transaction amount with a sign
         // and then a separate card-balance amount. Use only the signed transaction
         // amount; for outgoing transfers the stored amount remains positive.
