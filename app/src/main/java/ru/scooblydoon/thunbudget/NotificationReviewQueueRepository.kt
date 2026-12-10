@@ -72,6 +72,11 @@ class NotificationReviewQueueRepository(
         private const val FIELD_COUNT = 24
         private const val MAX_SOURCE_PAYLOAD_CHARS = 2_000
         private const val SBER_REDELIVERY_WINDOW_MILLIS = 5_000L
+
+        private val SBER_TRANSFER_OPERATION_TYPES = setOf(
+            TBankNotificationParser.OperationType.TRANSFER_IN.name,
+            TBankNotificationParser.OperationType.TRANSFER_OUT.name
+        )
     }
 
     private data class SberQueueEventKey(
@@ -142,13 +147,21 @@ class NotificationReviewQueueRepository(
         // re-deliveries: same package, operation, direction, amount, counterparty,
         // full redacted payload and a very short event-time window. Payload equality
         // also keeps two real payments apart when the displayed balance changes.
-        val semanticMatches = current.filter { existing ->
-            isSameSberTransferRedelivery(
-                existing = existing,
-                event = event,
-                sourcePackage = sourcePackage,
-                sourcePayload = sourcePayload
-            )
+        val semanticMatches = if (
+            SberBankNotificationSourceAdapter.supports(sourcePackage) &&
+            event.operationType.name in SBER_TRANSFER_OPERATION_TYPES &&
+            event.amountKopecks != null
+        ) {
+            current.filter { existing ->
+                isSameSberTransferRedelivery(
+                    existing = existing,
+                    event = event,
+                    sourcePackage = sourcePackage,
+                    sourcePayload = sourcePayload
+                )
+            }
+        } else {
+            emptyList()
         }
         if (semanticMatches.isNotEmpty()) {
             val keeper = semanticMatches.maxWithOrNull(
@@ -422,10 +435,7 @@ class NotificationReviewQueueRepository(
 
     private fun sberQueueEventKeyOrNull(item: NotificationQueueItem): SberQueueEventKey? {
         if (!SberBankNotificationSourceAdapter.supports(item.sourcePackage)) return null
-        if (item.operationType !in setOf(
-                TBankNotificationParser.OperationType.TRANSFER_IN.name,
-                TBankNotificationParser.OperationType.TRANSFER_OUT.name
-            )
+        if (item.operationType !in SBER_TRANSFER_OPERATION_TYPES
         ) return null
         val amount = item.amountKopecks ?: return null
 
@@ -456,10 +466,7 @@ class NotificationReviewQueueRepository(
     ): Boolean {
         if (!SberBankNotificationSourceAdapter.supports(first.sourcePackage)) return false
         if (first.sourcePackage != second.sourcePackage) return false
-        if (first.operationType !in setOf(
-                TBankNotificationParser.OperationType.TRANSFER_IN.name,
-                TBankNotificationParser.OperationType.TRANSFER_OUT.name
-            )
+        if (first.operationType !in SBER_TRANSFER_OPERATION_TYPES
         ) return false
         if (first.operationType != second.operationType || first.flow != second.flow) return false
         if (first.amountKopecks == null || first.amountKopecks != second.amountKopecks) return false
@@ -497,10 +504,7 @@ class NotificationReviewQueueRepository(
     ): Boolean {
         if (!SberBankNotificationSourceAdapter.supports(sourcePackage)) return false
         if (existing.sourcePackage != sourcePackage) return false
-        if (event.operationType !in setOf(
-                TBankNotificationParser.OperationType.TRANSFER_IN,
-                TBankNotificationParser.OperationType.TRANSFER_OUT
-            )
+        if (event.operationType.name !in SBER_TRANSFER_OPERATION_TYPES
         ) return false
         if (existing.operationType != event.operationType.name || existing.flow != event.flow.name) return false
         if (event.amountKopecks == null || existing.amountKopecks != event.amountKopecks) return false

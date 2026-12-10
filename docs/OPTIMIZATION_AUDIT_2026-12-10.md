@@ -131,7 +131,19 @@ The synthetic Android 15 emulator benchmark completed successfully. Median timin
 | 2,500 | 2,215.12 ms | 2,305.58 ms |
 | 5,000 | 8,724.09 ms | 8,901.93 ms |
 
-The benchmark uses synthetic T-Bank purchase entries. These are CI emulator measurements, not Pixel 8 timings. Unit reports contained 694 passing tests, with no failures or skips; the signed release artifact and signature verification also succeeded.
+The benchmark uses synthetic T-Bank purchase entries. These are CI emulator measurements, not Pixel 8 timings. Unit reports contained 695 passing tests and the Android emulator instrumentation suite contained 70 passing tests, with no failures or skips; the signed release artifact and signature verification also succeeded.
+
+**CI run #1508 after OPT-004B** completed with the following queue medians:
+
+| Queue records | Load | Enqueue |
+|---:|---:|---:|
+| 100 | 8.41 ms | 14.82 ms |
+| 500 | 24.03 ms | 55.59 ms |
+| 1,000 | 45.76 ms | 92.73 ms |
+| 2,500 | 96.43 ms | 220.68 ms |
+| 5,000 | 172.79 ms | 409.93 ms |
+
+Compared with the #1506 pre-optimization baseline, 5,000-row load time is 98.0% lower and enqueue time is 95.4% lower. This measures the synthetic T-Bank purchase workload only; it is not a physical-device result.
 
 ### OPT-004B — Restrict historical Sber coalescing to eligible transfer fingerprints
 
@@ -143,8 +155,12 @@ The coalescer now separates ineligible rows from Sber transfers and creates a ke
 
 A regression test covers two identical Sber transfers outside one another's 5-second window followed by a re-delivery inside the newer window. Existing tests for changed balances, user-edited rows, and reviewed-state preservation remain in place.
 
+**Follow-up micro-optimization**
+
+The enqueue path now avoids scanning the full queue for Sber-only semantic duplicates unless the incoming source is a supported Sber package and the parsed operation is a transfer with a valid amount. The Sber transfer operation set is shared rather than rebuilt at each predicate check. This leaves stable-identity duplicate handling unchanged and keeps the Sber semantic path active for eligible events.
+
 **Next validation**
-Run the full CI workflow and compare the same 100-to-5,000-row queue benchmark. Any observed improvement is still an emulator result; the Pixel 8 and installed bank-notification acceptance checks remain outstanding.
+Run the full CI workflow, verify the existing Sber duplicate/review/edit tests, and compare the same 100-to-5,000-row queue benchmark. Any observed improvement is still an emulator result; the Pixel 8 and installed bank-notification acceptance checks remain outstanding.
 
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
