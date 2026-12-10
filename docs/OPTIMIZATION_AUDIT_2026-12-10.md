@@ -194,11 +194,22 @@ The generic parser now recognizes common Russian and Romanized terms for purchas
 - Current transaction date still prefers Android \`Notification.when\` and falls back to notification post time; a date embedded in arbitrary bank text is not yet a universal source of transaction time.
 - Android can redact OTP/authentication content from notification listeners, and an app may expose only shortened/custom notification text. No parser can recover text Android or the bank app does not expose.
 
+**CI run #1511 after the signed-top-up and own-account transfer fix** completed successfully:
+- 708 unit tests, 0 failed, 0 skipped.
+- 70 Android instrumentation tests, 0 failed, 0 skipped.
+- Room schema and pre-release verification gates passed.
+- Persistent release APK was built, signature verified, and artifact uploaded.
+- Queue benchmark: 100 rows 6.40/11.51 ms; 500 rows 20.93/38.26 ms; 1,000 rows 34.52/68.86 ms; 2,500 rows 75.99/160.18 ms; 5,000 rows 131.66/312.56 ms (load/enqueue). This is an AOSP Android 15 emulator benchmark, not a Pixel 8 measurement.
+
 **Follow-up found by CI run #1510**
 
 The first expanded parser run completed the emulator suite (70/70) and the Room/schema checks, but the verification gate correctly blocked Release signing because one of 706 unit tests failed: the signed Ozon top-up fixture `+5 188.50 RUR Popolnenie`. The classifier recognized it as incoming, but generic amount selection did not yet accept a signed amount outside the Sber SBP-specific path.
 
 The fix now accepts exactly one plus-prefixed amount only when the operation has already been classified as `TRANSFER_IN`; it then ignores a later available-balance token. A bare plus amount still remains unclassified. Two additional regression tests ensure Russian and transliterated "transfer to own account" phrases become `OWN_ACCOUNT_TRANSFER` / `INTERNAL`, never expense.
+
+**Additional generic verbs after run #1511**
+
+Coverage was further extended for common incoming forms such as `Поступило`, `Зачислено`, and `Карта пополнена`, including transaction-amount selection when the notification contains a later available-balance token. Three synthetic regression tests were added; these changes require the next CI validation.
 
 **Next validation**
 Run full CI with the added generic-bank fixtures. CI validates synthetic parser behavior only. Physical notification availability and actual layouts still require final Pixel 8 acceptance, which remains scheduled after the other Stage 1 work (including voice input).

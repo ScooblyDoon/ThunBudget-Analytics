@@ -618,6 +618,48 @@ class TBankNotificationParserTest {
         assertNull(event)
     }
 
+    @Test fun genericBankIncomingVerbPostupiloIsRecognizedAndBalanceIsIgnored() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Поступило 1 250,00 RUB. Остаток 8 750,00 RUB",
+                title = "Unknown bank",
+                key = "generic-postupilo"
+            ).copy(packageName = "ru.example.anybank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(125_000L, event.amountKopecks)
+    }
+
+    @Test fun genericBankIncomingVerbZachislenoIsRecognizedAndAvailableBalanceIsIgnored() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Зачислено 800 RUB. Доступно 12 300 RUB",
+                title = "Unknown bank",
+                key = "generic-zachisleno"
+            ).copy(packageName = "ru.example.anybank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(80_000L, event.amountKopecks)
+    }
+
+    @Test fun genericBankCardPopolnenaIsRecognizedAsIncoming() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Карта пополнена на 500 RUB. Остаток 3 500 RUB",
+                title = "Unknown bank",
+                key = "generic-card-popolnena"
+            ).copy(packageName = "ru.example.anybank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+        assertEquals(50_000L, event.amountKopecks)
+    }
+
     @Test fun genericBankReversalRemainsReviewInsteadOfIncomeOrExpense() {
         val event = TBankNotificationParser.parse(
             input(
