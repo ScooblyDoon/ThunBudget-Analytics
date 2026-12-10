@@ -502,6 +502,7 @@ object TBankNotificationParser {
                 listOf(
                     "баланс", "остаток", "доступно на счете",
                     "доступно на карте", "комиссия", "комисс",
+                    "курс", "обменный курс", "exchange rate", "kurs",
                     "лимит", "задолженность",
                     "balans", "ostatok", "dostupno", "komissiya", "komiss", "limit", "zadolzhennost"
                 )
