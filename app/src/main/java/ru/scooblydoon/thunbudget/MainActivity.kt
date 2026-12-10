@@ -5070,30 +5070,12 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         val forecastFrom = maxOf(today.plusDays(1), nextForecastRange.start)
                         val forecastDays = if (forecastFrom.isAfter(nextForecastRange.end)) 0 else
                             (java.time.temporal.ChronoUnit.DAYS.between(forecastFrom, nextForecastRange.end) + 1L).toInt()
-                        // Known recurring payments are deterministic commitments, not part of the
-                        // variable-spend baseline. Remove their historical transactions from the
-                        // statistical model and add only unpaid occurrences due in this period.
-                        val recurringHistoryKeys = recurringPayments.map {
-                            it.title.trim().lowercase(Locale.ROOT) to it.category.trim().lowercase(Locale.ROOT)
-                        }.toSet()
-                        val variableHistoryExpenses = expenses.filterNot { row ->
-                            row.category.equals("Перенос средств", true) ||
-                                (row.title.trim().lowercase(Locale.ROOT) to row.category.trim().lowercase(Locale.ROOT)) in recurringHistoryKeys
-                        }
-                        val forecastRows = variableHistoryExpenses.mapNotNull { row ->
-                            runCatching { ForecastExpense(row.category, row.amount, LocalDate.parse(row.date)) }.getOrNull()
-                        }
-                        val forecastBacktest = remember(
-                            variableHistoryExpenses, categories, today, firstPeriodStartDay, firstPeriodEndDay
-                        ) {
-                            BudgetForecastBacktester.evaluate(
-                                categories = categories.filterNot { it.name.equals("Перенос средств", true) }.map { it.name },
-                                expenses = forecastRows,
-                                asOf = today,
-                                firstStartDay = firstPeriodStartDay,
-                                firstEndDay = firstPeriodEndDay
-                            )
-                        }
+                        // Reuse the already-calculated redistribution backtest. The overview
+                        // forecast and redistribution use the same variable-spend history,
+                        // categories, as-of date, and reporting-period boundaries. Re-running
+                        // the rolling-origin backtest here doubled CPU work on every refresh.
+                        val forecastRows = redistributionForecastRows
+                        val forecastBacktest = redistributionForecastBacktest
                         val forecast = BudgetForecastCalculator.calculate(
                             categories = categories.filterNot { it.name.equals("Перенос средств", true) }.map { it.name },
                             expenses = forecastRows,
