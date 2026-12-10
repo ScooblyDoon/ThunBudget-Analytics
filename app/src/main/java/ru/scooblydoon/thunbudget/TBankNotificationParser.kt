@@ -279,7 +279,9 @@ object TBankNotificationParser {
             "оплата не прошла", "платеж не выполнен", "платёж не выполнен",
             "не удалось оплатить", "не удалось провести оплату",
             "перевод отклонен", "перевод не выполнен", "перевод не прошел",
-            "отказано в переводе", "transfer declined", "transfer failed"
+            "отказано в переводе", "операция отклонена", "транзакция отклонена",
+            "платеж отклонен", "покупка отклонена",
+            "transfer declined", "transfer failed", "operation declined"
         )
         return verificationNotice || scheduledOrReminderNotice ||
             requestOrProcessingNotice || authorizationHoldNotice || failedOperationNotice
