@@ -283,26 +283,52 @@ object TBankNotificationParser {
             requestOrProcessingNotice || authorizationHoldNotice || failedOperationNotice
     }
 
+    /**
+     * A transfer is internal only with explicit own-account wording, an explicit
+     * "between accounts" phrase, or an exact match between normalized sender and
+     * beneficiary names. The last rule handles bank templates such as
+     * "from account Individual Entrepreneur X in favour of X".
+     */
+    private fun isOwnAccountTransfer(s: String): Boolean {
+        if (containsAny(
+                s,
+                "между своими счетами", "перевод между своими", "перевод себе", "с собственного счета на свой",
+                "перевод на свой счет", "перевод на собственный счет", "между своими картами",
+                "пополнение своего счета", "пополнение собственного счета",
+                "пополнение со своего счета", "пополнение со своего счёта",
+                "пополнение со своего счета через сбп", "пополнение со своего счёта через сбп",
+                "mezhdu svoimi schetami", "perevod mezhdu svoimi", "perevod sebe", "so sobstvennogo scheta na svoi",
+                "perevod na svoi schet", "perevod na sobstvennyy schet", "mezhdu svoimi kartami",
+                "popolnenie svoego scheta", "popolnenie sobstvennogo scheta"
+            )
+        ) return true
+
+        if (
+            containsAny(s, "перевод", "перевели", "perevod") &&
+            containsAny(s, "между счетами", "mezhdu schetami")
+        ) return true
+
+        val parties = Regex(
+            """(?iu)\bперевод\b.{0,120}?\bсо\s+сч[её]та\s+(.+?)\s+в\s+пользу\s+(.+?)(?=\.|║|\||\s+(?:остаток|баланс|доступно)\b|$)"""
+        ).find(s) ?: return false
+
+        fun normalizedParty(value: String): String = normalize(value)
+            .replace(Regex("""^(?:ип|индивидуальный предприниматель)\s+"""), "")
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+        val sender = normalizedParty(parties.groupValues[1])
+        val beneficiary = normalizedParty(parties.groupValues[2])
+        return sender.isNotBlank() && sender == beneficiary
+    }
+
     private fun classify(s: String): OperationType = when {
         containsAny(s, "кэшбэк", "кешбэк", "cashback", "начислен бонус", "бонусы за покуп", "keshbek", "cash back") &&
             !containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment", "oplata", "pokupka") -> OperationType.CASHBACK
         containsAny(s, "возврат", "возвращено", "вернули", "refund", "vozvrat", "vozvrashcheno", "vernuli") -> OperationType.REFUND
         containsAny(s, "отмен", "аннулирован", "операция отклонена", "реверс", "reversal", "otmena", "annulirovan", "operatsiya otklonena") -> OperationType.REVERSAL
-        containsAny(
-            s,
-            "между своими счетами", "перевод между своими", "перевод себе", "с собственного счета на свой",
-            "перевод на свой счет", "перевод на собственный счет", "между своими картами",
-            "пополнение своего счета", "пополнение собственного счета",
-            "пополнение со своего счета", "пополнение со своего счёта",
-            "пополнение со своего счета через сбп", "пополнение со своего счёта через сбп",
-            "mezhdu svoimi schetami", "perevod mezhdu svoimi", "perevod sebe", "so sobstvennogo scheta na svoi",
-            "perevod na svoi schet", "perevod na sobstvennyy schet", "mezhdu svoimi kartami",
-            "popolnenie svoego scheta", "popolnenie sobstvennogo scheta"
-        ) || (
-            containsAny(s, "поступление", "поступило", "зачисление", "зачислено", "пополнение") &&
-                containsAny(s, "со своего счета", "со своего счёта", "с собственного счета", "с собственного счёта", "so svoego scheta") &&
-                containsAny(s, "сбп", "система быстрых платежей", "sbp")
-        ) -> OperationType.OWN_ACCOUNT_TRANSFER
+        isOwnAccountTransfer(s) -> OperationType.OWN_ACCOUNT_TRANSFER
         containsAny(s, "снятие наличных", "выдача наличных", "cash withdrawal", "snyatie nalichnyh", "vydacha nalichnyh") -> OperationType.CASH_WITHDRAWAL
         containsAny(s, "внесение наличных", "пополнение наличными", "cash deposit", "vnesenie nalichnyh", "popolnenie nalichnymi") -> OperationType.CASH_DEPOSIT
         containsAny(s, "подписка", "subscription", "ежемесячное списание", "podpiska", "ezhemesyachnoe spisanie") -> OperationType.SUBSCRIPTION
@@ -348,7 +374,7 @@ object TBankNotificationParser {
             "perevod na kartu", "perevod na schet"
         ) -> OperationType.TRANSFER_OUT
         containsAny(s, "перевод", "перевели", "перечисление", "perevod", "pereveli", "perechislenie") &&
-            containsAny(s, "кому:", "получатель", "перевод на", "отправлен", "списано", "poluchatel", "komu", "otpravlen", "spisano") -> OperationType.TRANSFER_OUT
+            containsAny(s, "кому:", "получатель", "перевод на", "в пользу", "отправлен", "списано", "poluchatel", "komu", "otpravlen", "spisano") -> OperationType.TRANSFER_OUT
         containsAny(
             s,
             "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
@@ -391,11 +417,15 @@ object TBankNotificationParser {
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
         // Preserve a named transfer counterparty as the operation title.
-        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR|р(?=\s|$|[;:,.]))|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
+        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|в\s+пользу|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR|р(?=\s|$|[;:,.]))|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
         val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
             ?.trim(' ', '.', ',', ':', '—', '-')
             ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }
-        if (counterparty != null && containsAny(normalized, "перевод", "поступление", "зачисление", "прилетели", "пришли", "сбп", "perevod", "postuplenie", "zachislenie")) {
+        if (
+            counterparty != null &&
+            !isOwnAccountTransfer(normalized) &&
+            containsAny(normalized, "перевод", "поступление", "зачисление", "прилетели", "пришли", "сбп", "perevod", "postuplenie", "zachislenie")
+        ) {
             return counterparty.take(80)
         }
 
