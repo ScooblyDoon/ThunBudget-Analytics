@@ -779,6 +779,36 @@ class TBankNotificationParserTest {
         assertEquals("RUB", event.currency)
     }
 
+    @Test fun genericMtsForeignCurrencyPurchaseKeepsOriginalCurrencyAndIgnoresRubEquivalent() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Оплата VC *7891; 03.09 14:15; FEEDBIN.ME>SAN FRANCISC US; 3,00 USD; Курс:34.0500, 102,15 RUB; Остаток: 2 489,00 RUB",
+                title = "МТС Банк",
+                key = "mts-foreign-currency-purchase"
+            ).copy(packageName = "ru.mtsbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(300L, event.amountKopecks)
+        assertEquals("USD", event.currency)
+    }
+
+    @Test fun genericGazpromCardPaymentUsesOperationAmountAndIgnoresFeeAndBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Telecard; Card0210; Oplata; Summa 6500 RUR; komissiya: 19.5 RUR; 30.10.14 19:18:20; HBANK PEREVOD SCHET; dostupno: 112114.67 RUR",
+                title = "Газпромбанк",
+                key = "gazprom-payment-fee"
+            ).copy(packageName = "ru.gazprombank.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(650_000L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+    }
+
     @Test fun genericGazpromCompactCyrillicRubleSuffixAndOneDecimalAreParsed() {
         val event = TBankNotificationParser.parse(
             input(
