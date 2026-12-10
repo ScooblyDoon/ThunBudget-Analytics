@@ -97,6 +97,19 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
             return input.copy(title = title)
         }
 
+        // Sber's Cat and Anime styles use salary wording without the usual
+        // "зачисление/поступление" terms. Restrict this mapping to Sber so a
+        // generic app cannot turn a motivational message into a financial income.
+        val hasFriendlySalaryPhrase = Regex(
+            """(?iu)(?:зарплата\\s+на\\s+твои\\s+хотелки|зарплата\\s*[,!:—-]?\\s*пусть\\s+хватит\\s+на\\s+вс[её]|твоя\\s+награда\\s+за\\s+труд)"""
+        ).containsMatchIn(raw)
+        if (hasFriendlySalaryPhrase) {
+            val title = listOf("Зачисление зарплаты", input.title?.trim()?.takeIf(String::isNotBlank))
+                .filterNotNull()
+                .joinToString("\n")
+            return input.copy(title = title)
+        }
+
         val hasSignedNegativeAmount = Regex(
             """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
