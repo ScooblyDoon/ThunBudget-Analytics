@@ -1285,6 +1285,33 @@ class TBankNotificationParserTest {
         assertEquals(150_000L, event.amountKopecks)
     }
 
+    @Test fun genericAlfaCompletedTransferToClientIsTransferOutNotPurchase() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод 500.00 RUB клиенту проведен успешно ║ -500 ₽. Списание",
+                title = "Альфа-Банк",
+                key = "generic-alfa-completed-transfer"
+            ).copy(packageName = "ru.example.alfa")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(50_000L, event.amountKopecks)
+        assertEquals("Другое", event.category)
+    }
+
+    @Test fun genericRejectedTransferToClientIsNotImportedAsCompletedExpense() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input(
+                    "Перевод 500.00 RUB клиенту отклонен. Операция отклонена",
+                    title = "Альфа-Банк",
+                    key = "generic-alfa-rejected-transfer"
+                ).copy(packageName = "ru.example.alfa")
+            )
+        )
+    }
+
     @Test fun genericTochkaTransferBetweenAccountsIsInternalNotIncomingIncome() {
         val event = TBankNotificationParser.parse(
             input(
