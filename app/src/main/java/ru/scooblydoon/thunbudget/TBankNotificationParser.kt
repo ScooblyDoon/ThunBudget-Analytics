@@ -348,7 +348,7 @@ object TBankNotificationParser {
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
         // Preserve a named transfer counterparty as the operation title.
-        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR|р(?=\s|$|[;:,.]))|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
+        val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*${CURRENCY_TOKEN_PATTERN}|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
         val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
             ?.trim(' ', '.', ',', ':', '—', '-')
             ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }
@@ -395,7 +395,7 @@ object TBankNotificationParser {
         val lines = raw.lines().map { it.trim() }.filter { it.isNotBlank() }
         val candidates = lines.flatMap { line ->
             listOf(
-                Regex("""(?iu)(?:покупка|оплата|оплачено|перевод на|перевод от|списание|плат[её]ж|pokupka|oplata|perevod na|perevod ot|spisanie|platezh)\s*[:—-]?\s*(.+?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR|р(?=\s|$|[;:,.]))|карта\s*\*|\*\d{4})|$)""").find(line)?.groupValues?.get(1),
+                Regex("""(?iu)(?:покупка|оплата|оплачено|перевод на|перевод от|списание|плат[её]ж|pokupka|oplata|perevod na|perevod ot|spisanie|platezh)\s*[:—-]?\s*(.+?)(?=\s+(?:\d[\d\s.,]*\s*${CURRENCY_TOKEN_PATTERN}|карта\s*\*|\*\d{4})|$)""").find(line)?.groupValues?.get(1),
                 Regex("""(?i)(?:в|у)\s+([A-Za-zА-Яа-яЁё0-9 .&'-]{3,40})\s*$""").find(line)?.groupValues?.get(1)
             )
         }.filterNotNull().mapNotNull(::usableMerchantCandidate)
