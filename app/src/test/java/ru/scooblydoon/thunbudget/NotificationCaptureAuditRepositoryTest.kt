@@ -262,4 +262,20 @@ class NotificationCaptureAuditRepositoryTest {
     companion object {
         private var itCounter = 0
     }
+
+    @Test
+    fun detectorRecognizesRussianBankRefundAndSbpTransferWithSeparateFee() {
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Возврат по СБП 21.20р Счет*3902 от АО НСПК_В2С Баланс 21.20р"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Быстрый перевод (СБП). Переведено 20 000.00 RUR, комиссия 350.00 RUR Получатель: Владислав Игоревич А"
+            )
+        )
+    }
+
+
 }

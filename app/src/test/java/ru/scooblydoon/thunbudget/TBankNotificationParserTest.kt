@@ -1471,4 +1471,52 @@ class TBankNotificationParserTest {
     }
 
 
+
+    @Test fun genericVtbSbpRefundKeepsIncomingAmountSeparateFromBalanceAndRequiresReview() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Возврат по СБП 21.20р Счет*3902 от АО НСПК_В2С Баланс 21.20р 02:31",
+                title = "ВТБ",
+                key = "generic-vtb-sbp-refund"
+            ).copy(packageName = "ru.vtb.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.REFUND, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertEquals(2_120L, event.amountKopecks)
+        assertTrue(event.requiresReview)
+        assertTrue(event.reviewReasons.contains(TBankNotificationParser.ReviewReason.REFUND_WITHOUT_ORIGINAL))
+    }
+
+    @Test fun genericVtbCompletedTransferBetweenOwnAccountsIsInternal() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Перевод между своими счетами на сумму 30 000 ₽ исполнен.",
+                title = "ВТБ Онлайн",
+                key = "generic-vtb-own-transfer"
+            ).copy(packageName = "ru.vtb.android")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.OWN_ACCOUNT_TRANSFER, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.INTERNAL, event.flow)
+        assertEquals(3_000_000L, event.amountKopecks)
+        assertTrue(event.requiresReview)
+    }
+
+    @Test fun genericSbpOutgoingTransferKeepsTransferAmountNotSeparateCommission() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Быстрый перевод (СБП). Переведено 20 000.00 RUR, комиссия 350.00 RUR Получатель: Владислав Игоревич А",
+                title = "ББР Банк",
+                key = "generic-bbr-sbp-fee"
+            ).copy(packageName = "ru.bbr.bank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(2_000_000L, event.amountKopecks)
+        assertEquals("Владислав Игоревич А", event.merchant)
+    }
+
+
 }
