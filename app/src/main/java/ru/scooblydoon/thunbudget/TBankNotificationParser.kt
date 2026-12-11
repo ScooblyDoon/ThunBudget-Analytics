@@ -240,6 +240,9 @@ object TBankNotificationParser {
      * not a completed financial event. They may contain both an operation word
      * and a currency amount, so the guard must run before classification.
      */
+    internal fun isNonFinalNotice(raw: String): Boolean =
+        isNonFinalBankNotice(normalize(raw))
+
     private fun isNonFinalBankNotice(s: String): Boolean {
         val verificationNotice = containsAny(
             s,

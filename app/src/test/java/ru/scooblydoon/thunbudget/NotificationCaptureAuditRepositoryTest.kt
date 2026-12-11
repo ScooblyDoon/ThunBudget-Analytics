@@ -189,6 +189,47 @@ class NotificationCaptureAuditRepositoryTest {
         )
     }
 
+
+    @Test
+    fun detectorRecognizesParserSupportedRubleSuffixesAndDirectionLabels() {
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Приход + 5 188.50 RUR Пополнение"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Расход 120,50 р Транспорт"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "− 500 RUR Альфа-Банк\nОстаток 4 200 RUR"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "− 25 р Магнит\nОстаток 35 р"
+            )
+        )
+    }
+
+    @Test
+    fun detectorExcludesNonFinalNoticesBeforeUnrecognizedQueueing() {
+        val nonFinalMessages = listOf(
+            "Перевод 500.00 RUB клиенту отклонен. Операция отклонена",
+            "Подтвердите перевод 500 ₽. Код подтверждения 1234",
+            "Будет выполнен платеж 100 ₽ завтра",
+            "Оплата не прошла: 1 200 ₽, недостаточно средств"
+        )
+        nonFinalMessages.forEach { message ->
+            assertFalse(
+                "Не должно попасть в очередь финансовых кандидатов: $message",
+                BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(message)
+            )
+        }
+    }
+
     private fun event(
         timestamp: Long,
         key: String,
