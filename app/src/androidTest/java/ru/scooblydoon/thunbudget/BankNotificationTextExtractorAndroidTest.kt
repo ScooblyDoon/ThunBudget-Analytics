@@ -21,6 +21,14 @@ class BankNotificationTextExtractorAndroidTest {
             extras = Bundle().apply {
                 putCharSequence(Notification.EXTRA_TITLE, "СберБанк")
                 putParcelableArray(Notification.EXTRA_MESSAGES, arrayOf(message))
+                putParcelableArray(
+                    Notification.EXTRA_HISTORIC_MESSAGES,
+                    arrayOf(
+                        Bundle().apply {
+                            putCharSequence("text", "Предыдущая оплата 888 ₽, Магнит")
+                        }
+                    )
+                )
                 putCharSequenceArray(
                     Notification.EXTRA_REMOTE_INPUT_HISTORY,
                     arrayOf("Да, это мой ответ, а не сообщение банка")
@@ -38,6 +46,7 @@ class BankNotificationTextExtractorAndroidTest {
         assertTrue(payload.text.orEmpty().contains("− 1 ₽ Т-Банк"))
         assertTrue(payload.text.orEmpty().contains("0,81 ₽ ••8551"))
         assertFalse(payload.text.orEmpty().contains("Да, это мой ответ"))
+        assertFalse(payload.text.orEmpty().contains("Предыдущая оплата 888 ₽"))
         assertTrue(payload.hasContent)
     }
 }
