@@ -312,10 +312,12 @@ internal object BankNotificationFinancialCandidateDetector {
     private val signedCounterpartyPattern = Regex(
         """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
     )
-    private val balanceCues = listOf("баланс", "остаток", "доступно на карте", "доступно на счете", "доступно на счёте")
+    private val balanceCues = listOf("баланс", "остаток", "octatok", "доступно на карте", "доступно на счете", "доступно на счёте")
     private val operationCues = listOf(
         "покуп", "оплат", "списан", "перевод", "перевел", "перевёл",
-        "перечислен", "поступлен", "зачислен", "приход", "расход", "пополн", "сбп",
+        "перечислен", "поступлен", "зачислен", "приход", "расход",
+        "prihod", "prixod", "prikhod", "raskhod", "racxod", "rashod", "rasxod",
+        "пополн", "сбп",
         "система быстрых платежей", "возврат", "возвращен", "вернули",
         "кэшбэк", "кешбэк", "cashback", "purchase", "payment", "transfer",
         "withdrawal", "deposit", "refund"

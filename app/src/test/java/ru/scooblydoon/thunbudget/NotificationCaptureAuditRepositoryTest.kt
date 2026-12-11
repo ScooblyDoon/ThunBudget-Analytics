@@ -212,6 +212,16 @@ class NotificationCaptureAuditRepositoryTest {
                 "− 25 р Магнит\nОстаток 35 р"
             )
         )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "PRIXOD 8 507.00 RUR KAPTA *2362"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "RACXOD 300.00 RUB KAPTA *2362 ATM4 OCTATOK 3 043.61 RUB"
+            )
+        )
     }
 
     @Test

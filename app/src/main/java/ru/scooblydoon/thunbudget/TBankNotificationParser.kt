@@ -344,7 +344,9 @@ object TBankNotificationParser {
         containsAny(s, "возврат", "возвращено", "вернули", "refund", "vozvrat", "vozvrashcheno", "vernuli") -> OperationType.REFUND
         containsAny(s, "отмен", "аннулирован", "операция отклонена", "реверс", "reversal", "otmena", "annulirovan", "operatsiya otklonena") -> OperationType.REVERSAL
         isOwnAccountTransfer(s) -> OperationType.OWN_ACCOUNT_TRANSFER
-        containsAny(s, "снятие наличных", "выдача наличных", "cash withdrawal", "snyatie nalichnyh", "vydacha nalichnyh") -> OperationType.CASH_WITHDRAWAL
+        containsAny(s, "снятие наличных", "выдача наличных", "cash withdrawal", "snyatie nalichnyh", "vydacha nalichnyh") ||
+            (containsAny(s, "raskhod", "racxod", "rashod", "rasxod") &&
+                (containsAny(s, "банкомат") || Regex("""(?iu)(?:^|[^\p{L}\d])atm\d*(?:$|[^\p{L}\d])""").containsMatchIn(s))) -> OperationType.CASH_WITHDRAWAL
         containsAny(s, "внесение наличных", "пополнение наличными", "cash deposit", "vnesenie nalichnyh", "popolnenie nalichnymi") -> OperationType.CASH_DEPOSIT
         containsAny(s, "подписка", "subscription", "ежемесячное списание", "podpiska", "ezhemesyachnoe spisanie") -> OperationType.SUBSCRIPTION
         containsAny(s, "баланс", "остаток", "доступно на счете", "доступно на карте", "ostatok", "dostupno", "balans") &&
@@ -358,8 +360,10 @@ object TBankNotificationParser {
                 "карта пополнена", "счет пополнен", "счёт пополнен", "пополнение", "внесение наличных",
                 "вам перевели", "входящий перевод", "получен перевод",
                 "oplata", "pokupka", "spisanie", "perevod", "postuplenie", "postupilo", "zachislenie", "zachisleno", "popolnenie"
-            ) && !containsWholeWord(s, "приход") && !containsWholeWord(s, "расход") -> OperationType.BALANCE_NOTICE
-        (containsWholeWord(s, "приход") || containsAny(
+            ) && !containsWholeWord(s, "приход") && !containsWholeWord(s, "расход") &&
+            !containsAny(s, "prihod", "prixod", "prikhod", "raskhod", "racxod", "rashod", "rasxod", "octatok") -> OperationType.BALANCE_NOTICE
+        (containsWholeWord(s, "приход") || containsWholeWord(s, "prihod") ||
+            containsWholeWord(s, "prixod") || containsWholeWord(s, "prikhod") || containsAny(
             s,
             "поступление", "зачисление", "пополнение на", "пополнение счета",
             "пополнение счёта", "пополнение карты", "зачисление на карту",
@@ -395,7 +399,9 @@ object TBankNotificationParser {
                 "списано", "клиенту", "получателю", "контрагенту",
                 "poluchatel", "komu", "otpravlen", "spisano"
             ) -> OperationType.TRANSFER_OUT
-        (containsWholeWord(s, "расход") || containsAny(
+        (containsWholeWord(s, "расход") || containsWholeWord(s, "raskhod") ||
+            containsWholeWord(s, "racxod") || containsWholeWord(s, "rashod") ||
+            containsWholeWord(s, "rasxod") || containsAny(
             s,
             "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
             "заплатили", "заплатил", "заплатила", "списание", "списано",
@@ -438,9 +444,17 @@ object TBankNotificationParser {
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
         // Preserve a named transfer counterparty as the operation title.
         val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|в\s+пользу|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR|р(?=\s|$|[;:,.]))|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
-        val counterparty = counterpartyPattern.find(raw)?.groupValues?.get(1)
-            ?.trim(' ', '.', ',', ':', '—', '-')
-            ?.takeIf { it.length >= 2 && !Regex("""\d{4,}""").containsMatchIn(it) }
+        val counterparty = counterpartyPattern.findAll(raw)
+            .mapNotNull { match ->
+                match.groupValues.getOrNull(1)
+                    ?.trim(' ', '.', ',', ':', '—', '-')
+                    ?.takeIf {
+                        it.length >= 2 &&
+                            !Regex("""\d{4,}""").containsMatchIn(it) &&
+                            usableMerchantCandidate(it) != null
+                    }
+            }
+            .firstOrNull()
         if (
             counterparty != null &&
             !isOwnAccountTransfer(normalized) &&
@@ -540,7 +554,8 @@ object TBankNotificationParser {
         val genericWords = setOf(
             "на", "в", "у", "по", "за", "с", "со", "от", "до", "к", "из",
             "для", "при", "через", "покупка", "оплата", "оплачено", "списание",
-            "платеж", "перевод", "операция", "тбанк", "тинькофф", "альфабанк",
+            "платеж", "перевод", "операция", "сумма", "сумму", "summu",
+            "карту", "счет", "счёт", "счета", "тбанк", "тинькофф", "альфабанк",
             "сбербанк", "втб", "банк", "card", "karta", "ostatok", "balans", "dostupno",
             "date", "data", "summa", "rur", "rub", "telecard",
             "alfa bank", "alfa-bank", "alfabank", "sber bank", "sberbank", "t bank", "t-bank", "tinkoff",
@@ -583,7 +598,8 @@ object TBankNotificationParser {
         val transactionLabels = buildList {
             addAll(
                 listOf(
-                    "приход", "расход",
+                    "приход", "расход", "prihod", "prixod", "prikhod",
+                    "raskhod", "racxod", "rashod", "rasxod",
                     "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
                     "заплатили", "заплатил", "заплатила", "списание", "списано",
                     "purchase", "payment", "перевод", "переведено", "перевели",
@@ -608,7 +624,7 @@ object TBankNotificationParser {
                     "доступно на карте", "комиссия", "комисс",
                     "курс", "обменный курс", "exchange rate", "kurs",
                     "лимит", "задолженность",
-                    "balans", "ostatok", "dostupno", "komissiya", "komiss", "limit", "zadolzhennost"
+                    "balans", "ostatok", "octatok", "dostupno", "komissiya", "komiss", "limit", "zadolzhennost"
                 )
             )
             if (type != OperationType.CASHBACK) addAll(listOf("кэшбэк", "кешбэк", "cashback", "keshbek"))
@@ -665,7 +681,7 @@ object TBankNotificationParser {
     }
 
     private fun hasAmountButNoDirection(s: String): Boolean =
-        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат") && !containsWholeWord(s, "приход") && !containsWholeWord(s, "расход")
+        containsAny(s, "руб", "₽", "rub") && !containsAny(s, "покупка", "оплата", "списание", "перевод", "поступление", "зачисление", "зарплата пришла", "пришла зарплата", "деньги прилетели от", "деньги пришли от", "возврат", "prihod", "prixod", "prikhod", "raskhod", "racxod", "rashod", "rasxod") && !containsWholeWord(s, "приход") && !containsWholeWord(s, "расход")
 
     private fun normalize(value: String): String =
         Normalizer.normalize(value.lowercase(Locale("ru", "RU")).replace('ё', 'е'), Normalizer.Form.NFKC)

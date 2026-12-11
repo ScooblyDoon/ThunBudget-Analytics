@@ -1424,4 +1424,51 @@ class TBankNotificationParserTest {
         assertNull(event)
     }
 
+
+    @Test fun genericTransliteratedPrihodAndPrixodAreRecognizedAsIncoming() {
+        listOf(
+            "PRIXOD 8 507.00 RUR KAPTA *2362 09.10.25 15:01",
+            "PRIHOD 2 860.23 RUR KAPTA *5977 11.04.26 12:47"
+        ).forEachIndexed { index, message ->
+            val event = TBankNotificationParser.parse(
+                input(message, title = "Банк", key = "generic-prihod-$index")
+                    .copy(packageName = "ru.example.unknownbank")
+            )!!
+
+            assertEquals(TBankNotificationParser.OperationType.TRANSFER_IN, event.operationType)
+            assertEquals(TBankNotificationParser.Flow.INCOME, event.flow)
+            assertTrue(event.amountKopecks in setOf(850_700L, 286_023L))
+        }
+    }
+
+    @Test fun genericTransliteratedRacxodAtmUsesTransactionAmountNotOctatokBalance() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "RACXOD 300.00 RUB KAPTA *2362 22.10.25 11:46 B ATM4 MOLNIYA. OCTATOK 3 043.61 RUB",
+                title = "Банк",
+                key = "generic-racxod-atm"
+            ).copy(packageName = "ru.example.unknownbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.CASH_WITHDRAWAL, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(30_000L, event.amountKopecks)
+    }
+
+    @Test fun genericSbpTransferOnAmountToPhraseKeepsNamedRecipient() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Perevod na summu 5 000.00 RUR cherez SBP ispolnen. Poluchatel - Valeriia Evgenevna B.",
+                title = "Банк",
+                key = "generic-sbp-summu-recipient"
+            ).copy(packageName = "ru.example.unknownbank")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(500_000L, event.amountKopecks)
+        assertEquals("Valeriia Evgenevna B", event.merchant)
+    }
+
+
 }
