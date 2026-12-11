@@ -831,16 +831,21 @@ class TBankNotificationParserTest {
         assertEquals("RUB", event.currency)
     }
 
-    @Test fun genericForeignCurrencyPurchaseIsNotMislabelledAsRubles() {
-        assertNull(
-            TBankNotificationParser.parse(
-                input(
-                    "Оплата VC *7891; 03.09 14:15; FEEDBIN.ME>SAN FRANCISC US; 3,00 USD; Курс:34.0500, 102,15 RUB; Остаток: 2 489,00 RUB",
-                    title = "МТС Банк",
-                    key = "mts-foreign-currency-purchase"
-                ).copy(packageName = "ru.mtsbank")
-            )
+    @Test fun genericForeignCurrencyPurchaseIsRetainedForManualReviewWithoutRUBConversion() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Оплата VC *7891; 03.09 14:15; FEEDBIN.ME>SAN FRANCISC US; 3,00 USD; Курс:34.0500, 102,15 RUB; Остаток: 2 489,00 RUB",
+                title = "МТС Банк",
+                key = "mts-foreign-currency-purchase"
+            ).copy(packageName = "ru.mtsbank")
         )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertNull("Exchange-rate RUB value must not become the transaction amount", event.amountKopecks)
+        assertEquals("USD", event.currency)
+        assertTrue(event.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT))
     }
 
     @Test fun genericGazpromCompactCyrillicRubleSuffixAndOneDecimalAreParsed() {

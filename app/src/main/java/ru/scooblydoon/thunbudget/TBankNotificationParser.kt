@@ -140,13 +140,17 @@ object TBankNotificationParser {
         }
         val amount = parseAmountKopecks(raw, type, signedSberMerchantPurchase)
         // A foreign-currency transaction followed by a RUB exchange rate/balance
-        // is not a RUB purchase. Never use the converted amount as the transaction
-        // sum or create a review item that could be mistaken for a RUB ledger row.
-        if (hasExplicitForeignCurrencyTransactionAmount(raw)) return null
+        // remains a review candidate, but the converted RUB value is never used as
+        // the transaction amount. The user must verify and enter a RUB ledger sum.
+        val hasForeignCurrencyTransactionAmount = hasExplicitForeignCurrencyTransactionAmount(raw)
         // A clearly classified operation may be retained for manual review even
         // when its amount is unavailable or ambiguous.
         if (!adapter.accepts(type, amount)) return null
-        val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))""").containsMatchIn(raw)) "RUB" else null
+        val currency = when {
+            hasForeignCurrencyTransactionAmount -> extractForeignTransactionCurrency(raw)
+            Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))""").containsMatchIn(raw) -> "RUB"
+            else -> null
+        }
         val extractedMerchant = extractMerchant(raw, normalized, source.title)
         val catalogMatch = OfflineMerchantCatalog.findMatch(raw, extractedMerchant, merchantCatalog)
         val merchant = catalogMatch?.canonicalName ?: extractedMerchant
@@ -623,6 +627,15 @@ object TBankNotificationParser {
     private val explicitForeignCurrencyAmountPattern = Regex(
         """(?iu)(?<![\p{L}\d])(?:(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK)\s*\d+(?:[\s\u00A0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[\s\u00A0]\d{3})*(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK|[$€£¥₸])(?![\p{L}\d])|[$€£¥₸]\s*\d+(?:[.,]\d{1,2})?)(?![\p{L}\d])"""
     )
+
+    private val foreignCurrencyCodePattern = Regex(
+        """(?iu)(?<![A-Z])(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK)(?![A-Z])"""
+    )
+
+    private fun extractForeignTransactionCurrency(raw: String): String? {
+        val transactionAmount = explicitForeignCurrencyAmountPattern.find(raw)?.value ?: return null
+        return foreignCurrencyCodePattern.find(transactionAmount)?.value?.uppercase(Locale.ROOT)
+    }
 
     private fun hasExplicitForeignCurrencyTransactionAmount(raw: String): Boolean {
         val match = explicitForeignCurrencyAmountPattern.find(raw) ?: return false
