@@ -54,6 +54,55 @@ class NotificationReviewQueueRepositoryTest {
         assertTrue(item.isActionable)
     }
 
+    @Test fun foreignCurrencyPurchaseKeepsCurrencyAndManualCorrectionsAcrossRestart() {
+        val raw = "Оплата FEEDBIN.ME; 3,00 USD; Курс:34.0500, 102,15 RUB; Остаток: 2 489,00 RUB"
+        val parsed = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.mtsbank",
+                title = "МТС Банк",
+                text = raw,
+                postTimeMillis = 1_795_200_000_000L,
+                notificationKey = "mts-foreign-currency-purchase-review"
+            )
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, parsed.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, parsed.flow)
+        assertNull(parsed.amountKopecks)
+        assertEquals("USD", parsed.currency)
+
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "foreign-currency-review-item" }
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(parsed, "ru.mtsbank", raw)
+        )
+
+        val reopened = NotificationReviewQueueRepository(store)
+        val pending = reopened.loadActionable().single()
+        assertEquals("USD", pending.currency)
+        assertNull(pending.effectiveAmountKopecks)
+        assertEquals(TBankNotificationParser.Flow.REVIEW.name, pending.effectiveFlow)
+        assertEquals(NotificationQueueStatus.PENDING, pending.status)
+
+        assertTrue(
+            reopened.editPending(
+                id = pending.id,
+                amountKopecks = 30_000L,
+                flow = TBankNotificationParser.Flow.EXPENSE.name,
+                category = "Покупки"
+            )
+        )
+
+        val reopenedAfterCorrection = NotificationReviewQueueRepository(store)
+        val corrected = reopenedAfterCorrection.loadActionable().single()
+        assertEquals("USD", corrected.currency)
+        assertEquals(30_000L, corrected.effectiveAmountKopecks)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE.name, corrected.effectiveFlow)
+        assertEquals("Покупки", corrected.effectiveCategory)
+        assertEquals(NotificationQueueStatus.PENDING, corrected.status)
+    }
+
     @Test fun repeatedLoadsReuseTheDecodedSnapshotUntilTheRepositoryChanges() {
         val store = MemoryStore()
         val queue = NotificationReviewQueueRepository(store) { "cached-item" }
