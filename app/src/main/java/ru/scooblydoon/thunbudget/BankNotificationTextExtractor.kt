@@ -69,9 +69,6 @@ internal object BankNotificationTextExtractor {
             extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
                 ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
                 ?.let(::addAll)
-            extras?.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY)
-                ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
-                ?.let(::addAll)
 
             addMessagingStyleMessages(extras, Notification.EXTRA_MESSAGES)
             addMessagingStyleMessages(extras, Notification.EXTRA_HISTORIC_MESSAGES)

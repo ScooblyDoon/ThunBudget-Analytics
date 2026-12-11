@@ -3,6 +3,7 @@ package ru.scooblydoon.thunbudget
 import android.app.Notification
 import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,6 +22,10 @@ class BankNotificationTextExtractorAndroidTest {
                 putCharSequence(Notification.EXTRA_TITLE, "СберБанк")
                 putParcelableArray(Notification.EXTRA_MESSAGES, arrayOf(message))
                 putCharSequenceArray(
+                    Notification.EXTRA_REMOTE_INPUT_HISTORY,
+                    arrayOf("Да, это мой ответ, а не сообщение банка")
+                )
+                putCharSequenceArray(
                     Notification.EXTRA_TEXT_LINES,
                     arrayOf("0,81 ₽ ••8551")
                 )
@@ -32,6 +37,7 @@ class BankNotificationTextExtractorAndroidTest {
         assertTrue(payload.title.orEmpty().contains("СберБанк"))
         assertTrue(payload.text.orEmpty().contains("− 1 ₽ Т-Банк"))
         assertTrue(payload.text.orEmpty().contains("0,81 ₽ ••8551"))
+        assertFalse(payload.text.orEmpty().contains("Да, это мой ответ"))
         assertTrue(payload.hasContent)
     }
 }
