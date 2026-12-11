@@ -141,17 +141,20 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         return input.copy(title = title)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     override fun accepts(
         operationType: TBankNotificationParser.OperationType,
         amountKopecks: Long?
     ): Boolean =
-        operationType != TBankNotificationParser.OperationType.UNKNOWN && amountKopecks != null
+        operationType != TBankNotificationParser.OperationType.UNKNOWN &&
+            operationType != TBankNotificationParser.OperationType.BALANCE_NOTICE
 }
 
 /**
  * Conservative fallback for other payment/banking apps.
- * A notification is considered a transaction candidate only when both the
- * operation kind and the transaction amount are explicit in the message.
+ * A clearly classified operation is retained even when its amount is absent
+ * or ambiguous, so the review queue can ask the user to correct it manually.
+ * Unknown messages and pure balance notices are still excluded.
  */
 internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAdapter {
     override val deduplicationNamespace: String = "bank"
@@ -162,11 +165,13 @@ internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAda
     override fun prepare(input: TBankNotificationParser.Input): TBankNotificationParser.Input =
         input
 
+    @Suppress("UNUSED_PARAMETER")
     override fun accepts(
         operationType: TBankNotificationParser.OperationType,
         amountKopecks: Long?
     ): Boolean =
-        operationType != TBankNotificationParser.OperationType.UNKNOWN && amountKopecks != null
+        operationType != TBankNotificationParser.OperationType.UNKNOWN &&
+            operationType != TBankNotificationParser.OperationType.BALANCE_NOTICE
 }
 
 /** Ordered registry: exact vendor adapters first, conservative generic fallback last. */
