@@ -363,6 +363,9 @@ object TBankNotificationParser {
             "unlock amount", "unlock authorization", "authorization released",
             "разблокировка суммы", "разблокировка авторизации", "сумма разблокирована"
         )
+        val failedOperationWithAmountBeforeStatus = Regex(
+            """(?iu)(?:^|[.!?;])\\s*(?:перевод[а-я]*|покупк[а-я]*|оплат[а-я]*|списан[а-я]*|операци[а-я]*|транзакци[а-я]*|transfer|purchase|payment|transaction)\\b[^.!?;]{0,80}(?:отклон[а-я]*|не\\s+(?:выполн[а-я]*|прош[а-я]*)|отказ[а-я]*|failed|declined)(?:$|[.!?;])"""
+        ).containsMatchIn(s)
         val failedOperationNotice = containsAny(
             s,
             "недостаточно средств", "недостаточно денег",
@@ -374,7 +377,7 @@ object TBankNotificationParser {
             "платеж отклонен", "покупка отклонена",
             "not enough money", "invalid pin code", "wrong pin code", "incorrect pin code",
             "transfer declined", "transfer failed", "operation declined"
-        )
+        ) || failedOperationWithAmountBeforeStatus
         return verificationNotice || scheduledOrReminderNotice ||
             requestOrProcessingNotice || authorizationHoldNotice || failedOperationNotice
     }

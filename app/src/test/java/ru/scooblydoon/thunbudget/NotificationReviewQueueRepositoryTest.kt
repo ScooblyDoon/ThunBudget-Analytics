@@ -112,6 +112,16 @@ class NotificationReviewQueueRepositoryTest {
         )
         assertNull(
             TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Покупка 250 ₽ отклонена")
+            )
+        )
+        assertNotNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Перевод 1 000 ₽ Иван Петров")
+            )
+        )
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
                 base.copy(text = "Код подтверждения 123456")
             )
         )
