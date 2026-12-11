@@ -2,6 +2,8 @@ package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 class TBankNotificationParserTest {
     private fun input(text: String, title: String = "Т-Банк", key: String? = null) =
@@ -1519,6 +1521,85 @@ class TBankNotificationParserTest {
     }
 
 
+
+
+    private fun expectedLocalTimestamp(
+        year: Int, month: Int, day: Int, hour: Int, minute: Int, second: Int = 0
+    ): Long = LocalDateTime.of(year, month, day, hour, minute, second)
+        .atZone(ZoneId.systemDefault())
+        .toInstant()
+        .toEpochMilli()
+
+    @Test
+    fun genericBankLabeledIsoOperationDateOverridesNotificationTime() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Дата операции: 2026-12-10 14:05:06; Оплата 1250 RUB в Магазине",
+                title = "Банк",
+                key = "labeled-iso-operation-date"
+            ).copy(packageName = "ru.example.bank")
+        )!!
+
+        assertEquals(
+            expectedLocalTimestamp(2026, 12, 10, 14, 5, 6),
+            event.observedAtMillis
+        )
+    }
+
+    @Test
+    fun genericBankLabeledDayFirstDateWithTwoDigitYearIsParsed() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Date: 11.12.26 09:14; Oplata 650 RUB; KAFE",
+                title = "Bank",
+                key = "labeled-day-first-date"
+            ).copy(packageName = "ru.example.bank")
+        )!!
+
+        assertEquals(
+            expectedLocalTimestamp(2026, 12, 11, 9, 14),
+            event.observedAtMillis
+        )
+    }
+
+    @Test
+    fun bankOrangeTrailingIsoTimestampIsRecognizedOnlyForAuthTemplate() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Auth: STREET BAR 586.00 RUR Card **2656 IVAN IVANOV BAL: 22 288.08 2014-11-09 19:53:56",
+                title = "BankOrange",
+                key = "bankorange-auth-date"
+            ).copy(packageName = "ru.example.bankorange")
+        )!!
+
+        assertEquals(
+            expectedLocalTimestamp(2014, 11, 9, 19, 53, 56),
+            event.observedAtMillis
+        )
+
+        val unrelated = TBankNotificationParser.parse(
+            input(
+                "Оплата 1250 RUB в Магазине; дата окончания 2014-11-09 19:53:56",
+                title = "Банк",
+                key = "unrelated-trailing-date"
+            ).copy(packageName = "ru.example.bank")
+        )!!
+
+        assertEquals(1_795_000_000_000L, unrelated.observedAtMillis)
+    }
+
+    @Test
+    fun invalidLabeledOperationDateFallsBackToAndroidNotificationTime() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Дата операции: 2026-02-31 09:14:00; Оплата 650 RUB в Кафе",
+                title = "Банк",
+                key = "invalid-operation-date"
+            ).copy(packageName = "ru.example.bank")
+        )!!
+
+        assertEquals(1_795_000_000_000L, event.observedAtMillis)
+    }
 
     @Test
     fun genericBankOrangeAuthCardTemplateUsesTransactionAmountAndMerchant() {

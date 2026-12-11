@@ -3,6 +3,9 @@ package ru.scooblydoon.thunbudget
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.Normalizer
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -175,6 +178,9 @@ object TBankNotificationParser {
                 catalogMatch?.categoryName
             )
         }
+        // Prefer an explicitly labelled transaction date from the bank payload;
+        // the Android notification timestamp remains the safe fallback.
+        val observedAtMillis = parseTransactionTimestamp(raw, source.postTimeMillis)
         val stableId = source.bankReferenceId?.takeIf { it.isNotBlank() }
             ?: source.notificationKey?.takeIf { it.isNotBlank() }
         // Each source adapter owns its namespace to preserve legacy keys and prevent cross-bank collisions.
@@ -188,7 +194,7 @@ object TBankNotificationParser {
         }
 
         return ParsedEvent(
-            type, flow, amount, currency, merchant, category, source.postTimeMillis,
+            type, flow, amount, currency, merchant, category, observedAtMillis,
             source.notificationKey, source.bankReferenceId, source.maskedAccount,
             reasons.distinct(), confidence, dedupeKey
         )
@@ -687,6 +693,87 @@ object TBankNotificationParser {
         val match = candidates.single()
         return amountToKopecks(match)
     }
+
+    /**
+     * Extract an operation date only when the bank labels the date/time field
+     * explicitly (or for the documented Auth card template where the ISO
+     * timestamp is the final field). Otherwise preserve Android's event time.
+     *
+     * Date-only values are intentionally not guessed: without a time they can
+     * refer to statement dates, card dates, or reminder dates rather than the
+     * actual operation timestamp.
+     */
+    private val labelledIsoTimestampPattern = Regex(
+        """(?iu)(?:^|[\s;|])(?:дата(?:\s+и\s+время)?(?:\s+операции)?|время\s+операции|transaction\s+date|operation\s+date|date|data)\s*[:=]\s*(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?"""
+    )
+
+    private val labelledDayFirstTimestampPattern = Regex(
+        """(?iu)(?:^|[\s;|])(?:дата(?:\s+и\s+время)?(?:\s+операции)?|время\s+операции|transaction\s+date|operation\s+date|date|data)\s*[:=]\s*(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?"""
+    )
+
+    private val authTrailingIsoTimestampPattern = Regex(
+        """(?iu)\bauth\s*:[\s\S]*?(\d{4})-(\d{2})-(\d{2})\s+(\d{1,2}):(\d{2}):(\d{2})\s*$"""
+    )
+
+    private fun parseTransactionTimestamp(raw: String, fallbackMillis: Long): Long {
+        val iso = labelledIsoTimestampPattern.find(raw)
+        if (iso != null) {
+            return timestampFromParts(
+                year = iso.groupValues[1].toInt(),
+                month = iso.groupValues[2].toInt(),
+                day = iso.groupValues[3].toInt(),
+                hour = iso.groupValues[4].toInt(),
+                minute = iso.groupValues[5].toInt(),
+                second = iso.groupValues[6].takeIf(String::isNotBlank)?.toInt() ?: 0
+            ) ?: fallbackMillis
+        }
+
+        val dayFirst = labelledDayFirstTimestampPattern.find(raw)
+        if (dayFirst != null) {
+            val parsedYear = dayFirst.groupValues[3].toInt()
+            val year = if (parsedYear < 100) {
+                if (parsedYear >= 70) 1900 + parsedYear else 2000 + parsedYear
+            } else {
+                parsedYear
+            }
+            return timestampFromParts(
+                year = year,
+                month = dayFirst.groupValues[2].toInt(),
+                day = dayFirst.groupValues[1].toInt(),
+                hour = dayFirst.groupValues[4].toInt(),
+                minute = dayFirst.groupValues[5].toInt(),
+                second = dayFirst.groupValues[6].takeIf(String::isNotBlank)?.toInt() ?: 0
+            ) ?: fallbackMillis
+        }
+
+        // A known legacy Auth card template puts an ISO operation timestamp
+        // at the very end without a "Date:" label. Do not generalize this rule
+        // to arbitrary messages, where a trailing date may be informational.
+        val authTimestamp = authTrailingIsoTimestampPattern.find(raw) ?: return fallbackMillis
+        return timestampFromParts(
+            year = authTimestamp.groupValues[1].toInt(),
+            month = authTimestamp.groupValues[2].toInt(),
+            day = authTimestamp.groupValues[3].toInt(),
+            hour = authTimestamp.groupValues[4].toInt(),
+            minute = authTimestamp.groupValues[5].toInt(),
+            second = authTimestamp.groupValues[6].toInt()
+        ) ?: fallbackMillis
+    }
+
+    private fun timestampFromParts(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int,
+        minute: Int,
+        second: Int
+    ): Long? = runCatching {
+        LocalDate.of(year, month, day)
+            .atTime(LocalTime.of(hour, minute, second))
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+    }.getOrNull()
 
     private fun amountToKopecks(match: MatchResult): Long? {
         val whole = match.groupValues[1].replace(Regex("""[\s\u00A0]"""), "")

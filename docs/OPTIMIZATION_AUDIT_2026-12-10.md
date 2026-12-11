@@ -191,7 +191,7 @@ The generic parser now recognizes common Russian and Romanized terms for purchas
 - A bare amount or ambiguous generic word such as \`Perevod\` is not enough to create an income or expense.
 - Refunds and reversals remain \`REVIEW\`; internal transfers remain separate from income/expense.
 - Amounts in non-RUB currencies are not converted or treated as RUB.
-- Current transaction date still prefers Android \`Notification.when\` and falls back to notification post time; a date embedded in arbitrary bank text is not yet a universal source of transaction time.
+- The parser now prefers an explicitly labelled operation date/time (`Дата операции`, `Transaction date`, `Date`, `Data`) in ISO or day-first date/time formats; Android `Notification.when` / notification post time remains the fallback for unlabeled or invalid values. The legacy Bank Orange `Auth:` template is a narrow exception for its trailing ISO timestamp. Unlabelled dates in arbitrary bank text are deliberately not inferred.
 - Android can redact OTP/authentication content from notification listeners, and an app may expose only shortened/custom notification text. No parser can recover text Android or the bank app does not expose.
 
 **CI run #1511 after the signed-top-up and own-account transfer fix** completed successfully:
@@ -212,7 +212,7 @@ The fix now accepts exactly one plus-prefixed amount only when the operation has
 Coverage was further extended for common incoming forms such as `Поступило`, `Зачислено`, and `Карта пополнена`, including transaction-amount selection when the notification contains a later available-balance token. Three synthetic regression tests were added; these changes require the next CI validation.
 
 **Next validation**
-Run full CI with the added generic-bank fixtures. CI validates synthetic parser behavior only. Physical notification availability and actual layouts still require final Pixel 8 acceptance, which remains scheduled after the other Stage 1 work (including voice input).
+Run full CI with the new date fixtures. CI validates synthetic parser behavior only. Physical notification availability and actual layouts still require final Pixel 8 acceptance; the banking-notification stage remains open until real Sber, T-Bank, Alpha, and other bank fixtures are checked on-device.
 
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
