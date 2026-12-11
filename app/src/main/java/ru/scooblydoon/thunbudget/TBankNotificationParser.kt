@@ -364,7 +364,7 @@ object TBankNotificationParser {
             "разблокировка суммы", "разблокировка авторизации", "сумма разблокирована"
         )
         val failedOperationWithAmountBeforeStatus = Regex(
-            """(?iu)(?:^|[.!?;])\\s*(?:перевод[а-я]*|покупк[а-я]*|оплат[а-я]*|списан[а-я]*|операци[а-я]*|транзакци[а-я]*|transfer|purchase|payment|transaction)\\b[^.!?;]{0,80}(?:отклон[а-я]*|не\\s+(?:выполн[а-я]*|прош[а-я]*)|отказ[а-я]*|failed|declined)(?:$|[.!?;])"""
+            """(?iu)(?:^|[.!?;])\s*(?:перевод[а-я]*|покупк[а-я]*|оплат[а-я]*|списан[а-я]*|операци[а-я]*|транзакци[а-я]*|transfer|purchase|payment|transaction)\b[^.!?;]{0,80}(?:отклон[а-я]*|не\s+(?:выполн[а-я]*|прош[а-я]*)|отказ[а-я]*|failed|declined)(?:$|[.!?;])"""
         ).containsMatchIn(s)
         val failedOperationNotice = containsAny(
             s,
