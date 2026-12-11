@@ -621,7 +621,7 @@ object TBankNotificationParser {
      * deleting broad regex spans from the whole notification.
      */
     private val explicitForeignCurrencyAmountPattern = Regex(
-        """(?iu)(?<![\p{L}\d])(?:(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK)\s*\d+(?:[\s\u00A0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[\s\u00A0]\d{3})*(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK|[$€£¥₸]|руб\.?)(?![\p{L}\d])|[$€£¥₸]\s*\d+(?:[.,]\d{1,2})?)(?![\p{L}\d])"""
+        """(?iu)(?<![\p{L}\d])(?:(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK)\s*\d+(?:[\s\u00A0]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[\s\u00A0]\d{3})*(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK|[$€£¥₸])(?![\p{L}\d])|[$€£¥₸]\s*\d+(?:[.,]\d{1,2})?)(?![\p{L}\d])"""
     )
 
     private fun hasExplicitForeignCurrencyTransactionAmount(raw: String): Boolean {
