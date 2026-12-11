@@ -141,13 +141,11 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
         return input.copy(title = title)
     }
 
-    @Suppress("UNUSED_PARAMETER")
     override fun accepts(
         operationType: TBankNotificationParser.OperationType,
         amountKopecks: Long?
     ): Boolean =
-        operationType != TBankNotificationParser.OperationType.UNKNOWN &&
-            operationType != TBankNotificationParser.OperationType.BALANCE_NOTICE
+        operationType != TBankNotificationParser.OperationType.UNKNOWN && amountKopecks != null
 }
 
 /**
