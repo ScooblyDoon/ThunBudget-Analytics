@@ -210,7 +210,7 @@ object TBankNotificationParser {
      * numbers: those are not globally stable transaction identities.
      */
     private val labelledBankReferencePattern = Regex(
-        """(?iu)(?:^|[\\s;|])(?:id\\s+(?:операции|транзакции)|(?:номер|№)\\s+(?:операции|транзакции)|(?:операция|транзакция)\\s+(?:id|номер)|(?:transaction|operation)\\s+(?:id|number|no\\.?)|rrn)\\s*(?:[:#=№]\\s*)?([a-z0-9][a-z0-9-]{5,31})(?![\\p{L}\\p{N}-])"""
+        """(?iu)(?:^|[\s;|])(?:id\s+(?:операции|транзакции)|(?:номер|№)\s+(?:операции|транзакции)|(?:операция|транзакция)\s+(?:id|номер)|(?:transaction|operation)\s+(?:id|number|no\.?)|rrn)\s*(?:[:#=№]\s*)?([a-z0-9][a-z0-9-]{5,31})(?![\p{L}\p{N}-])"""
     )
 
     private fun extractBankReferenceId(raw: String): String? =

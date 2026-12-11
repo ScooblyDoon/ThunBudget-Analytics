@@ -1228,8 +1228,8 @@ class TBankNotificationParserTest {
 
         assertEquals("123456789012", numberOperation.bankReferenceId)
         assertEquals("987654321098", rrn.bankReferenceId)
-        assertEquals(numberOperation.safeDeduplicationKey.substringBeforeLast(":"),
-            rrn.safeDeduplicationKey.substringBeforeLast(":"))
+        assertEquals(numberOperation.safeDeduplicationKey!!.substringBeforeLast(":"),
+            rrn.safeDeduplicationKey!!.substringBeforeLast(":"))
         assertNotEquals(numberOperation.safeDeduplicationKey, rrn.safeDeduplicationKey)
     }
 
