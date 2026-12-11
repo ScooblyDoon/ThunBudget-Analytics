@@ -1726,4 +1726,40 @@ class TBankNotificationParserTest {
         )
     }
 
+
+    @Test
+    fun genericRecognizedOperationWithoutAmountIsRetainedForManualReview() {
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит",
+                postTimeMillis = 1_795_200_000_000L,
+                notificationKey = "vtb-purchase-amount-missing"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertNull(event.amountKopecks)
+        assertTrue(event.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT))
+        assertTrue(event.requiresReview)
+    }
+
+    @Test
+    fun genericBalanceNoticeWithoutTransactionAmountIsNotRetainedAsReviewCandidate() {
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Остаток по карте 5 000 ₽",
+                postTimeMillis = 1_795_200_000_000L,
+                notificationKey = "vtb-balance-only"
+            )
+        )
+
+        assertNull(event)
+    }
+
 }
