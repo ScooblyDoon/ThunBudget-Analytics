@@ -7,9 +7,15 @@ class NotificationReviewQueueRepositoryTest {
     private class MemoryStore : NotificationQueueStore {
         var value: String? = null
         var failWrites = false
-        override fun read(): String? = value
+        var readCount = 0
+        var writeCount = 0
+        override fun read(): String? {
+            readCount++
+            return value
+        }
         override fun write(value: String): Boolean {
             if (failWrites) return false
+            writeCount++
             this.value = value
             return true
         }
@@ -23,6 +29,54 @@ class NotificationReviewQueueRepositoryTest {
                 postTimeMillis = 1_795_000_000_000L, notificationKey = key, bankReferenceId = ref
             )
         )!!
+
+    @Test fun repeatedLoadsReuseTheDecodedSnapshotUntilTheRepositoryChanges() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "cached-item" }
+
+        assertTrue(queue.loadAll().isEmpty())
+        assertEquals(1, store.readCount)
+        repeat(10) { assertTrue(queue.loadAll().isEmpty()) }
+        assertEquals("Repeated reads must not re-decode SharedPreferences", 1, store.readCount)
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(event("Покупка Магнит 100 ₽", key = "cached-key"), packageName, "payload")
+        )
+        assertEquals(1, store.readCount)
+        assertEquals("cached-item", queue.loadAll().single().id)
+        assertEquals(1, store.readCount)
+    }
+
+    @Test fun failedQueueWriteDoesNotPublishAnUnpersistedCachedStatus() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "pending-item" }
+        queue.enqueue(event("Покупка Магнит 100 ₽", key = "stable-item"), packageName, "payload")
+        val item = queue.loadAll().single()
+        assertEquals(NotificationQueueStatus.PENDING, item.status)
+
+        store.failWrites = true
+        assertFalse(queue.reject(item.id, 500L))
+
+        assertEquals(NotificationQueueStatus.PENDING, queue.loadAll().single().status)
+        val reopened = NotificationReviewQueueRepository(store)
+        assertEquals(NotificationQueueStatus.PENDING, reopened.loadAll().single().status)
+    }
+
+    @Test fun stableDuplicateIndexPreservesReviewedIdentityAfterCacheUpdate() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "indexed-item" }
+        val candidate = event("Покупка Магнит 100 ₽", key = "indexed-key")
+
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(candidate, packageName, "first"))
+        val id = queue.loadAll().single().id
+        assertTrue(queue.reject(id, 700L))
+        val writesBeforeReplay = store.writeCount
+
+        assertEquals(NotificationQueueEnqueueResult.ALREADY_REVIEWED, queue.enqueue(candidate, packageName, "replay"))
+        assertEquals(writesBeforeReplay, store.writeCount)
+        assertEquals(NotificationQueueStatus.REJECTED, queue.loadAll().single().status)
+    }
 
     @Test fun accumulatesSeveralNotificationsWithoutOverwriting() {
         val store = MemoryStore()

@@ -174,6 +174,29 @@ The enqueue path now avoids scanning the full queue for Sber-only semantic dupli
 **Next validation**
 Run the full CI workflow, verify the existing Sber duplicate/review/edit tests, and compare the same 100-to-5,000-row queue benchmark. Any observed improvement is still an emulator result; the Pixel 8 and installed bank-notification acceptance checks remain outstanding.
 
+### OPT-004C — Reuse one process-local queue snapshot between notification callbacks and UI refreshes
+
+**Evidence**
+- `NotificationReviewQueueRepositoryProvider` supplies the same repository instance to `TBankNotificationListenerService` and `MainActivity`.
+- Before this change, each `loadAll()` decoded every Base64 row, repaired Sber redeliveries, and sorted the full history again, even when the process had not changed the queue.
+- Stable duplicate detection also scanned the entire loaded list for every incoming notification.
+
+**Change made**
+- Cache the sorted decoded snapshot in the shared repository instance.
+- Build a stable-identity index from that snapshot, preserving the previous oldest-first duplicate selection behavior.
+- Refresh the in-memory snapshot and index only after a successful durable `NotificationQueueStore.write`.
+- On persistence failure, keep the last committed snapshot; failed edits/import transitions are never exposed as saved.
+- If an initial Sber coalescing repair cannot be persisted, do not cache the unrepaired snapshot, so a later read retries the repair.
+- Process restart naturally discards the cache and reloads the durable SharedPreferences value.
+
+**Safety boundary**
+- No pending row is dropped, no resolved row is pruned, and no notification identity or review status is changed.
+- SharedPreferences remains the durable source of truth. This is a process-local read/index optimization, not a replacement for a future Room-backed queue if long-term storage volume requires it.
+- Android instrumentation now measures cold loads/enqueues separately from warm repeated loads/enqueues.
+
+**Next validation**
+Run full CI and compare both cold and warm queue timings at 100–5,000 rows. Verify that failed persistence, stable-identity duplicate replay, Sber redelivery coalescing, manual edits, and imported/rejected states remain unchanged.
+
 ### BANK-003 — Universal Russian bank notification parsing
 
 **Architecture finding**
