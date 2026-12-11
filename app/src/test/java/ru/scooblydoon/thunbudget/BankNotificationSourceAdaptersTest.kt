@@ -285,6 +285,34 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun additionalRussianBankPackagesAreRecognizedForBoundedCaptureDiagnostics() {
+        assertTrue(isLikelyBankNotificationSource("ru.homecredit.mycredit", null))
+        assertTrue(isLikelyBankNotificationSource("ru.letobank.Prometheus", null))
+    }
+
+    @Test
+    fun sberSignedHomeCreditCounterpartyIsRecognizedAsOutgoingTransfer() {
+        val title = "− 4 ₽ Хоум Кредит"
+        val balance = "90,00 ₽ ••1234"
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = title,
+                text = balance,
+                bigText = balance,
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(400L, event.amountKopecks)
+        assertEquals("Хоум Кредит", event.merchant)
+    }
+
+    @Test
     fun counterpartyCueRecognizesAdditionalRussianBankBrandsWithoutChangingGenericRouting() {
         listOf("Уралсиб", "Московский Кредитный Банк", "Модульбанк", "Точка", "Банк ДОМ.РФ", "Синара").forEach {
             assertTrue(containsKnownBankCounterpartyCue(it))

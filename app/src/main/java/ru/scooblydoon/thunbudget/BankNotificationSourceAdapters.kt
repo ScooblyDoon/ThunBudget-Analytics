@@ -6,7 +6,7 @@ package ru.scooblydoon.thunbudget
  */
 internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
     Regex(
-        """(?iu)(?:банк|bank|\bвтб\b|тинькофф|т[\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\s*барс|урабр|зенит|уралсиб|уральсиб|мкб|московский\s+кредитный|модульбанк|точка|делобанк|дом\s*рф|синара|авангард|бкс|юникредит|ренессанс|хлынов|кубань\s+кредит|открытие|свой\s+банк)"""
+        """(?iu)(?:банк|bank|\bвтб\b|тинькофф|т[\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\s*барс|урабр|зенит|уралсиб|уральсиб|мкб|московский\s+кредитный|модульбанк|точка|делобанк|дом\s*рф|синара|хоум\s*кредит|home\s*credit|homecredit|хоум\s*банк|home\s*bank|homebank|летобанк|letobank|авангард|бкс|юникредит|ренессанс|хлынов|кубань\s+кредит|открытие|свой\s+банк)"""
     ).containsMatchIn(normalizeBankNotificationWhitespace(value))
 
 /**
@@ -18,7 +18,7 @@ internal fun isLikelyBankNotificationSource(packageName: String, applicationLabe
     val source = (packageName + " " + applicationLabel.orEmpty()).lowercase()
     val markers = listOf(
         "sber", "sbrf", "сбер", "tinkoff", "тинькофф", "t-bank", "т-банк",
-        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "bank", "банк"
+        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "homecredit", "home credit", "хоум кредит", "homebank", "home bank", "хоумбанк", "хоум банк", "letobank", "летобанк", "bank", "банк"
     )
     return markers.any(source::contains)
 }
