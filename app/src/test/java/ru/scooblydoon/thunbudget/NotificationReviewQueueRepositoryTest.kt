@@ -30,6 +30,30 @@ class NotificationReviewQueueRepositoryTest {
             )
         )!!
 
+    @Test fun genericOperationWithoutAmountRemainsActionableInTheReviewQueue() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "amount-review-item" }
+        val parsed = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит",
+                postTimeMillis = 1_795_200_000_000L,
+                notificationKey = "vtb-amount-review"
+            )
+        )!!
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(parsed, "ru.vtb.android", "Покупка Магнит")
+        )
+        val item = queue.loadActionable().single()
+        assertEquals("PURCHASE", item.operationType)
+        assertEquals("REVIEW", item.flow)
+        assertNull(item.effectiveAmountKopecks)
+        assertTrue(item.isActionable)
+    }
+
     @Test fun repeatedLoadsReuseTheDecodedSnapshotUntilTheRepositoryChanges() {
         val store = MemoryStore()
         val queue = NotificationReviewQueueRepository(store) { "cached-item" }
