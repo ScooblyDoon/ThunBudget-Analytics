@@ -18,7 +18,7 @@ internal fun isLikelyBankNotificationSource(packageName: String, applicationLabe
     val source = (packageName + " " + applicationLabel.orEmpty()).lowercase()
     val markers = listOf(
         "sber", "sbrf", "сбер", "tinkoff", "тинькофф", "t-bank", "т-банк",
-        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "homecredit", "home credit", "хоум кредит", "homebank", "home bank", "хоумбанк", "хоум банк", "letobank", "летобанк", "zhuck.webapp", "ru.zhuck", "akbars", "crediteuropa", "cz.bsc.rc", "bspb", "bankffin", "mcbankrus", "bank", "банк"
+        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "homecredit", "home credit", "хоум кредит", "homebank", "home bank", "хоумбанк", "хоум банк", "letobank", "летобанк", "zhuck.webapp", "ru.zhuck", "akbars", "crediteuropa", "cz.bsc.rc", "bspb", "bankffin", "mcbankrus", "ru.yoo.money", "yoo", "юmoney", "юмани", "ru.mw", "qiwi", "киви", "ru.lewis.dbo", "lewis", "ru.cupis.wallet", "cupis", "цупис", "bank", "банк"
     )
     return markers.any(source::contains)
 }
