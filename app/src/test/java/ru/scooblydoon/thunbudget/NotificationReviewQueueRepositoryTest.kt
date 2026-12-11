@@ -145,6 +145,90 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(1, queue.loadPending().size)
     }
 
+    @Test
+    fun extractedBankReferenceSurvivesRepositoryRestartAndPreventsReimportAfterLedgerCommit() {
+        val store = MemoryStore()
+
+        fun vtbEvent(deliveryKey: String) = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽; ID операции: VTB-20261211012345",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = deliveryKey
+            )
+        )!!
+
+        val firstQueue = NotificationReviewQueueRepository(store) { "vtb-row" }
+        val firstEvent = vtbEvent("notification-slot@1000")
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            firstQueue.enqueue(firstEvent, "ru.vtb.android", "first delivery")
+        )
+        val savedBeforeRestart = firstQueue.loadAll().single()
+        assertEquals("VTB-20261211012345", savedBeforeRestart.bankReferenceId)
+        assertEquals(
+            "bank:ru.vtb.android:VTB-20261211012345",
+            savedBeforeRestart.stableDeduplicationKey
+        )
+
+        // Simulate process death: a new repository must rebuild its cache and
+        // stable-identity index from the persisted queue string.
+        val afterRestart = NotificationReviewQueueRepository(store)
+        val replayWithNewAndroidKey = vtbEvent("notification-slot@2000")
+        assertNotEquals(firstEvent.notificationKey, replayWithNewAndroidKey.notificationKey)
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            afterRestart.enqueue(replayWithNewAndroidKey, "ru.vtb.android", "redelivery")
+        )
+        assertEquals(1, afterRestart.loadAll().size)
+
+        // After the finance ledger commit is recorded, a further process restart
+        // must keep the stable identity as a tombstone against a repeated push.
+        assertTrue(afterRestart.markImported(savedBeforeRestart.id, "expense-765", 1_795_000_100_000L))
+        val afterImportRestart = NotificationReviewQueueRepository(store)
+        val replayAfterImport = vtbEvent("notification-slot@3000")
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_REVIEWED,
+            afterImportRestart.enqueue(replayAfterImport, "ru.vtb.android", "replay after import")
+        )
+        val imported = afterImportRestart.loadAll().single()
+        assertEquals(NotificationQueueStatus.IMPORTED, imported.status)
+        assertEquals("expense-765", imported.importedLedgerId)
+        assertEquals("VTB-20261211012345", imported.bankReferenceId)
+        assertTrue(afterImportRestart.loadActionable().isEmpty())
+    }
+
+    @Test
+    fun identicalBankReferenceFromDifferentPackagesRemainsSeparate() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+
+        fun eventFrom(packageName: String, key: String) = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = packageName,
+                title = "Банк",
+                text = "Покупка Магнит 100 ₽; ID операции: 123456789012",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = key
+            )
+        )!!
+
+        val vtb = eventFrom("ru.vtb.android", "vtb-key")
+        val alfa = eventFrom("ru.alfa.android", "alfa-key")
+
+        assertEquals(vtb.bankReferenceId, alfa.bankReferenceId)
+        assertNotEquals(vtb.safeDeduplicationKey, alfa.safeDeduplicationKey)
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(vtb, "ru.vtb.android", "VTB transaction")
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(alfa, "ru.alfa.android", "Alpha transaction")
+        )
+        assertEquals(2, queue.loadPending().size)
+    }
+
     @Test fun sameMerchantAndAmountWithoutStableIdentityRemainSeparate() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         queue.enqueue(event("Покупка КрасАвтоТранс 48 ₽"), packageName, "first")

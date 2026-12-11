@@ -367,6 +367,13 @@ During the voice stage, test the actual recognizer availability and Russian-lang
 - Same generic-bank transaction replayed with different Android delivery keys is queued once.
 - Existing same-merchant/same-amount transactions without stable IDs remain separate.
 
+
+
+**Cross-restart validation added after CI run #1559**
+- A new end-to-end repository test extracts a VTB operation ID from notification text, persists it, recreates the queue repository, and verifies a new Android delivery key is treated as the same pending transaction.
+- The same test marks that row imported, recreates the repository again, and verifies the stable bank ID prevents the same operation from being reintroduced after the ledger commit.
+- A second test verifies that identical raw reference values from VTB and Alfa remain separate because the source package is part of the deduplication namespace.
+
 **Evidence boundary**
 - This is a conservative label-based extraction rule, not a claim that every bank emits these labels. A bank-specific fixture is still required before adding any new reference format.
 - Public SMS-template rules distinguish actual account operations from card authorization notifications; authorization codes are therefore not promoted into transaction IDs or used as evidence that an operation completed. Sources: [MTS transaction and service SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-mts), [Rostelecom SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-rostelekom).
