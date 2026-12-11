@@ -313,6 +313,48 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun expandedRussianBankAppIdentifiersAreIncludedInCaptureAudit() {
+        listOf(
+            "ru.zhuck.webapp",                    // Точка
+            "ru.akbars.mobile",                   // Ак Барс
+            "com.idamobile.android.crediteuropa", // Кредит Европа Банк
+            "cz.bsc.rc",                          // Ренессанс Банк
+            "ru.bspb",                            // Банк Санкт-Петербург
+            "com.bankffin.portfolio",             // Цифра банк
+            "ru.mcbankrus.MCBankRus"              // МС Банк Рус
+        ).forEach { packageName ->
+            assertTrue(
+                "Источник должен попадать в диагностический журнал: $packageName",
+                isLikelyBankNotificationSource(packageName, null)
+            )
+            assertSame(
+                "Дополнительная диагностика не должна менять общий парсер",
+                GenericBankNotificationSourceAdapter,
+                BankNotificationSourceAdapterRegistry.resolve(packageName)
+            )
+        }
+    }
+
+    @Test
+    fun sberSignedBspbCounterpartyIsRecognizedAsOutgoingTransfer() {
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = "− 7 ₽ БСПБ",
+                text = "90,00 ₽ ••1234",
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(700L, event.amountKopecks)
+        assertEquals("БСПБ", event.merchant)
+    }
+
+    @Test
     fun counterpartyCueRecognizesAdditionalRussianBankBrandsWithoutChangingGenericRouting() {
         listOf("Уралсиб", "Московский Кредитный Банк", "Модульбанк", "Точка", "Банк ДОМ.РФ", "Синара").forEach {
             assertTrue(containsKnownBankCounterpartyCue(it))
