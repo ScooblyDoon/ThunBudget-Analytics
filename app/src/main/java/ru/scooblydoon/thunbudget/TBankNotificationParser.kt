@@ -273,7 +273,9 @@ object TBankNotificationParser {
             s,
             "предавторизац", "зарезервировано", "зарезервирован",
             "резерв по карте", "ожидает подтверждения",
-            "authorization hold", "pre-authorization", "preauthorization"
+            "authorization hold", "pre-authorization", "preauthorization",
+            "unlock amount", "unlock authorization", "authorization released",
+            "разблокировка суммы", "разблокировка авторизации", "сумма разблокирована"
         )
         val failedOperationNotice = containsAny(
             s,
@@ -343,7 +345,7 @@ object TBankNotificationParser {
         // Some card issuers use an explicit "Auth:" prefix for a completed
         // card operation. Require the accompanying masked-card and balance
         // fields so generic authorization/OTP notices are never treated as spend.
-        Regex("""(?iu)\\bauth\\s*:\\s*.+?\\bcard\\s*\\*{1,2}\\s*\\d{4}\\b.+?\\bbal\\s*:""")
+        Regex("""(?iu)\bauth\s*:\s*.+?\bcard\s*\*{1,2}\s*\d{4}\b.+?\bbal\s*:""")
             .containsMatchIn(s) -> OperationType.PURCHASE
         containsAny(s, "кэшбэк", "кешбэк", "cashback", "начислен бонус", "бонусы за покуп", "keshbek", "cash back") &&
             !containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment", "oplata", "pokupka") -> OperationType.CASHBACK
@@ -452,7 +454,7 @@ object TBankNotificationParser {
         // amount, then the masked card and cardholder ("Auth: SHOP 586 RUR
         // Card **1234 NAME BAL: ..."). Capture only the merchant segment.
         val authFormatMerchant = Regex(
-            """(?imu)^[\\t ]*auth\\s*:\\s*(.+?)\\s+\\d[\\d\\t \\u00A0]*(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:\\.|лей|ля)?|RUB|RUR|р(?=\\s|$|[;:,.]))\\s+card\\s*\\*{1,2}\\s*\\d{4}\\b"""
+            """(?imu)^[\t ]*auth\s*:\s*(.+?)\s+\d[\d\t \u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))\s+card\s*\*{1,2}\s*\d{4}\b"""
         ).find(raw)?.groupValues?.getOrNull(1)?.trim()
             ?.let(::usableMerchantCandidate)
         if (authFormatMerchant != null) return authFormatMerchant.take(80)
