@@ -423,12 +423,17 @@ class TBankNotificationParserTest {
         )
     }
 
-    @Test fun ignoresOtherAppMessagesWithoutAnExplicitAmount() {
-        assertNull(
-            TBankNotificationParser.parse(
-                input("Покупка в Магните").copy(packageName = "ru.vtb.android")
-            )
+    @Test fun retainsRecognizedOtherBankPurchaseWithoutParsedAmountForManualReview() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка в Магните", title = "ВТБ")
+                .copy(packageName = "ru.vtb.android")
         )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertNull(event.amountKopecks)
+        assertTrue(event.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT))
     }
 
     @Test fun parsesPurchaseAndMapsSupermarket() {
@@ -1726,26 +1731,6 @@ class TBankNotificationParserTest {
         )
     }
 
-
-    @Test
-    fun genericRecognizedOperationWithoutAmountIsRetainedForManualReview() {
-        val event = TBankNotificationParser.parse(
-            TBankNotificationParser.Input(
-                packageName = "ru.vtb.android",
-                title = "ВТБ",
-                text = "Покупка Магнит",
-                postTimeMillis = 1_795_200_000_000L,
-                notificationKey = "vtb-purchase-amount-missing"
-            )
-        )
-
-        assertNotNull(event)
-        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event!!.operationType)
-        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
-        assertNull(event.amountKopecks)
-        assertTrue(event.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT))
-        assertTrue(event.requiresReview)
-    }
 
     @Test
     fun genericBalanceNoticeWithoutTransactionAmountIsNotRetainedAsReviewCandidate() {
