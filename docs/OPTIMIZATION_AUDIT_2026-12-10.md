@@ -351,6 +351,29 @@ During the voice stage, test the actual recognizer availability and Russian-lang
 
 **Source:** https://www.bankorange.ru/download/new/BankOrange_Pamyatka%20SMS.PDF
 
+### BANK-004 — Use only explicitly labelled bank transaction references for cross-delivery deduplication
+
+**Change made**
+- Extract `ID операции`, `ID транзакции`, `Номер операции`, `Transaction ID`, `Operation ID`, and `RRN` only when explicitly labelled and followed by a sufficiently long identifier.
+- A supplied structured bank reference remains authoritative over a reference found in the text.
+- The extracted reference is namespaced by the source application through the existing adapter and becomes the stable deduplication identity ahead of the Android delivery key.
+- Authorization codes, masked card tails, amounts, dates and unlabelled numeric strings are explicitly excluded.
+
+**Tests**
+- Russian and English operation-reference labels.
+- RRN extraction.
+- Structured input reference precedence.
+- Authorization code/card-tail rejection.
+- Same generic-bank transaction replayed with different Android delivery keys is queued once.
+- Existing same-merchant/same-amount transactions without stable IDs remain separate.
+
+**Evidence boundary**
+- This is a conservative label-based extraction rule, not a claim that every bank emits these labels. A bank-specific fixture is still required before adding any new reference format.
+- Public SMS-template rules distinguish actual account operations from card authorization notifications; authorization codes are therefore not promoted into transaction IDs or used as evidence that an operation completed. Sources: [MTS transaction and service SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-mts), [Rostelecom SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-rostelekom).
+
+**Next validation**
+Run full CI and verify that stable bank references collapse only true re-deliveries while different references, different packages and same-amount/same-merchant operations remain separate.
+
 ### BANK-002 — Bank-source support must be verified by real notification fixtures
 
 **Evidence**

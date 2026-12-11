@@ -117,6 +117,34 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(10_000L, saved.amountKopecks)
     }
 
+    @Test fun genericBankReferenceDeduplicatesAcrossDifferentAndroidDeliveryKeys() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        fun vtbEvent(deliveryKey: String) = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽; ID операции: VTB-20261211012345",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = deliveryKey
+            )
+        )!!
+
+        val first = vtbEvent("notification-slot@1000")
+        val replay = vtbEvent("notification-slot@2000")
+        assertNotEquals(first.notificationKey, replay.notificationKey)
+        assertEquals(first.safeDeduplicationKey, replay.safeDeduplicationKey)
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(first, "ru.vtb.android", "first delivery")
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            queue.enqueue(replay, "ru.vtb.android", "redelivery with a new Android key")
+        )
+        assertEquals(1, queue.loadPending().size)
+    }
+
     @Test fun sameMerchantAndAmountWithoutStableIdentityRemainSeparate() {
         val queue = NotificationReviewQueueRepository(MemoryStore())
         queue.enqueue(event("Покупка КрасАвтоТранс 48 ₽"), packageName, "first")

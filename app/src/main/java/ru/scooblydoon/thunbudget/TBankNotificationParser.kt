@@ -181,8 +181,12 @@ object TBankNotificationParser {
         // Prefer an explicitly labelled transaction date from the bank payload;
         // the Android notification timestamp remains the safe fallback.
         val observedAtMillis = parseTransactionTimestamp(raw, source.postTimeMillis)
-        val stableId = source.bankReferenceId?.takeIf { it.isNotBlank() }
-            ?: source.notificationKey?.takeIf { it.isNotBlank() }
+        // Prefer an explicitly supplied bank reference, otherwise extract only
+        // strongly labelled operation IDs from the notification text. Generic
+        // numbers, masked cards and authorization codes are never transaction IDs.
+        val bankReferenceId = source.bankReferenceId?.takeIf { it.isNotBlank() }
+            ?: extractBankReferenceId(raw)
+        val stableId = bankReferenceId ?: source.notificationKey?.takeIf { it.isNotBlank() }
         // Each source adapter owns its namespace to preserve legacy keys and prevent cross-bank collisions.
         val dedupeKey = stableId?.let { adapter.deduplicationNamespace + ":" + source.packageName + ":" + it }
         val confidence = when {
@@ -195,10 +199,25 @@ object TBankNotificationParser {
 
         return ParsedEvent(
             type, flow, amount, currency, merchant, category, observedAtMillis,
-            source.notificationKey, source.bankReferenceId, source.maskedAccount,
+            source.notificationKey, bankReferenceId, source.maskedAccount,
             reasons.distinct(), confidence, dedupeKey
         )
     }
+
+    /**
+     * Extract a transaction reference only when a bank explicitly labels it.
+     * Do not use authorization codes, card tails, amounts, dates or arbitrary
+     * numbers: those are not globally stable transaction identities.
+     */
+    private val labelledBankReferencePattern = Regex(
+        """(?iu)(?:^|[\\s;|])(?:id\\s+(?:операции|транзакции)|(?:номер|№)\\s+(?:операции|транзакции)|(?:операция|транзакция)\\s+(?:id|номер)|(?:transaction|operation)\\s+(?:id|number|no\\.?)|rrn)\\s*(?:[:#=№]\\s*)?([a-z0-9][a-z0-9-]{5,31})(?![\\p{L}\\p{N}-])"""
+    )
+
+    private fun extractBankReferenceId(raw: String): String? =
+        labelledBankReferencePattern.find(raw)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.uppercase(Locale.ROOT)
 
     private val signedSberMerchantLinePattern = Regex(
         """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""

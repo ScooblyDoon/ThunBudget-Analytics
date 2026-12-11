@@ -1201,6 +1201,63 @@ class TBankNotificationParserTest {
         assertNull(TBankNotificationParser.notificationDeliveryKey(null, 1000L))
     }
 
+    @Test
+    fun explicitRussianOperationIdBecomesStableBankReference() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Покупка Магнит 300 ₽; ID операции: VTB-20261211012345",
+                title = "ВТБ",
+                key = "notification-slot@1000"
+            ).copy(packageName = "ru.vtb.android")
+        )!!
+
+        assertEquals("VTB-20261211012345", event.bankReferenceId)
+        assertEquals("bank:ru.vtb.android:VTB-20261211012345", event.safeDeduplicationKey)
+    }
+
+    @Test
+    fun labelledNumberOperationAndRrnFormatsAreExtracted() {
+        val numberOperation = TBankNotificationParser.parse(
+            input("Оплата 125 ₽; Номер операции: 123456789012")
+                .copy(packageName = "ru.alfa.android")
+        )!!
+        val rrn = TBankNotificationParser.parse(
+            input("Покупка Кафе 450 ₽; RRN: 987654321098")
+                .copy(packageName = "ru.alfa.android")
+        )!!
+
+        assertEquals("123456789012", numberOperation.bankReferenceId)
+        assertEquals("987654321098", rrn.bankReferenceId)
+        assertEquals(numberOperation.safeDeduplicationKey.substringBeforeLast(":"),
+            rrn.safeDeduplicationKey.substringBeforeLast(":"))
+        assertNotEquals(numberOperation.safeDeduplicationKey, rrn.safeDeduplicationKey)
+    }
+
+    @Test
+    fun explicitInputBankReferenceOverridesAnyReferenceFoundInText() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка Магнит 300 ₽; ID операции: TEXT-123456")
+                .copy(
+                    packageName = "ru.vtb.android",
+                    bankReferenceId = "API-987654"
+                )
+        )!!
+
+        assertEquals("API-987654", event.bankReferenceId)
+        assertEquals("bank:ru.vtb.android:API-987654", event.safeDeduplicationKey)
+    }
+
+    @Test
+    fun authorizationCodesMaskedCardTailsAndUnlabelledNumbersAreNotBankReferences() {
+        val event = TBankNotificationParser.parse(
+            input("Покупка Магнит 300 ₽; код авторизации: 123456; карта **1234; баланс 22 288 ₽")
+                .copy(packageName = "ru.vtb.android")
+        )!!
+
+        assertNull(event.bankReferenceId)
+        assertNull(event.safeDeduplicationKey)
+    }
+
     @Test fun stableNotificationKeyProducesDeduplicationKey() {
         val event = TBankNotificationParser.parse(input("Покупка Магнит 100 ₽", key = "notification-123"))!!
         assertEquals("tbank:${TBankNotificationParser.T_BANK_PACKAGE}:notification-123", event.safeDeduplicationKey)
