@@ -1519,4 +1519,73 @@ class TBankNotificationParserTest {
     }
 
 
+
+    @Test
+    fun genericBankOrangeAuthCardTemplateUsesTransactionAmountAndMerchant() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Auth: STREET BAR 586.00 RUR Card **2656 IVAN IVANOV BAL: 22 288.08 (Kredit: 10 000.00) 2014-11-09 19:53:56",
+                title = "BankOrange",
+                key = "bankorange-auth-card"
+            ).copy(packageName = "ru.example.bankorange")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(58_600L, event.amountKopecks)
+        assertEquals("RUB", event.currency)
+        assertEquals("STREET BAR", event.merchant)
+    }
+
+    @Test
+    fun genericBankFailedAndUnlockTemplatesAreNotTransactions() {
+        val messages = listOf(
+            "Not enough money: RUZOVSKAYA,16,A 10 000.00 RUR Card **1057 2014-10-22 16:57:30",
+            "Invalid PIN Code: RUZOVSKAYA,16,A 100.00 RUR Card **1057 2014-10-22 16:57:04",
+            "Unlock amount: OOO FORTUNA 381.00 RUR Card **1057 IVAN IVANOV BAL: 5 484.27"
+        )
+
+        messages.forEachIndexed { index, message ->
+            assertTrue(
+                "Non-final bank status must be rejected: $message",
+                TBankNotificationParser.isNonFinalNotice(message)
+            )
+            assertNull(
+                TBankNotificationParser.parse(
+                    input(message, title = "BankOrange", key = "bankorange-nonfinal-$index")
+                        .copy(packageName = "ru.example.bankorange")
+                )
+            )
+        }
+    }
+
+    @Test
+    fun genericBankPurchaseCancellationRemainsReviewNotExpense() {
+        val event = TBankNotificationParser.parse(
+            input(
+                "Otmena pokupki: OOO FORTUNA 381.00 RUR Card **1057 IVAN IVANOV BAL: 5 484.27 (Kredit: 10 000.00)",
+                title = "BankOrange",
+                key = "bankorange-purchase-cancelled"
+            ).copy(packageName = "ru.example.bankorange")
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.REVERSAL, event.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, event.flow)
+        assertEquals(38_100L, event.amountKopecks)
+        assertTrue(event.requiresReview)
+    }
+
+    @Test
+    fun genericAuthWithoutMaskedCardAndBalanceFieldsIsNotACompletedPurchase() {
+        assertNull(
+            TBankNotificationParser.parse(
+                input(
+                    "Auth: операция 586.00 RUR",
+                    title = "Bank",
+                    key = "generic-auth-without-card-evidence"
+                ).copy(packageName = "ru.example.bank")
+            )
+        )
+    }
+
 }

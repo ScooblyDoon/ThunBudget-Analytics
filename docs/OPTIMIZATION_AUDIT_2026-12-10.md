@@ -285,6 +285,22 @@ During the voice stage, test the actual recognizer availability and Russian-lang
 
 **Priority:** P1 for the voice stage.
 
+
+### BANK-003 — Legacy Latin-labelled card-alert templates
+
+**Evidence**
+- Bank Orange's published SMS information memo documents explicit `Auth:` card-operation messages with the merchant, operation amount, masked card, cardholder, balance, and event date.
+- The same memo documents `Not enough money`, `Invalid PIN Code`, `Otmena pokupki`, and `Unlock amount` status styles.
+- This is a documented SMS structure (the memo contains 2014 examples), not proof that a current Android banking app emits the same text in push notifications.
+
+**Action**
+- Treat `Auth:` as a completed purchase only when the message also contains a masked-card marker and a balance field.
+- Extract the merchant before the amount and never mistake the cardholder, card digits, balance, or credit-limit amount for the merchant/transaction sum.
+- Reject insufficient-funds, invalid-PIN, and authorization-unlock notices as non-final; keep purchase cancellation in REVIEW rather than importing it as a new expense.
+- Keep this as synthetic regression coverage until a real, sanitized Android push fixture is available.
+
+**Source:** https://www.bankorange.ru/download/new/BankOrange_Pamyatka%20SMS.PDF
+
 ### BANK-002 — Bank-source support must be verified by real notification fixtures
 
 **Evidence**

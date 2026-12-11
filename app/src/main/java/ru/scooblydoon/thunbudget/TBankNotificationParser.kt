@@ -284,6 +284,7 @@ object TBankNotificationParser {
             "перевод отклонен", "перевод не выполнен", "перевод не прошел",
             "отказано в переводе", "операция отклонена", "транзакция отклонена",
             "платеж отклонен", "покупка отклонена",
+            "not enough money", "invalid pin code", "wrong pin code", "incorrect pin code",
             "transfer declined", "transfer failed", "operation declined"
         )
         return verificationNotice || scheduledOrReminderNotice ||
@@ -339,6 +340,11 @@ object TBankNotificationParser {
     }
 
     private fun classify(s: String): OperationType = when {
+        // Some card issuers use an explicit "Auth:" prefix for a completed
+        // card operation. Require the accompanying masked-card and balance
+        // fields so generic authorization/OTP notices are never treated as spend.
+        Regex("""(?iu)\\bauth\\s*:\\s*.+?\\bcard\\s*\\*{1,2}\\s*\\d{4}\\b.+?\\bbal\\s*:""")
+            .containsMatchIn(s) -> OperationType.PURCHASE
         containsAny(s, "кэшбэк", "кешбэк", "cashback", "начислен бонус", "бонусы за покуп", "keshbek", "cash back") &&
             !containsAny(s, "покупка", "оплата", "оплачено", "списание", "платеж", "платёж", "purchase", "payment", "oplata", "pokupka") -> OperationType.CASHBACK
         containsAny(s, "возврат", "возвращено", "вернули", "refund", "vozvrat", "vozvrashcheno", "vernuli") -> OperationType.REFUND
@@ -442,6 +448,15 @@ object TBankNotificationParser {
     }
 
     private fun extractMerchant(raw: String, normalized: String, title: String?): String? {
+        // Legacy Latin-labelled card alerts place the merchant before the
+        // amount, then the masked card and cardholder ("Auth: SHOP 586 RUR
+        // Card **1234 NAME BAL: ..."). Capture only the merchant segment.
+        val authFormatMerchant = Regex(
+            """(?imu)^[\\t ]*auth\\s*:\\s*(.+?)\\s+\\d[\\d\\t \\u00A0]*(?:[.,]\\d{1,2})?\\s*(?:₽|руб(?:\\.|лей|ля)?|RUB|RUR|р(?=\\s|$|[;:,.]))\\s+card\\s*\\*{1,2}\\s*\\d{4}\\b"""
+        ).find(raw)?.groupValues?.getOrNull(1)?.trim()
+            ?.let(::usableMerchantCandidate)
+        if (authFormatMerchant != null) return authFormatMerchant.take(80)
+
         // Preserve a named transfer counterparty as the operation title.
         val counterpartyPattern = Regex("""(?iu)(?:поступление\s+от|зачисление\s+от|деньги\s+(?:прилетели|пришли)\s+от|перевод\s+(?:от|на)|в\s+пользу|отправитель|от\s+кого|по\s+сбп\s+от|получатель|кому|postuplenie\s+ot|zachislenie\s+ot|perevod\s+(?:ot|na)|otpravitel|ot\s+kogo|poluchatel|komu)\s*[:—-]?\s*([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9 .'-]{1,48}?)(?=\s+(?:\d[\d\s.,]*\s*(?:₽|руб|RUB|RUR|р(?=\s|$|[;:,.]))|карта\s*\*|\*\d{4}|баланс|остаток|balans|ostatok)|$)""")
         val counterparty = counterpartyPattern.findAll(raw)
@@ -609,7 +624,7 @@ object TBankNotificationParser {
                     "снятие наличных", "выдача наличных", "внесение наличных",
                     "перечисление", "подписка", "возврат", "возвращено", "вернули", "refund",
                     "отмена", "аннулирован", "otmena", "annulirovan",
-                    "pokupka", "oplata", "spisanie", "spisano", "platezh",
+                    "pokupka", "oplata", "spisanie", "spisano", "platezh", "auth",
                     "perevod", "perevedeno", "pereveli", "postuplenie", "zachislenie", "zachisleno",
                     "popolnenie", "snyatie nalichnyh", "vydacha nalichnyh", "vnesenie nalichnyh",
                     "perechislenie", "podpiska", "vozvrat", "vozvrashcheno", "vernuli"
