@@ -374,6 +374,14 @@ During the voice stage, test the actual recognizer availability and Russian-lang
 - The same test marks that row imported, recreates the repository again, and verifies the stable bank ID prevents the same operation from being reintroduced after the ledger commit.
 - A second test verifies that identical raw reference values from VTB and Alfa remain separate because the source package is part of the deduplication namespace.
 
+
+
+**Crash/persistence recovery coverage added after CI run #1560**
+- Corrected the malformed-row test so it creates a fresh repository after corrupting the persisted payload; this now exercises actual decode/recovery rather than the old instance's in-memory cache.
+- Added a failure scenario where the finance ledger has already accepted an expense but persisting the queue's `IMPORTED` status fails.
+- The test verifies that the last durable `PENDING` row and its stable bank reference survive repository recreation, a redelivery is not inserted again, and the `IMPORTED` transition can be retried later and remains durable after another restart.
+- This validates the queue-side half of the two-phase import guard. The UI/ledger side still relies on the stable ledger ID derived from the queue row ID and remains part of Pixel 8 practical acceptance.
+
 **Evidence boundary**
 - This is a conservative label-based extraction rule, not a claim that every bank emits these labels. A bank-specific fixture is still required before adding any new reference format.
 - Public SMS-template rules distinguish actual account operations from card authorization notifications; authorization codes are therefore not promoted into transaction IDs or used as evidence that an operation completed. Sources: [MTS transaction and service SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-mts), [Rostelecom SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-rostelekom).

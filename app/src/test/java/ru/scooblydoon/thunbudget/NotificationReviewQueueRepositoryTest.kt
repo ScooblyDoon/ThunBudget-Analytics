@@ -727,12 +727,83 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals("bank:$packageName:notification-123", queue.loadAll().single().stableDeduplicationKey)
     }
 
-    @Test fun malformedRowDoesNotEraseOtherValidRows() {
+    @Test fun malformedRowDoesNotEraseOtherValidRowsAfterRepositoryRestart() {
         val store = MemoryStore()
         val queue = NotificationReviewQueueRepository(store) { "valid-id" }
-        queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "valid")
-        store.value = store.value + "broken-row\n"
-        assertEquals(1, queue.loadPending().size)
+        queue.enqueue(event("Покупка Магнит 100 ₽", key = "valid-key"), packageName, "valid")
+        val persisted = store.value!!
+        val header = persisted.substringBefore('\n')
+        val rows = persisted.substringAfter('\n')
+        store.value = "$header\nbroken-row\n$rows"
+
+        // Recreate the repository so the test exercises real decode/recovery,
+        // not the old instance's process-local snapshot cache.
+        val reopened = NotificationReviewQueueRepository(store)
+        val recovered = reopened.loadPending()
+
+        assertEquals(1, recovered.size)
+        assertEquals("valid-id", recovered.single().id)
+        assertEquals("valid", recovered.single().sourcePayload)
+        assertEquals("valid-key", recovered.single().notificationKey)
+    }
+
+    @Test
+    fun failedImportedStatusWriteKeepsStablePendingIdentityAndCanRetryAfterRestart() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "bank-operation" }
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽; ID операции: VTB-20261211012345",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = "delivery-1"
+            )
+        )!!
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(event, "ru.vtb.android", "original notification")
+        )
+        val item = queue.loadAll().single()
+
+        // Model the financial ledger write succeeding before the queue's
+        // IMPORTED marker can be committed.
+        store.failWrites = true
+        assertFalse(queue.markImported(item.id, "expense-765", 1_795_000_100_000L))
+        assertEquals(NotificationQueueStatus.PENDING, queue.loadAll().single().status)
+
+        val reopenedAfterStorageFailure = NotificationReviewQueueRepository(store)
+        assertEquals(NotificationQueueStatus.PENDING, reopenedAfterStorageFailure.loadAll().single().status)
+        val redelivery = event.copy(notificationKey = "delivery-2")
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            reopenedAfterStorageFailure.enqueue(redelivery, "ru.vtb.android", "redelivery")
+        )
+        assertEquals(1, reopenedAfterStorageFailure.loadAll().size)
+
+        store.failWrites = false
+        assertTrue(
+            reopenedAfterStorageFailure.markImported(
+                item.id,
+                "expense-765",
+                1_795_000_200_000L
+            )
+        )
+        val reopenedAfterRetry = NotificationReviewQueueRepository(store)
+        val imported = reopenedAfterRetry.loadAll().single()
+        assertEquals(NotificationQueueStatus.IMPORTED, imported.status)
+        assertEquals("expense-765", imported.importedLedgerId)
+        assertEquals("VTB-20261211012345", imported.bankReferenceId)
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_REVIEWED,
+            reopenedAfterRetry.enqueue(
+                redelivery.copy(notificationKey = "delivery-3"),
+                "ru.vtb.android",
+                "replay after imported status retry"
+            )
+        )
+        assertTrue(reopenedAfterRetry.loadActionable().isEmpty())
     }
 
     @Test fun failedPersistenceIsReportedAndDoesNotPretendToSucceed() {
