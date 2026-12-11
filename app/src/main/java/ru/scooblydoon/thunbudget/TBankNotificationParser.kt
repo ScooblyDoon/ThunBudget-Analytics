@@ -139,8 +139,12 @@ object TBankNotificationParser {
             classifiedType
         }
         val amount = parseAmountKopecks(raw, type, signedSberMerchantPurchase)
-        // Vendor adapters decide how much evidence is required before a callback
-        // can enter the review queue. The generic fallback is intentionally strict.
+        // A foreign-currency transaction followed by a RUB exchange rate/balance
+        // is not a RUB purchase. Never use the converted amount as the transaction
+        // sum or create a review item that could be mistaken for a RUB ledger row.
+        if (hasExplicitForeignCurrencyTransactionAmount(raw)) return null
+        // A clearly classified operation may be retained for manual review even
+        // when its amount is unavailable or ambiguous.
         if (!adapter.accepts(type, amount)) return null
         val currency = if (Regex("""(?i)(₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))""").containsMatchIn(raw)) "RUB" else null
         val extractedMerchant = extractMerchant(raw, normalized, source.title)
@@ -616,6 +620,28 @@ object TBankNotificationParser {
      * transaction. Informational labels are evaluated per amount, not by
      * deleting broad regex spans from the whole notification.
      */
+    private val explicitForeignCurrencyAmountPattern = Regex(
+        """(?iu)(?<![\\p{L}\\d])(?:(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK)\\s*)?(?:[$€£¥₸]\\s*)?\\d+(?:[\\s\\u00A0]\\d{3})*(?:[.,]\\d{1,2})?\\s*(?:USD|EUR|GBP|CNY|CNH|KZT|BYN|AMD|GEL|TRY|AED|THB|INR|JPY|CHF|CAD|AUD|HKD|SGD|KRW|VND|UZS|AZN|PLN|CZK|SEK|NOK|DKK|[$€£¥₸])(?![\\p{L}\\d])"""
+    )
+
+    private fun hasExplicitForeignCurrencyTransactionAmount(raw: String): Boolean {
+        val match = explicitForeignCurrencyAmountPattern.find(raw) ?: return false
+        val prefix = raw.substring(0, match.range.first).lowercase(Locale.ROOT)
+        val transactionLabels = listOf(
+            "покупка", "оплата", "оплачено", "оплатили", "оплатил", "оплатила",
+            "заплатили", "заплатил", "заплатила", "списание", "списано",
+            "перевод", "перевели", "поступление", "зачисление",
+            "purchase", "payment", "transfer", "withdrawal", "cash withdrawal"
+        )
+        val informationalLabels = listOf(
+            "курс", "обменный курс", "курс обмена", "exchange rate",
+            "комиссия", "комисс", "остаток", "баланс", "доступно"
+        )
+        val transactionPosition = transactionLabels.maxOfOrNull { prefix.lastIndexOf(it) } ?: -1
+        val informationalPosition = informationalLabels.maxOfOrNull { prefix.lastIndexOf(it) } ?: -1
+        return transactionPosition >= 0 && transactionPosition > informationalPosition
+    }
+
     private fun parseAmountKopecks(
         raw: String,
         type: OperationType,
