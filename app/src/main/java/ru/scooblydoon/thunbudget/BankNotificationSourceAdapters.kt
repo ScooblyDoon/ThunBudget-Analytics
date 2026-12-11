@@ -6,7 +6,7 @@ package ru.scooblydoon.thunbudget
  */
 internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
     Regex(
-        """(?iu)(?:банк|bank|\bвтб\b|тинькофф|т[\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\s*барс|урабр|зенит|уралсиб|уральсиб|мкб|московский\s+кредитный|модульбанк|точка|делобанк|дом\s*рф|синара|авангард|бкс|юникредит|ренессанс|хлынов|кубань\s+кредит|открытие|свой\s+банк)"""
+        """(?iu)(?:банк|bank|\bвтб\b|тинькофф|т[\s‐‑‒–—-]?банк|альфа|сбер|газпром|райффайзен|совком|промсвязь|россельхоз|псб|мтс|озон|почта|росбанк|ак\s*барс|урабр|зенит|уралсиб|уральсиб|мкб|московский\s+кредитный|модульбанк|точка|делобанк|дом\s*рф|синара|бспб|bspb|банк\s+санкт[\s-]*петербург|bank\s+saint[\s-]*petersburg|ренессанс|rencredit|crediteuropa|credit\s+europa|cifra|цифра|хоум\s*кредит|home\s*credit|homecredit|хоум\s*банк|home\s*bank|homebank|летобанк|letobank|авангард|бкс|юникредит|ренессанс|хлынов|кубань\s+кредит|открытие|свой\s+банк)"""
     ).containsMatchIn(normalizeBankNotificationWhitespace(value))
 
 /**
@@ -18,7 +18,7 @@ internal fun isLikelyBankNotificationSource(packageName: String, applicationLabe
     val source = (packageName + " " + applicationLabel.orEmpty()).lowercase()
     val markers = listOf(
         "sber", "sbrf", "сбер", "tinkoff", "тинькофф", "t-bank", "т-банк",
-        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "bank", "банк"
+        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "homecredit", "home credit", "хоум кредит", "homebank", "home bank", "хоумбанк", "хоум банк", "letobank", "летобанк", "zhuck.webapp", "ru.zhuck", "akbars", "crediteuropa", "cz.bsc.rc", "bspb", "bankffin", "mcbankrus", "ru.yoo.money", "yoo", "юmoney", "юмани", "ru.mw", "qiwi", "киви", "ru.lewis.dbo", "lewis", "ru.cupis.wallet", "cupis", "цупис", "bank", "банк"
     )
     return markers.any(source::contains)
 }
@@ -83,6 +83,33 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
             .filter { it.isNotBlank() }
             .joinToString("\n")
             .let(::normalizeBankNotificationWhitespace)
+
+        // Sber's published friendly notification style includes the exact phrase
+        // "Перевели деньги со скоростью света" for a completed outgoing transfer.
+        // Keep this interpretation source-specific; do not generalize it to other apps.
+        val hasFriendlyOutgoingTransferPhrase = Regex(
+            """(?iu)\bперевели\s+деньги\s+со\s+скоростью\s+света\b"""
+        ).containsMatchIn(raw)
+        if (hasFriendlyOutgoingTransferPhrase) {
+            val title = listOf("Исходящий перевод", input.title?.trim()?.takeIf(String::isNotBlank))
+                .filterNotNull()
+                .joinToString("\n")
+            return input.copy(title = title)
+        }
+
+        // Sber's Cat and Anime styles use salary wording without the usual
+        // "зачисление/поступление" terms. Restrict this mapping to Sber so a
+        // generic app cannot turn a motivational message into a financial income.
+        val hasFriendlySalaryPhrase = Regex(
+            """(?iu)(?:зарплата\s+на\s+твои\s+хотелки|зарплата\s*[,!:—-]?\s*пусть\s+хватит\s+на\s+вс[её]|твоя\s+награда\s+за\s+труд)"""
+        ).containsMatchIn(raw)
+        if (hasFriendlySalaryPhrase) {
+            val title = listOf("Зачисление зарплаты", input.title?.trim()?.takeIf(String::isNotBlank))
+                .filterNotNull()
+                .joinToString("\n")
+            return input.copy(title = title)
+        }
+
         val hasSignedNegativeAmount = Regex(
             """(?iu)(?:^|[\s:])[-−–—]\s*\d[\d\s\u00A0]*(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)"""
         ).containsMatchIn(raw)
@@ -123,8 +150,9 @@ internal object SberBankNotificationSourceAdapter : BankNotificationSourceAdapte
 
 /**
  * Conservative fallback for other payment/banking apps.
- * A notification is considered a transaction candidate only when both the
- * operation kind and the transaction amount are explicit in the message.
+ * A clearly classified operation is retained even when its amount is absent
+ * or ambiguous, so the review queue can ask the user to correct it manually.
+ * Unknown messages and pure balance notices are still excluded.
  */
 internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAdapter {
     override val deduplicationNamespace: String = "bank"
@@ -135,11 +163,13 @@ internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAda
     override fun prepare(input: TBankNotificationParser.Input): TBankNotificationParser.Input =
         input
 
+    @Suppress("UNUSED_PARAMETER")
     override fun accepts(
         operationType: TBankNotificationParser.OperationType,
         amountKopecks: Long?
     ): Boolean =
-        operationType != TBankNotificationParser.OperationType.UNKNOWN && amountKopecks != null
+        operationType != TBankNotificationParser.OperationType.UNKNOWN &&
+            operationType != TBankNotificationParser.OperationType.BALANCE_NOTICE
 }
 
 /** Ordered registry: exact vendor adapters first, conservative generic fallback last. */

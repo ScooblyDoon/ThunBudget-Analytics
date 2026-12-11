@@ -25,7 +25,7 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
-    fun otherPackagesUseStrictGenericAdapter() {
+    fun genericAdapterKeepsRecognizedOperationsForManualReviewWhenAmountIsMissing() {
         val adapter = BankNotificationSourceAdapterRegistry.resolve("ru.vtb.android")
 
         assertSame(GenericBankNotificationSourceAdapter, adapter)
@@ -35,9 +35,15 @@ class BankNotificationSourceAdaptersTest {
                 12_500L
             )
         )
-        assertFalse(
+        assertTrue(
             adapter.accepts(
                 TBankNotificationParser.OperationType.PURCHASE,
+                null
+            )
+        )
+        assertTrue(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.TRANSFER_IN,
                 null
             )
         )
@@ -45,6 +51,12 @@ class BankNotificationSourceAdaptersTest {
             adapter.accepts(
                 TBankNotificationParser.OperationType.UNKNOWN,
                 12_500L
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.BALANCE_NOTICE,
+                null
             )
         )
     }
@@ -63,6 +75,18 @@ class BankNotificationSourceAdaptersTest {
         assertFalse(
             adapter.accepts(
                 TBankNotificationParser.OperationType.TRANSFER_OUT,
+                null
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.UNKNOWN,
+                null
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.BALANCE_NOTICE,
                 null
             )
         )
@@ -282,6 +306,80 @@ class BankNotificationSourceAdaptersTest {
         assertTrue(isLikelyBankNotificationSource("ru.sberbankmobile", "СберБанк"))
         assertTrue(isLikelyBankNotificationSource("com.vendor.wrapper", "Альфа-Банк"))
         assertFalse(isLikelyBankNotificationSource("com.android.systemui", "System UI"))
+    }
+
+    @Test
+    fun additionalRussianBankPackagesAreRecognizedForBoundedCaptureDiagnostics() {
+        assertTrue(isLikelyBankNotificationSource("ru.homecredit.mycredit", null))
+        assertTrue(isLikelyBankNotificationSource("ru.letobank.Prometheus", null))
+    }
+
+    @Test
+    fun sberSignedHomeCreditCounterpartyIsRecognizedAsOutgoingTransfer() {
+        val title = "− 4 ₽ Хоум Кредит"
+        val balance = "90,00 ₽ ••1234"
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = title,
+                text = balance,
+                bigText = balance,
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(400L, event.amountKopecks)
+        assertEquals("Хоум Кредит", event.merchant)
+    }
+
+    @Test
+    fun expandedRussianBankAndPaymentAppIdentifiersAreIncludedInCaptureAudit() {
+        listOf(
+            "ru.zhuck.webapp",                    // Точка
+            "ru.akbars.mobile",                   // Ак Барс
+            "com.idamobile.android.crediteuropa", // Кредит Европа Банк
+            "cz.bsc.rc",                          // Ренессанс Банк
+            "ru.bspb",                            // Банк Санкт-Петербург
+            "com.bankffin.portfolio",             // Цифра банк
+            "ru.mcbankrus.MCBankRus",             // МС Банк Рус
+            "ru.yoo.money",                       // ЮMoney
+            "ru.mw",                              // QIWI
+            "ru.lewis.dbo",                       // МТС Деньги
+            "ru.cupis.wallet"                     // ЦУПИС
+        ).forEach { packageName ->
+            assertTrue(
+                "Источник должен попадать в диагностический журнал: $packageName",
+                isLikelyBankNotificationSource(packageName, null)
+            )
+            assertSame(
+                "Дополнительная диагностика не должна менять общий парсер",
+                GenericBankNotificationSourceAdapter,
+                BankNotificationSourceAdapterRegistry.resolve(packageName)
+            )
+        }
+    }
+
+    @Test
+    fun sberSignedBspbCounterpartyIsRecognizedAsOutgoingTransfer() {
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.sberbankmobile",
+                title = "− 7 ₽ БСПБ",
+                text = "90,00 ₽ ••1234",
+                postTimeMillis = 1L,
+                sourceApplicationLabel = "СберБанк"
+            )
+        )
+
+        assertNotNull(event)
+        assertEquals(TBankNotificationParser.OperationType.TRANSFER_OUT, event!!.operationType)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, event.flow)
+        assertEquals(700L, event.amountKopecks)
+        assertEquals("БСПБ", event.merchant)
     }
 
     @Test

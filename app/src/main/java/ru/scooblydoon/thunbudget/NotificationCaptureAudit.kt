@@ -307,15 +307,17 @@ internal object NotificationCaptureAuditRepositoryProvider {
  */
 internal object BankNotificationFinancialCandidateDetector {
     private val amountPattern = Regex(
-        """(?iu)(?:^|[^\p{L}\d])(?:\+|[-−–—])?\s*(?:\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB)(?!\p{L})"""
+        """(?iu)(?:^|[^\p{L}\d])(?:\+|[-−–—])?\s*(?:\d{1,3}(?:[\s\u00A0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))(?!\p{L})"""
     )
     private val signedCounterpartyPattern = Regex(
-        """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB)[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
+        """(?imu)^[\t \u00A0]*[-−–—][\t \u00A0]*\d[\d\t \u00A0]*(?:[.,]\d{1,2})?[\t \u00A0]*(?:₽|руб(?:\.|лей|ля)?|RUB|RUR|р(?=\s|$|[;:,.]))[\t \u00A0]+([^\r\n]{2,64})[\t ]*$"""
     )
-    private val balanceCues = listOf("баланс", "остаток", "доступно на карте", "доступно на счете", "доступно на счёте")
+    private val balanceCues = listOf("баланс", "остаток", "octatok", "доступно на карте", "доступно на счете", "доступно на счёте")
     private val operationCues = listOf(
         "покуп", "оплат", "списан", "перевод", "перевел", "перевёл",
-        "перечислен", "поступлен", "зачислен", "пополн", "сбп",
+        "перечислен", "поступлен", "зачислен", "приход", "расход",
+        "prihod", "prixod", "prikhod", "raskhod", "racxod", "rashod", "rasxod",
+        "пополн", "сбп",
         "система быстрых платежей", "возврат", "возвращен", "вернули",
         "кэшбэк", "кешбэк", "cashback", "purchase", "payment", "transfer",
         "withdrawal", "deposit", "refund"
@@ -324,6 +326,9 @@ internal object BankNotificationFinancialCandidateDetector {
     fun isPotentialFinancialMessage(raw: String): Boolean {
         val normalizedRaw = normalizeBankNotificationWhitespace(raw)
         if (!amountPattern.containsMatchIn(normalizedRaw)) return false
+        // Keep the diagnostic queue aligned with the parser: failed, pending,
+        // scheduled and verification notices are not completed financial events.
+        if (TBankNotificationParser.isNonFinalNotice(normalizedRaw)) return false
         val normalized = normalize(normalizedRaw)
         val hasOperationCue = operationCues.any(normalized::contains)
         val signedLineCounterparty = signedCounterpartyPattern.find(normalizedRaw)

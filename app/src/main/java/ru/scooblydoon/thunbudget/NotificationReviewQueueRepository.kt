@@ -79,6 +79,16 @@ class NotificationReviewQueueRepository(
         )
     }
 
+    /**
+     * The listener service and MainActivity share one process-wide repository.
+     * Keep its decoded snapshot in memory so repeated UI refreshes and grouped
+     * notification callbacks do not repeatedly Base64-decode and sort the same
+     * SharedPreferences payload. The persisted value remains authoritative
+     * across process restarts.
+     */
+    private var cachedItems: List<NotificationQueueItem>? = null
+    private var cachedByStableKey: Map<String, NotificationQueueItem> = emptyMap()
+
     private data class SberQueueEventKey(
         val sourcePackage: String,
         val operationType: String,
@@ -101,20 +111,23 @@ class NotificationReviewQueueRepository(
 
     @Synchronized
     fun loadAll(): List<NotificationQueueItem> {
+        cachedItems?.let { return it }
+
         val decoded = decode(store.read().orEmpty())
         val coalesced = coalescePersistedSberRedeliveries(decoded)
         if (coalesced.size != decoded.size) {
-            // Never drop in-memory rows if persistence fails. The next read can
-            // retry the same conservative cleanup.
+            // Never hide a failed cleanup: leave the cache empty so the next
+            // read retries the same conservative migration/repair.
             if (!persist(coalesced)) {
                 return decoded.sortedWith(
                     compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id }
                 )
             }
+            return cachedItems ?: coalesced.sortedWith(
+                compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id }
+            )
         }
-        return coalesced.sortedWith(
-            compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id }
-        )
+        return updateCache(coalesced)
     }
 
     @Synchronized
@@ -135,7 +148,7 @@ class NotificationReviewQueueRepository(
         val current = loadAll().toMutableList()
         val key = event.safeDeduplicationKey
         if (key != null) {
-            val existing = current.firstOrNull { it.stableDeduplicationKey == key }
+            val existing = cachedByStableKey[key]
             if (existing != null) return if (existing.status == NotificationQueueStatus.PENDING)
                 NotificationQueueEnqueueResult.ALREADY_QUEUED else NotificationQueueEnqueueResult.ALREADY_REVIEWED
         }
@@ -538,8 +551,25 @@ class NotificationReviewQueueRepository(
         return persist(current.map { if (it.id == id) item.copy(status = status, decisionAtMillis = at) else it })
     }
 
-    private fun persist(items: List<NotificationQueueItem>): Boolean =
-        runCatching { store.write(encode(items)) }.getOrDefault(false)
+    private fun persist(items: List<NotificationQueueItem>): Boolean {
+        val saved = runCatching { store.write(encode(items)) }.getOrDefault(false)
+        if (saved) updateCache(items)
+        return saved
+    }
+
+    private fun updateCache(items: List<NotificationQueueItem>): List<NotificationQueueItem> {
+        val ordered = items.sortedWith(
+            compareBy<NotificationQueueItem> { it.observedAtMillis }.thenBy { it.id }
+        )
+        val stableIndex = LinkedHashMap<String, NotificationQueueItem>()
+        ordered.forEach { item ->
+            val key = item.stableDeduplicationKey
+            if (key != null && !stableIndex.containsKey(key)) stableIndex[key] = item
+        }
+        cachedItems = ordered
+        cachedByStableKey = stableIndex
+        return ordered
+    }
 
     private fun encode(items: List<NotificationQueueItem>): String = buildString {
         append(HEADER).append('\n')

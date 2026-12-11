@@ -7,9 +7,15 @@ class NotificationReviewQueueRepositoryTest {
     private class MemoryStore : NotificationQueueStore {
         var value: String? = null
         var failWrites = false
-        override fun read(): String? = value
+        var readCount = 0
+        var writeCount = 0
+        override fun read(): String? {
+            readCount++
+            return value
+        }
         override fun write(value: String): Boolean {
             if (failWrites) return false
+            writeCount++
             this.value = value
             return true
         }
@@ -23,6 +29,224 @@ class NotificationReviewQueueRepositoryTest {
                 postTimeMillis = 1_795_000_000_000L, notificationKey = key, bankReferenceId = ref
             )
         )!!
+
+    @Test
+    fun unclassifiedFinancialNotificationIsQueuedForManualCorrectionWithoutGuessing() {
+        val packageName = "ru.sberbankmobile"
+        val input = TBankNotificationParser.Input(
+            packageName = packageName,
+            title = "− 94,99 ₽ Иван Петров",
+            text = "5,82 ₽ ••8551",
+            postTimeMillis = 1_795_200_000_000L,
+            notificationKey = "sber-unclassified-delivery"
+        )
+
+        val candidate = TBankNotificationParser.createManualReviewCandidate(input)
+        assertNotNull(candidate)
+        candidate!!
+
+        assertEquals(TBankNotificationParser.OperationType.UNKNOWN, candidate.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, candidate.flow)
+        assertNull(candidate.amountKopecks)
+        assertNull(candidate.currency)
+        assertNull(candidate.merchant)
+        assertNull(candidate.category)
+        assertTrue(candidate.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_OPERATION))
+        assertTrue(candidate.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_DIRECTION))
+        assertTrue(candidate.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT))
+
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "unclassified-review" }
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(candidate, packageName, input.text.orEmpty())
+        )
+        val pending = queue.loadPending().single()
+        assertEquals(TBankNotificationParser.Flow.REVIEW.name, pending.effectiveFlow)
+        assertNull(pending.effectiveAmountKopecks)
+
+        val reopened = NotificationReviewQueueRepository(store)
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            reopened.enqueue(candidate, packageName, "redelivered notification")
+        )
+        assertEquals(1, reopened.loadPending().size)
+
+        assertTrue(
+            reopened.editPending(
+                id = pending.id,
+                amountKopecks = 9_499L,
+                flow = TBankNotificationParser.Flow.EXPENSE.name,
+                merchant = "Иван Петров",
+                category = "Личные расходы",
+                dateIso = "2026-12-10"
+            )
+        )
+        val corrected = NotificationReviewQueueRepository(store).loadPending().single()
+        assertEquals(9_499L, corrected.effectiveAmountKopecks)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, BankNotificationFlowResolver.resolve(corrected))
+        assertEquals("Иван Петров", corrected.effectiveMerchant)
+        assertEquals("Личные расходы", corrected.effectiveCategory)
+        assertEquals("2026-12-10", corrected.effectiveDateIso)
+        assertEquals(NotificationQueueStatus.PENDING, corrected.status)
+    }
+
+    @Test
+    fun unclassifiedCandidateRejectsBalanceOnlyAndNonFinalNotifications() {
+        val packageName = "ru.example.unknownbank"
+        val base = TBankNotificationParser.Input(
+            packageName = packageName,
+            title = "Банк",
+            postTimeMillis = 1_795_200_000_000L
+        )
+
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Остаток на карте 5,82 ₽")
+            )
+        )
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Перевод 1 000 ₽ отклонён")
+            )
+        )
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Покупка 250 ₽ отклонена")
+            )
+        )
+        assertNotNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Перевод 1 000 ₽ Иван Петров")
+            )
+        )
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Код подтверждения 123456")
+            )
+        )
+    }
+
+    @Test fun genericOperationWithoutAmountRemainsActionableInTheReviewQueue() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "amount-review-item" }
+        val parsed = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит",
+                postTimeMillis = 1_795_200_000_000L,
+                notificationKey = "vtb-amount-review"
+            )
+        )!!
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(parsed, "ru.vtb.android", "Покупка Магнит")
+        )
+        val item = queue.loadActionable().single()
+        assertEquals("PURCHASE", item.operationType)
+        assertEquals("REVIEW", item.flow)
+        assertNull(item.effectiveAmountKopecks)
+        assertTrue(item.isActionable)
+    }
+
+    @Test fun foreignCurrencyPurchaseKeepsCurrencyAndManualCorrectionsAcrossRestart() {
+        val raw = "Оплата FEEDBIN.ME; 3,00 USD; Курс:34.0500, 102,15 RUB; Остаток: 2 489,00 RUB"
+        val parsed = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.mtsbank",
+                title = "МТС Банк",
+                text = raw,
+                postTimeMillis = 1_795_200_000_000L,
+                notificationKey = "mts-foreign-currency-purchase-review"
+            )
+        )!!
+
+        assertEquals(TBankNotificationParser.OperationType.PURCHASE, parsed.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, parsed.flow)
+        assertNull(parsed.amountKopecks)
+        assertEquals("USD", parsed.currency)
+
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "foreign-currency-review-item" }
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(parsed, "ru.mtsbank", raw)
+        )
+
+        val reopened = NotificationReviewQueueRepository(store)
+        val pending = reopened.loadActionable().single()
+        assertEquals("USD", pending.currency)
+        assertNull(pending.effectiveAmountKopecks)
+        assertEquals(TBankNotificationParser.Flow.REVIEW.name, pending.effectiveFlow)
+        assertEquals(NotificationQueueStatus.PENDING, pending.status)
+
+        assertTrue(
+            reopened.editPending(
+                id = pending.id,
+                amountKopecks = 30_000L,
+                flow = TBankNotificationParser.Flow.EXPENSE.name,
+                category = "Покупки"
+            )
+        )
+
+        val reopenedAfterCorrection = NotificationReviewQueueRepository(store)
+        val corrected = reopenedAfterCorrection.loadActionable().single()
+        assertEquals("USD", corrected.currency)
+        assertEquals(30_000L, corrected.effectiveAmountKopecks)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE.name, corrected.effectiveFlow)
+        assertEquals("Покупки", corrected.effectiveCategory)
+        assertEquals(NotificationQueueStatus.PENDING, corrected.status)
+    }
+
+    @Test fun repeatedLoadsReuseTheDecodedSnapshotUntilTheRepositoryChanges() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "cached-item" }
+
+        assertTrue(queue.loadAll().isEmpty())
+        assertEquals(1, store.readCount)
+        repeat(10) { assertTrue(queue.loadAll().isEmpty()) }
+        assertEquals("Repeated reads must not re-decode SharedPreferences", 1, store.readCount)
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(event("Покупка Магнит 100 ₽", key = "cached-key"), packageName, "payload")
+        )
+        assertEquals(1, store.readCount)
+        assertEquals("cached-item", queue.loadAll().single().id)
+        assertEquals(1, store.readCount)
+    }
+
+    @Test fun failedQueueWriteDoesNotPublishAnUnpersistedCachedStatus() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "pending-item" }
+        queue.enqueue(event("Покупка Магнит 100 ₽", key = "stable-item"), packageName, "payload")
+        val item = queue.loadAll().single()
+        assertEquals(NotificationQueueStatus.PENDING, item.status)
+
+        store.failWrites = true
+        assertFalse(queue.reject(item.id, 500L))
+
+        assertEquals(NotificationQueueStatus.PENDING, queue.loadAll().single().status)
+        val reopened = NotificationReviewQueueRepository(store)
+        assertEquals(NotificationQueueStatus.PENDING, reopened.loadAll().single().status)
+    }
+
+    @Test fun stableDuplicateIndexPreservesReviewedIdentityAfterCacheUpdate() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "indexed-item" }
+        val candidate = event("Покупка Магнит 100 ₽", key = "indexed-key")
+
+        assertEquals(NotificationQueueEnqueueResult.INSERTED, queue.enqueue(candidate, packageName, "first"))
+        val id = queue.loadAll().single().id
+        assertTrue(queue.reject(id, 700L))
+        val writesBeforeReplay = store.writeCount
+
+        assertEquals(NotificationQueueEnqueueResult.ALREADY_REVIEWED, queue.enqueue(candidate, packageName, "replay"))
+        assertEquals(writesBeforeReplay, store.writeCount)
+        assertEquals(NotificationQueueStatus.REJECTED, queue.loadAll().single().status)
+    }
 
     @Test fun accumulatesSeveralNotificationsWithoutOverwriting() {
         val store = MemoryStore()
@@ -61,6 +285,118 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals(2_000, saved.sourcePayload.length)
         assertTrue(saved.sourcePayload.startsWith("Покупка Магнит 100 ₽"))
         assertEquals(10_000L, saved.amountKopecks)
+    }
+
+    @Test fun genericBankReferenceDeduplicatesAcrossDifferentAndroidDeliveryKeys() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+        fun vtbEvent(deliveryKey: String) = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽; ID операции: VTB-20261211012345",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = deliveryKey
+            )
+        )!!
+
+        val first = vtbEvent("notification-slot@1000")
+        val replay = vtbEvent("notification-slot@2000")
+        assertNotEquals(first.notificationKey, replay.notificationKey)
+        assertEquals(first.safeDeduplicationKey, replay.safeDeduplicationKey)
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(first, "ru.vtb.android", "first delivery")
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            queue.enqueue(replay, "ru.vtb.android", "redelivery with a new Android key")
+        )
+        assertEquals(1, queue.loadPending().size)
+    }
+
+    @Test
+    fun extractedBankReferenceSurvivesRepositoryRestartAndPreventsReimportAfterLedgerCommit() {
+        val store = MemoryStore()
+
+        fun vtbEvent(deliveryKey: String) = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽; ID операции: VTB-20261211012345",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = deliveryKey
+            )
+        )!!
+
+        val firstQueue = NotificationReviewQueueRepository(store) { "vtb-row" }
+        val firstEvent = vtbEvent("notification-slot@1000")
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            firstQueue.enqueue(firstEvent, "ru.vtb.android", "first delivery")
+        )
+        val savedBeforeRestart = firstQueue.loadAll().single()
+        assertEquals("VTB-20261211012345", savedBeforeRestart.bankReferenceId)
+        assertEquals(
+            "bank:ru.vtb.android:VTB-20261211012345",
+            savedBeforeRestart.stableDeduplicationKey
+        )
+
+        // Simulate process death: a new repository must rebuild its cache and
+        // stable-identity index from the persisted queue string.
+        val afterRestart = NotificationReviewQueueRepository(store)
+        val replayWithNewAndroidKey = vtbEvent("notification-slot@2000")
+        assertNotEquals(firstEvent.notificationKey, replayWithNewAndroidKey.notificationKey)
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            afterRestart.enqueue(replayWithNewAndroidKey, "ru.vtb.android", "redelivery")
+        )
+        assertEquals(1, afterRestart.loadAll().size)
+
+        // After the finance ledger commit is recorded, a further process restart
+        // must keep the stable identity as a tombstone against a repeated push.
+        assertTrue(afterRestart.markImported(savedBeforeRestart.id, "expense-765", 1_795_000_100_000L))
+        val afterImportRestart = NotificationReviewQueueRepository(store)
+        val replayAfterImport = vtbEvent("notification-slot@3000")
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_REVIEWED,
+            afterImportRestart.enqueue(replayAfterImport, "ru.vtb.android", "replay after import")
+        )
+        val imported = afterImportRestart.loadAll().single()
+        assertEquals(NotificationQueueStatus.IMPORTED, imported.status)
+        assertEquals("expense-765", imported.importedLedgerId)
+        assertEquals("VTB-20261211012345", imported.bankReferenceId)
+        assertTrue(afterImportRestart.loadActionable().isEmpty())
+    }
+
+    @Test
+    fun identicalBankReferenceFromDifferentPackagesRemainsSeparate() {
+        val queue = NotificationReviewQueueRepository(MemoryStore())
+
+        fun eventFrom(packageName: String, key: String) = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = packageName,
+                title = "Банк",
+                text = "Покупка Магнит 100 ₽; ID операции: 123456789012",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = key
+            )
+        )!!
+
+        val vtb = eventFrom("ru.vtb.android", "vtb-key")
+        val alfa = eventFrom("ru.alfa.android", "alfa-key")
+
+        assertEquals(vtb.bankReferenceId, alfa.bankReferenceId)
+        assertNotEquals(vtb.safeDeduplicationKey, alfa.safeDeduplicationKey)
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(vtb, "ru.vtb.android", "VTB transaction")
+        )
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(alfa, "ru.alfa.android", "Alpha transaction")
+        )
+        assertEquals(2, queue.loadPending().size)
     }
 
     @Test fun sameMerchantAndAmountWithoutStableIdentityRemainSeparate() {
@@ -561,12 +897,83 @@ class NotificationReviewQueueRepositoryTest {
         assertEquals("bank:$packageName:notification-123", queue.loadAll().single().stableDeduplicationKey)
     }
 
-    @Test fun malformedRowDoesNotEraseOtherValidRows() {
+    @Test fun malformedRowDoesNotEraseOtherValidRowsAfterRepositoryRestart() {
         val store = MemoryStore()
         val queue = NotificationReviewQueueRepository(store) { "valid-id" }
-        queue.enqueue(event("Покупка Магнит 100 ₽"), packageName, "valid")
-        store.value = store.value + "broken-row\n"
-        assertEquals(1, queue.loadPending().size)
+        queue.enqueue(event("Покупка Магнит 100 ₽", key = "valid-key"), packageName, "valid")
+        val persisted = store.value!!
+        val header = persisted.substringBefore('\n')
+        val rows = persisted.substringAfter('\n')
+        store.value = "$header\nbroken-row\n$rows"
+
+        // Recreate the repository so the test exercises real decode/recovery,
+        // not the old instance's process-local snapshot cache.
+        val reopened = NotificationReviewQueueRepository(store)
+        val recovered = reopened.loadPending()
+
+        assertEquals(1, recovered.size)
+        assertEquals("valid-id", recovered.single().id)
+        assertEquals("valid", recovered.single().sourcePayload)
+        assertEquals("valid-key", recovered.single().notificationKey)
+    }
+
+    @Test
+    fun failedImportedStatusWriteKeepsStablePendingIdentityAndCanRetryAfterRestart() {
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "bank-operation" }
+        val event = TBankNotificationParser.parse(
+            TBankNotificationParser.Input(
+                packageName = "ru.vtb.android",
+                title = "ВТБ",
+                text = "Покупка Магнит 100 ₽; ID операции: VTB-20261211012345",
+                postTimeMillis = 1_795_000_000_000L,
+                notificationKey = "delivery-1"
+            )
+        )!!
+
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(event, "ru.vtb.android", "original notification")
+        )
+        val item = queue.loadAll().single()
+
+        // Model the financial ledger write succeeding before the queue's
+        // IMPORTED marker can be committed.
+        store.failWrites = true
+        assertFalse(queue.markImported(item.id, "expense-765", 1_795_000_100_000L))
+        assertEquals(NotificationQueueStatus.PENDING, queue.loadAll().single().status)
+
+        val reopenedAfterStorageFailure = NotificationReviewQueueRepository(store)
+        assertEquals(NotificationQueueStatus.PENDING, reopenedAfterStorageFailure.loadAll().single().status)
+        val redelivery = event.copy(notificationKey = "delivery-2")
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            reopenedAfterStorageFailure.enqueue(redelivery, "ru.vtb.android", "redelivery")
+        )
+        assertEquals(1, reopenedAfterStorageFailure.loadAll().size)
+
+        store.failWrites = false
+        assertTrue(
+            reopenedAfterStorageFailure.markImported(
+                item.id,
+                "expense-765",
+                1_795_000_200_000L
+            )
+        )
+        val reopenedAfterRetry = NotificationReviewQueueRepository(store)
+        val imported = reopenedAfterRetry.loadAll().single()
+        assertEquals(NotificationQueueStatus.IMPORTED, imported.status)
+        assertEquals("expense-765", imported.importedLedgerId)
+        assertEquals("VTB-20261211012345", imported.bankReferenceId)
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_REVIEWED,
+            reopenedAfterRetry.enqueue(
+                redelivery.copy(notificationKey = "delivery-3"),
+                "ru.vtb.android",
+                "replay after imported status retry"
+            )
+        )
+        assertTrue(reopenedAfterRetry.loadActionable().isEmpty())
     }
 
     @Test fun failedPersistenceIsReportedAndDoesNotPretendToSucceed() {

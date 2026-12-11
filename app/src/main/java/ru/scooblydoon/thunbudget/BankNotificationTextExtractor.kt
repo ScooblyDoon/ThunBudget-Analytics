@@ -69,12 +69,10 @@ internal object BankNotificationTextExtractor {
             extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
                 ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
                 ?.let(::addAll)
-            extras?.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY)
-                ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
-                ?.let(::addAll)
 
+            // Historic conversation entries describe earlier messages, not the
+            // current bank alert being converted into a review candidate.
             addMessagingStyleMessages(extras, Notification.EXTRA_MESSAGES)
-            addMessagingStyleMessages(extras, Notification.EXTRA_HISTORIC_MESSAGES)
 
             notification.tickerText?.toString()
                 ?.takeIf(String::isNotBlank)
