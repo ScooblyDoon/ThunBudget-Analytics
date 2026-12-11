@@ -194,8 +194,22 @@ Run the full CI workflow, verify the existing Sber duplicate/review/edit tests, 
 - SharedPreferences remains the durable source of truth. This is a process-local read/index optimization, not a replacement for a future Room-backed queue if long-term storage volume requires it.
 - Android instrumentation now measures cold loads/enqueues separately from warm repeated loads/enqueues.
 
+**CI run #1556 after the process-local cache and stable-identity index**
+- All Unit tests passed; Room schema and compilation checks passed; 70 Android instrumentation tests passed (0 failures, 0 skipped); the signed Release APK and signature verification passed.
+- AOSP Android 15 emulator benchmark medians:
+
+| Rows | Cold load | Cold enqueue | Warm load | Warm enqueue |
+|---:|---:|---:|---:|---:|
+| 100 | 7.06 ms | 15.34 ms | 0.00 ms | 5.74 ms |
+| 500 | 21.40 ms | 40.32 ms | 0.00 ms | 20.76 ms |
+| 1,000 | 36.22 ms | 69.01 ms | 0.00 ms | 35.59 ms |
+| 2,500 | 81.36 ms | 155.33 ms | 0.00 ms | 85.79 ms |
+| 5,000 | 150.24 ms | 293.13 ms | 0.00 ms | 157.59 ms |
+
+Warm reads round to 0.00 ms at the benchmark's two-decimal precision; they return the in-memory snapshot without a second SharedPreferences read. These remain emulator measurements, not Pixel 8 timings.
+
 **Next validation**
-Run full CI and compare both cold and warm queue timings at 100–5,000 rows. Verify that failed persistence, stable-identity duplicate replay, Sber redelivery coalescing, manual edits, and imported/rejected states remain unchanged.
+Verify failed persistence, stable-identity duplicate replay, Sber redelivery coalescing, manual edits, and imported/rejected states remain unchanged. Then profile the queue on the Pixel 8 during Stage 1 acceptance.
 
 ### BANK-003 — Universal Russian bank notification parsing
 
@@ -252,17 +266,30 @@ Measure queue operations at 100, 500, 1,000, and 5,000 rows. Decide on a bounded
 
 **Priority:** P1 — important for notification reliability.
 
-### OPT-005 — Merchant learning refresh reads the financial history
+### OPT-005 — Merchant learning refresh is now event-driven
 
 **Evidence**
-- `TBankNotificationListenerService.refreshHistoricalCategoryRulesBestEffort()` loads the main financial snapshot and derives merchant rules from expense history.
-- A 60-second in-process refresh interval limits frequency, but notification processing calls this refresh method and it may run again after the interval.
+- The notification listener previously loaded the complete active financial snapshot and rebuilt historical merchant rules on connection and after the 60-second refresh interval.
+- The common `MainActivity.saveExpenseCollection()` write path already refreshes historical rules from the exact successfully committed expense snapshot. That path is shared by ordinary expense edits, notification imports, recurring-payment expense confirmations, and undoable expense-ledger writes.
+- Explicit user corrections are stored in the separate manual layer and continue to override history-derived rules.
 
-**Risk**
-A notification event can indirectly trigger a complete financial snapshot read and a rebuild of merchant rules. This may add background I/O during notification bursts.
+**Change made**
+- Keep one initial history hydration when the notification listener connects.
+- After a successful hydration, skip further per-notification and time-based full-ledger reads.
+- Serialize the listener's initial snapshot read and the app's post-write rule refresh through one process-local mutex, so an older listener snapshot cannot overwrite rules from a newer committed expense snapshot.
+- If the initial read or rule persistence fails, keep the gate retryable so the next notification can make another best-effort attempt.
+- Prevent overlapping notification callbacks from starting parallel initial history reads.
+- Add unit tests for successful one-time hydration, retry after failure, and overlapping callbacks.
 
-**Action**
-Measure refresh duration and number of rows scanned. Prefer a ledger revision/last-updated marker or an explicit post-write refresh signal rather than re-reading the entire history on a timer, if measurements justify the change. Manual corrections must always retain precedence.
+**Safety boundary**
+- No change to the merchant-learning threshold, sample-count rules, category selection, manual-rule precedence, financial ledgers, or Room schema.
+- Successful expense writes continue to refresh derived rules from the committed snapshot through the existing common UI write path.
+- A new listener service instance performs its own one-time hydration, which recovers rules after process/service restart.
+
+**Expected effect**
+- Remove repeated full-budget snapshot reads from steady-state notification capture.
+- Keep the latest app-owned expense corrections reflected because they are applied at the successful write boundary, not by polling.
+- Refresh remains local and offline.
 
 **Priority:** P1 — notification pipeline.
 

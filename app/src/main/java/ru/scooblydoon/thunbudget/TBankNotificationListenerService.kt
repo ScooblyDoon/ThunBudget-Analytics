@@ -3,7 +3,6 @@ package ru.scooblydoon.thunbudget
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -109,17 +108,10 @@ private data class IncomingNotificationSnapshot(
  */
 class TBankNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val historyRulesMutex = Mutex()
+    private val historyRulesRefreshGate = NotificationHistoryRuleRefreshGate()
     private val groupedQueueMutex = Mutex()
 
-    @Volatile
-    private var historyRulesLoaded = false
-
-    @Volatile
-    private var lastHistoryRefreshElapsedMillis = 0L
-
     companion object {
-        private const val HISTORY_REFRESH_INTERVAL_MILLIS = 60_000L
         private const val ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS = 48L * 60L * 60L * 1_000L
 
         @Volatile
@@ -174,29 +166,26 @@ class TBankNotificationListenerService : NotificationListenerService() {
      * cutover automatically and never reads a stale inactive ledger.
      */
     private suspend fun refreshHistoricalCategoryRulesBestEffort() {
-        val now = SystemClock.elapsedRealtime()
-        if (
-            historyRulesLoaded &&
-            now - lastHistoryRefreshElapsedMillis < HISTORY_REFRESH_INTERVAL_MILLIS
-        ) return
+        if (!historyRulesRefreshGate.tryBeginRefresh()) return
+        var refreshedSuccessfully = false
         try {
-            historyRulesMutex.withLock {
-                val lockedNow = SystemClock.elapsedRealtime()
-                if (
-                    historyRulesLoaded &&
-                    lockedNow - lastHistoryRefreshElapsedMillis < HISTORY_REFRESH_INTERVAL_MILLIS
-                ) return
+            // One initial hydration per listener service instance. Subsequent
+            // expense writes refresh the derived rules from the exact committed
+            // snapshot in MainActivity.saveExpenseCollection(), so notification
+            // callbacks must not poll and reload the entire financial ledger.
+            MerchantCategoryRuleRefreshCoordinator.withLock {
                 val snapshot = BudgetScreenDataSourceFactory.create(applicationContext).load()
                 MerchantCategoryRuleStore(applicationContext)
                     .refreshFromExpenseHistory(snapshot.expenses)
-                historyRulesLoaded = true
-                lastHistoryRefreshElapsedMillis = SystemClock.elapsedRealtime()
             }
+            refreshedSuccessfully = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
             // A not-yet-ready financial backend must not block notification capture.
-            // The next notification retries; any previously saved manual rules remain active.
+            // The gate remains retryable; a later notification can retry after the backend is ready.
+        } finally {
+            historyRulesRefreshGate.finishRefresh(refreshedSuccessfully)
         }
     }
 
