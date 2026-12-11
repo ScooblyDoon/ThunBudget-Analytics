@@ -72,7 +72,7 @@ class BankNotificationSourceAdaptersTest {
                 400L
             )
         )
-        assertTrue(
+        assertFalse(
             adapter.accepts(
                 TBankNotificationParser.OperationType.TRANSFER_OUT,
                 null
