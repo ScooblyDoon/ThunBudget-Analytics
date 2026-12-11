@@ -25,7 +25,7 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
-    fun otherPackagesUseStrictGenericAdapter() {
+    fun genericAdapterKeepsRecognizedOperationsForManualReviewWhenAmountIsMissing() {
         val adapter = BankNotificationSourceAdapterRegistry.resolve("ru.vtb.android")
 
         assertSame(GenericBankNotificationSourceAdapter, adapter)
@@ -35,9 +35,15 @@ class BankNotificationSourceAdaptersTest {
                 12_500L
             )
         )
-        assertFalse(
+        assertTrue(
             adapter.accepts(
                 TBankNotificationParser.OperationType.PURCHASE,
+                null
+            )
+        )
+        assertTrue(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.TRANSFER_IN,
                 null
             )
         )
@@ -45,6 +51,12 @@ class BankNotificationSourceAdaptersTest {
             adapter.accepts(
                 TBankNotificationParser.OperationType.UNKNOWN,
                 12_500L
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.BALANCE_NOTICE,
+                null
             )
         )
     }
@@ -60,9 +72,21 @@ class BankNotificationSourceAdaptersTest {
                 400L
             )
         )
-        assertFalse(
+        assertTrue(
             adapter.accepts(
                 TBankNotificationParser.OperationType.TRANSFER_OUT,
+                null
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.UNKNOWN,
+                null
+            )
+        )
+        assertFalse(
+            adapter.accepts(
+                TBankNotificationParser.OperationType.BALANCE_NOTICE,
                 null
             )
         )
