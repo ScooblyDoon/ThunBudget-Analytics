@@ -213,6 +213,59 @@ object TBankNotificationParser {
     }
 
     /**
+     * Retain a clearly transaction-like notification when the shared parser cannot
+     * classify its operation safely. The resulting row is deliberately incomplete:
+     * it carries no guessed amount, currency, merchant, category or direction.
+     * The user must edit it in the review inbox before it can enter the ledger.
+     */
+    fun createManualReviewCandidate(input: Input): ParsedEvent? {
+        val adapter = BankNotificationSourceAdapterRegistry.resolve(
+            input.packageName,
+            input.sourceApplicationLabel
+        ) ?: return null
+        val source = adapter.prepare(input)
+        if (source.packageName.isBlank()) return null
+
+        val raw = normalizeBankNotificationWhitespace(
+            listOfNotNull(source.title, source.text, source.bigText)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString("\n")
+        )
+        if (raw.isBlank() ||
+            !BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(raw)
+        ) return null
+
+        val bankReferenceId = source.bankReferenceId?.takeIf(String::isNotBlank)
+            ?: extractBankReferenceId(raw)
+        val stableId = bankReferenceId ?: source.notificationKey?.takeIf(String::isNotBlank)
+        val dedupeKey = stableId?.let {
+            adapter.deduplicationNamespace + ":" + source.packageName + ":" + it
+        }
+
+        return ParsedEvent(
+            operationType = OperationType.UNKNOWN,
+            flow = Flow.REVIEW,
+            amountKopecks = null,
+            currency = null,
+            merchant = null,
+            category = null,
+            observedAtMillis = parseTransactionTimestamp(raw, source.postTimeMillis),
+            notificationKey = source.notificationKey,
+            bankReferenceId = bankReferenceId,
+            maskedAccount = source.maskedAccount,
+            reviewReasons = listOf(
+                ReviewReason.AMBIGUOUS_OPERATION,
+                ReviewReason.AMBIGUOUS_DIRECTION,
+                ReviewReason.AMBIGUOUS_AMOUNT
+            ),
+            confidence = 0.0,
+            safeDeduplicationKey = dedupeKey
+        )
+    }
+
+    /**
      * Extract a transaction reference only when a bank explicitly labels it.
      * Do not use authorization codes, card tails, amounts, dates or arbitrary
      * numbers: those are not globally stable transaction identities.

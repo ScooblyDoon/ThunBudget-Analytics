@@ -30,6 +30,93 @@ class NotificationReviewQueueRepositoryTest {
             )
         )!!
 
+    @Test
+    fun unclassifiedFinancialNotificationIsQueuedForManualCorrectionWithoutGuessing() {
+        val packageName = "ru.sberbankmobile"
+        val input = TBankNotificationParser.Input(
+            packageName = packageName,
+            title = "− 94,99 ₽ Иван Петров",
+            text = "5,82 ₽ ••8551",
+            postTimeMillis = 1_795_200_000_000L,
+            notificationKey = "sber-unclassified-delivery"
+        )
+
+        val candidate = TBankNotificationParser.createManualReviewCandidate(input)
+        assertNotNull(candidate)
+        candidate!!
+
+        assertEquals(TBankNotificationParser.OperationType.UNKNOWN, candidate.operationType)
+        assertEquals(TBankNotificationParser.Flow.REVIEW, candidate.flow)
+        assertNull(candidate.amountKopecks)
+        assertNull(candidate.currency)
+        assertNull(candidate.merchant)
+        assertNull(candidate.category)
+        assertTrue(candidate.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_OPERATION))
+        assertTrue(candidate.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_DIRECTION))
+        assertTrue(candidate.reviewReasons.contains(TBankNotificationParser.ReviewReason.AMBIGUOUS_AMOUNT))
+
+        val store = MemoryStore()
+        val queue = NotificationReviewQueueRepository(store) { "unclassified-review" }
+        assertEquals(
+            NotificationQueueEnqueueResult.INSERTED,
+            queue.enqueue(candidate, packageName, input.text.orEmpty())
+        )
+        val pending = queue.loadPending().single()
+        assertEquals(TBankNotificationParser.Flow.REVIEW.name, pending.effectiveFlow)
+        assertNull(pending.effectiveAmountKopecks)
+
+        val reopened = NotificationReviewQueueRepository(store)
+        assertEquals(
+            NotificationQueueEnqueueResult.ALREADY_QUEUED,
+            reopened.enqueue(candidate, packageName, "redelivered notification")
+        )
+        assertEquals(1, reopened.loadPending().size)
+
+        assertTrue(
+            reopened.editPending(
+                id = pending.id,
+                amountKopecks = 9_499L,
+                flow = TBankNotificationParser.Flow.EXPENSE.name,
+                merchant = "Иван Петров",
+                category = "Личные расходы",
+                dateIso = "2026-12-10"
+            )
+        )
+        val corrected = NotificationReviewQueueRepository(store).loadPending().single()
+        assertEquals(9_499L, corrected.effectiveAmountKopecks)
+        assertEquals(TBankNotificationParser.Flow.EXPENSE, BankNotificationFlowResolver.resolve(corrected))
+        assertEquals("Иван Петров", corrected.effectiveMerchant)
+        assertEquals("Личные расходы", corrected.effectiveCategory)
+        assertEquals("2026-12-10", corrected.effectiveDateIso)
+        assertEquals(NotificationQueueStatus.PENDING, corrected.status)
+    }
+
+    @Test
+    fun unclassifiedCandidateRejectsBalanceOnlyAndNonFinalNotifications() {
+        val packageName = "ru.example.unknownbank"
+        val base = TBankNotificationParser.Input(
+            packageName = packageName,
+            title = "Банк",
+            postTimeMillis = 1_795_200_000_000L
+        )
+
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Остаток на карте 5,82 ₽")
+            )
+        )
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Перевод 1 000 ₽ отклонён")
+            )
+        )
+        assertNull(
+            TBankNotificationParser.createManualReviewCandidate(
+                base.copy(text = "Код подтверждения 123456")
+            )
+        )
+    }
+
     @Test fun genericOperationWithoutAmountRemainsActionableInTheReviewQueue() {
         val store = MemoryStore()
         val queue = NotificationReviewQueueRepository(store) { "amount-review-item" }
