@@ -313,7 +313,7 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
-    fun expandedRussianBankAppIdentifiersAreIncludedInCaptureAudit() {
+    fun expandedRussianBankAndPaymentAppIdentifiersAreIncludedInCaptureAudit() {
         listOf(
             "ru.zhuck.webapp",                    // Точка
             "ru.akbars.mobile",                   // Ак Барс
@@ -321,7 +321,11 @@ class BankNotificationSourceAdaptersTest {
             "cz.bsc.rc",                          // Ренессанс Банк
             "ru.bspb",                            // Банк Санкт-Петербург
             "com.bankffin.portfolio",             // Цифра банк
-            "ru.mcbankrus.MCBankRus"              // МС Банк Рус
+            "ru.mcbankrus.MCBankRus",             // МС Банк Рус
+            "ru.yoo.money",                       // ЮMoney
+            "ru.mw",                              // QIWI
+            "ru.lewis.dbo",                       // МТС Деньги
+            "ru.cupis.wallet"                     // ЦУПИС
         ).forEach { packageName ->
             assertTrue(
                 "Источник должен попадать в диагностический журнал: $packageName",
