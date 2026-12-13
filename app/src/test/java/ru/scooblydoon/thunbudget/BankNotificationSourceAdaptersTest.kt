@@ -381,7 +381,7 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
-    fun expandedRussianBankAndPaymentAppIdentifiersAreIncludedInCaptureAudit() {
+    fun expandedRussianBankIdentifiersAreIncludedAndNonBankWalletsAreExcluded() {
         listOf(
             "ru.zhuck.webapp",                    // Точка Банк
             "ru.akbars.mobile",                   // Ак Барс

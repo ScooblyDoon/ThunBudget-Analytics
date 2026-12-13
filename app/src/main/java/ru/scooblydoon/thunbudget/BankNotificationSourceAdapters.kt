@@ -28,12 +28,12 @@ internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
  */
 internal object BankNotificationApplicationRegistry {
     private val knownPackageMarkers = listOf(
-        "sber", "sbrf", "tinkoff", "tbank", "t-bank", "vtb", "alfabank", "alfa-bank",
+        "sber", "sbrf", "tinkoff", "tbank", "t-bank", "vtb", "alfa", "alfabank", "alfa-bank",
         "gazprombank", "raiffeisen", "uralsib", "psbank", "psb", "sovcombank", "sovcom",
         "rshb", "rosselhoz", "mkb", "modulebank", "delobank", "domrf", "sinara", "bspb",
         "bankffin", "mcbankrus", "akbars", "crediteuropa", "rencredit", "homecredit",
         "letobank", "avangard", "zenit", "unicredit", "pochtabank", "mtsbank",
-        "ozonbank", "ozon.fintech", "ozon.finance", "kubankredit", "ubrir", "zhuck.webapp",
+        "ozonbank", "ozon.fintech", "ozon.finance", "kubankredit", "ubrir", "zhuck.webapp", "cz.bsc.rc",
         "otkritie", "openbank", "ru.tochka", "hlynov", "russtandard", "rncbbank",
         "novikom", "lockobank", "centroinvest", "primsoc", "tavrichesky", "banksoyuz"
     )
@@ -242,12 +242,6 @@ internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAda
 
 /** Ordered registry: exact vendor adapters first, conservative generic fallback last. */
 internal object BankNotificationSourceAdapterRegistry {
-    private val adapters: List<BankNotificationSourceAdapter> = listOf(
-        TBankNotificationSourceAdapter,
-        SberBankNotificationSourceAdapter,
-        GenericBankNotificationSourceAdapter
-    )
-
     fun resolve(
         packageName: String,
         sourceApplicationLabel: String? = null
