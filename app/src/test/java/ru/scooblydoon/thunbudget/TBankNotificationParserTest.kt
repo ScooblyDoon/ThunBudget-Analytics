@@ -561,7 +561,7 @@ class TBankNotificationParserTest {
                 "Оплата 510,60 RUB OOO U DOMA Остаток: 9 668,48 RUB; *0924",
                 title = "МТС Банк",
                 key = "generic-mts-purchase"
-            ).copy(packageName = "ru.mts.money")
+            ).copy(packageName = "ru.mtsbank")
         )!!
 
         assertEquals(TBankNotificationParser.OperationType.PURCHASE, event.operationType)

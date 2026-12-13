@@ -5,23 +5,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal enum class BankNotificationSourceMode {
-    ALL_APPLICATIONS,
+    ALL_BANK_APPLICATIONS,
     SELECTED_APPLICATIONS
 }
 
 internal data class SeenBankNotificationSource(
     val packageName: String,
-    val lastSeenAtMillis: Long
+    val lastSeenAtMillis: Long,
+    val sourceApplicationLabel: String? = null
 )
 
 /**
  * Explicit local source settings for the universal notification listener.
  *
- * ALL_APPLICATIONS is the default: Android delivers notifications from all
- * apps after the user grants notification-listener access. The parser still
- * decides whether a notification looks like a real financial operation.
- * SELECTED_APPLICATIONS lets the user narrow processing to apps observed by
- * this listener on the device.
+ * ALL_BANK_APPLICATIONS is the default: only positively identified bank apps
+ * are eligible, regardless of the app's notification text. Android may still
+ * deliver callbacks for other apps, but the listener rejects those before
+ * extracting notification content.
+ * SELECTED_APPLICATIONS narrows processing to bank apps observed on-device.
  */
 internal class BankNotificationSourceSettingsStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -31,12 +32,13 @@ internal class BankNotificationSourceSettingsStore(context: Context) {
 
     @Synchronized
     fun mode(): BankNotificationSourceMode =
-        runCatching {
-            BankNotificationSourceMode.valueOf(
-                preferences.getString(KEY_MODE, BankNotificationSourceMode.ALL_APPLICATIONS.name)
-                    ?: BankNotificationSourceMode.ALL_APPLICATIONS.name
-            )
-        }.getOrDefault(BankNotificationSourceMode.ALL_APPLICATIONS)
+        when (preferences.getString(KEY_MODE, null)) {
+            null, "", "ALL_APPLICATIONS", BankNotificationSourceMode.ALL_BANK_APPLICATIONS.name ->
+                BankNotificationSourceMode.ALL_BANK_APPLICATIONS
+            BankNotificationSourceMode.SELECTED_APPLICATIONS.name ->
+                BankNotificationSourceMode.SELECTED_APPLICATIONS
+            else -> BankNotificationSourceMode.ALL_BANK_APPLICATIONS
+        }
 
     @Synchronized
     fun setMode(mode: BankNotificationSourceMode) {
@@ -46,13 +48,18 @@ internal class BankNotificationSourceSettingsStore(context: Context) {
     }
 
     @Synchronized
-    fun recordSeenSource(packageName: String, observedAtMillis: Long) {
+    fun recordSeenSource(
+        packageName: String,
+        observedAtMillis: Long,
+        sourceApplicationLabel: String? = null
+    ) {
         val safePackage = packageName.trim().take(180)
-        if (safePackage.isBlank()) return
+        if (!BankNotificationApplicationRegistry.isBankApplication(safePackage, sourceApplicationLabel)) return
         val current = readSources().associateBy { it.packageName }.toMutableMap()
         current[safePackage] = SeenBankNotificationSource(
             packageName = safePackage,
-            lastSeenAtMillis = maxOf(0L, observedAtMillis)
+            lastSeenAtMillis = maxOf(0L, observedAtMillis),
+            sourceApplicationLabel = sourceApplicationLabel?.trim()?.take(100)
         )
         val encoded = JSONArray().apply {
             current.values
@@ -63,6 +70,7 @@ internal class BankNotificationSourceSettingsStore(context: Context) {
                         JSONObject()
                             .put("package", source.packageName)
                             .put("lastSeen", source.lastSeenAtMillis)
+                            .put("label", source.sourceApplicationLabel)
                     )
                 }
         }
@@ -73,7 +81,14 @@ internal class BankNotificationSourceSettingsStore(context: Context) {
 
     @Synchronized
     fun seenSources(): List<SeenBankNotificationSource> =
-        readSources().sortedByDescending { it.lastSeenAtMillis }
+        readSources()
+            .filter { source ->
+                BankNotificationApplicationRegistry.isBankApplication(
+                    source.packageName,
+                    source.sourceApplicationLabel
+                )
+            }
+            .sortedByDescending { it.lastSeenAtMillis }
 
     @Synchronized
     fun selectedPackages(): Set<String> =
@@ -99,11 +114,15 @@ internal class BankNotificationSourceSettingsStore(context: Context) {
     }
 
     @Synchronized
-    fun isSourceEnabled(packageName: String): Boolean =
-        when (mode()) {
-            BankNotificationSourceMode.ALL_APPLICATIONS -> true
+    fun isSourceEnabled(packageName: String, sourceApplicationLabel: String? = null): Boolean {
+        if (!BankNotificationApplicationRegistry.isBankApplication(packageName, sourceApplicationLabel)) {
+            return false
+        }
+        return when (mode()) {
+            BankNotificationSourceMode.ALL_BANK_APPLICATIONS -> true
             BankNotificationSourceMode.SELECTED_APPLICATIONS -> packageName in selectedPackages()
         }
+    }
 
     private fun readSources(): List<SeenBankNotificationSource> =
         runCatching {
@@ -114,7 +133,8 @@ internal class BankNotificationSourceSettingsStore(context: Context) {
                 if (packageName.isBlank()) null
                 else SeenBankNotificationSource(
                     packageName = packageName,
-                    lastSeenAtMillis = row.optLong("lastSeen", 0L).coerceAtLeast(0L)
+                    lastSeenAtMillis = row.optLong("lastSeen", 0L).coerceAtLeast(0L),
+                    sourceApplicationLabel = row.optString("label").takeIf(String::isNotBlank)
                 )
             }.distinctBy { it.packageName }
         }.getOrDefault(emptyList())

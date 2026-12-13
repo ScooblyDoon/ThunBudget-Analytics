@@ -1,5 +1,8 @@
 package ru.scooblydoon.thunbudget
 
+import java.text.Normalizer
+import java.util.Locale
+
 /**
  * Recognize explicit and common Russian bank names when a Sber push places
  * only the signed amount and counterparty on the first line.
@@ -14,14 +17,78 @@ internal fun containsKnownBankCounterpartyCue(value: String): Boolean =
  * candidates. The package name is checked as well as the localized app label,
  * because Android OEMs and banking releases may use different labels.
  */
-internal fun isLikelyBankNotificationSource(packageName: String, applicationLabel: String?): Boolean {
-    val source = (packageName + " " + applicationLabel.orEmpty()).lowercase()
-    val markers = listOf(
-        "sber", "sbrf", "сбер", "tinkoff", "тинькофф", "t-bank", "т-банк",
-        "alfa", "альфа", "vtb", "втб", "gazprom", "газпром", "raiffeisen", "райффайзен", "uralsib", "уралсиб", "psb", "псб", "sovcom", "совком", "ozon", "озон", "mts", "мтс", "pochta", "почта", "rshb", "россельхоз", "mkb", "мкб", "tochka", "точка", "module", "модульбанк", "delobank", "делобанк", "domrf", "дом рф", "sinara", "синара", "homecredit", "home credit", "хоум кредит", "homebank", "home bank", "хоумбанк", "хоум банк", "letobank", "летобанк", "zhuck.webapp", "ru.zhuck", "akbars", "crediteuropa", "cz.bsc.rc", "bspb", "bankffin", "mcbankrus", "ru.yoo.money", "yoo", "юmoney", "юмани", "ru.mw", "qiwi", "киви", "ru.lewis.dbo", "lewis", "ru.cupis.wallet", "cupis", "цупис", "bank", "банк"
+/**
+ * Positive identification of banking applications. Notification body text is
+ * never used to decide whether an app is a bank: ordinary mail, browser,
+ * marketplace and advertising notifications must be rejected before parsing.
+ *
+ * Known package/brand markers cover common Russian bank apps. The explicit
+ * "bank/банк" token fallback admits new or less common banking apps without
+ * treating words such as "Почта", "Ozon" or "МТС" alone as bank identity.
+ */
+internal object BankNotificationApplicationRegistry {
+    private val knownPackageMarkers = listOf(
+        "sber", "sbrf", "tinkoff", "tbank", "t-bank", "vtb", "alfabank", "alfa-bank",
+        "gazprombank", "raiffeisen", "uralsib", "psbank", "psb", "sovcombank", "sovcom",
+        "rshb", "rosselhoz", "mkb", "modulebank", "delobank", "domrf", "sinara", "bspb",
+        "bankffin", "mcbankrus", "akbars", "crediteuropa", "rencredit", "homecredit",
+        "letobank", "avangard", "zenit", "unicredit", "pochtabank", "mtsbank",
+        "ozonbank", "ozon.fintech", "ozon.finance", "kubankredit", "ubrir", "zhuck.webapp",
+        "otkritie", "openbank", "ru.tochka", "hlynov", "russtandard", "rncbbank",
+        "novikom", "lockobank", "centroinvest", "primsoc", "tavrichesky", "banksoyuz"
     )
-    return markers.any(source::contains)
+
+    private val knownLabelMarkers = listOf(
+        "сбер", "sber", "тинькофф", "tinkoff", "т-банк", "т банк", "t-bank", "t bank",
+        "втб", "vtb", "альфа", "alfa", "газпромбанк", "gazprombank", "райффайзен",
+        "raiffeisen", "уралсиб", "uralsib", "совкомбанк", "совком", "псб",
+        "россельхозбанк", "россельхоз", "московский кредитный банк", "мкб", "модульбанк",
+        "делобанк", "дом.рф", "дом рф", "синара", "бспб", "банк санкт-петербург",
+        "кредит европа", "credit europa", "crediteuropa", "ренессанс кредит", "rencredit",
+        "home credit", "хоум кредит", "летобанк", "лето банк", "авангард", "зенит",
+        "юникредит", "ак барс", "банк точка", "точка банк", "почта банк", "мтс банк",
+        "озон банк", "кубань кредит", "банк россия", "открытие", "свой банк", "хлынов",
+        "русский стандарт", "рнкб", "новикомбанк", "локобанк", "центр-инвест",
+        "примсоцбанк", "таврический"
+    )
+
+    private val explicitBankToken = Regex(
+        """(?iu)(?:^|[^\p{L}\p{N}])(?:банк|bank|banking)(?:$|[^\p{L}\p{N}])"""
+    )
+
+    fun isBankApplication(packageName: String, applicationLabel: String? = null): Boolean {
+        val normalizedPackage = normalize(packageName)
+        if (normalizedPackage.isBlank()) return false
+        if (knownPackageMarkers.any(normalizedPackage::contains)) return true
+        // Covers packages such as com.vendor.unknownbank and
+        // com.vendor.mobilebanking, but not ordinary mail/retail app IDs.
+        val packageSegments = normalizedPackage.split(Regex("""[^a-z0-9а-я]+"""))
+        if (
+            packageSegments.any {
+                it == "bank" || it.startsWith("bank") || it.endsWith("bank") || it.contains("banking")
+            }
+        ) return true
+
+        val normalizedLabel = normalize(applicationLabel.orEmpty())
+        if (normalizedLabel.isBlank()) return false
+        if (knownLabelMarkers.any(normalizedLabel::contains)) return true
+        return explicitBankToken.containsMatchIn(normalizedLabel)
+    }
+
+    private fun normalize(value: String): String =
+        Normalizer.normalize(
+            value.lowercase(Locale.ROOT).replace('ё', 'е'),
+            Normalizer.Form.NFKC
+        ).replace(Regex("""\s+"""), " ").trim()
 }
+
+/**
+ * Limits verbose capture diagnostics to verified bank apps. This is deliberately
+ * separate from message parsing: a financial-looking message from a mail or
+ * advertising app is not a banking source.
+ */
+internal fun isLikelyBankNotificationSource(packageName: String, applicationLabel: String?): Boolean =
+    BankNotificationApplicationRegistry.isBankApplication(packageName, applicationLabel)
 
 /**
  * Package-specific policy boundary for bank notifications.
@@ -158,7 +225,8 @@ internal object GenericBankNotificationSourceAdapter : BankNotificationSourceAda
     override val deduplicationNamespace: String = "bank"
 
     override fun supports(packageName: String): Boolean =
-        packageName.isNotBlank() && packageName != TBankNotificationParser.T_BANK_PACKAGE
+        BankNotificationApplicationRegistry.isBankApplication(packageName) &&
+            packageName != TBankNotificationParser.T_BANK_PACKAGE
 
     override fun prepare(input: TBankNotificationParser.Input): TBankNotificationParser.Input =
         input
@@ -184,12 +252,14 @@ internal object BankNotificationSourceAdapterRegistry {
         packageName: String,
         sourceApplicationLabel: String? = null
     ): BankNotificationSourceAdapter? {
-        adapters.firstOrNull { it === TBankNotificationSourceAdapter && it.supports(packageName) }
-            ?.let { return it }
+        if (!BankNotificationApplicationRegistry.isBankApplication(packageName, sourceApplicationLabel)) {
+            return null
+        }
+        if (TBankNotificationSourceAdapter.supports(packageName)) return TBankNotificationSourceAdapter
         if (
             SberBankNotificationSourceAdapter.supports(packageName) ||
             SberBankNotificationSourceAdapter.supportsApplicationLabel(sourceApplicationLabel)
         ) return SberBankNotificationSourceAdapter
-        return GenericBankNotificationSourceAdapter.takeIf { it.supports(packageName) }
+        return GenericBankNotificationSourceAdapter
     }
 }

@@ -190,6 +190,13 @@ class TBankNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        // Reject non-bank apps before reading any notification text or extras.
+        if (!BankNotificationApplicationRegistry.isBankApplication(
+                sbn.packageName,
+                applicationLabel(sbn.packageName)
+            )
+        ) return
+
         val active = if (!sbn.groupKey.isNullOrBlank()) {
             runCatching { activeNotifications.orEmpty().toList() }.getOrDefault(emptyList())
         } else {
@@ -204,8 +211,14 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val cutoff = now - ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS
         val active = runCatching { activeNotifications.orEmpty().toList() }.getOrNull()
             ?: return false
-        val recent = active.filter { it.postTime >= cutoff }
-        val snapshots = recent.map { sbn -> captureNotificationSnapshot(sbn, active) }
+        val recent = active.filter { sbn ->
+            sbn.postTime >= cutoff &&
+                BankNotificationApplicationRegistry.isBankApplication(
+                    sbn.packageName,
+                    applicationLabel(sbn.packageName)
+                )
+        }
+        val snapshots = recent.map { sbn -> captureNotificationSnapshot(sbn, recent) }
 
         serviceScope.launch {
             try {
@@ -343,11 +356,18 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val deliveryKey = snapshot.deliveryKey
         val parserTitle = snapshot.parserTitle
         val activeGroupSiblings = snapshot.activeGroupSiblings
+        // Defense in depth for active-notification replay and internal callers.
+        // No non-bank source is parsed, audited, or persisted.
+        if (!BankNotificationApplicationRegistry.isBankApplication(
+                packageName,
+                snapshot.sourceApplicationLabel
+            )
+        ) return
+
         val sourceText = payload.redactedSourceText()
         val looksFinancial = BankNotificationFinancialCandidateDetector
             .isPotentialFinancialMessage(sourceText)
-        val shouldAudit = isLikelyBankNotificationSource(packageName, snapshot.sourceApplicationLabel) ||
-            looksFinancial
+        val shouldAudit = true
         var parsedEvent: TBankNotificationParser.ParsedEvent? = null
 
         try {
@@ -360,11 +380,11 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 )
             }
 
-            // Track observed app packages locally so the user can choose sources.
-            // Default mode accepts all apps; selected-only mode applies an explicit allowlist.
+            // Only bank apps are ever shown in the source picker. In all-bank mode
+            // every recognized banking app is enabled; selected mode narrows that set.
             val sourceSettings = BankNotificationSourceSettingsStore(applicationContext)
-            sourceSettings.recordSeenSource(packageName, postedAt)
-            if (!sourceSettings.isSourceEnabled(packageName)) {
+            sourceSettings.recordSeenSource(packageName, postedAt, snapshot.sourceApplicationLabel)
+            if (!sourceSettings.isSourceEnabled(packageName, snapshot.sourceApplicationLabel)) {
                 NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                 if (looksFinancial) {
                     appendCaptureLog(

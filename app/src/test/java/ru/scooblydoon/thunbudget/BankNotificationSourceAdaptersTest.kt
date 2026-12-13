@@ -309,6 +309,50 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun mailBrowserAndRetailAppsAreRejectedEvenWhenTheirNotificationTextLooksFinancial() {
+        val nonBankApps = listOf(
+            "com.google.android.gm" to "Gmail",
+            "com.microsoft.office.outlook" to "Outlook",
+            "ru.mail.mailapp" to "Почта",
+            "com.android.chrome" to "Chrome",
+            "ru.ozon.app" to "Ozon",
+            "ru.mts.android" to "МТС"
+        )
+        nonBankApps.forEach { (packageName, label) ->
+            assertFalse(
+                "Non-bank app must not be a source: $packageName / $label",
+                BankNotificationApplicationRegistry.isBankApplication(packageName, label)
+            )
+            assertEquals(null, BankNotificationSourceAdapterRegistry.resolve(packageName, label))
+        }
+
+        val promotionalPaymentText = "Акция: оплатите покупку на 999 ₽ сегодня"
+        assertTrue(BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(promotionalPaymentText))
+        val mailInput = TBankNotificationParser.Input(
+            packageName = "com.google.android.gm",
+            title = "Gmail",
+            text = promotionalPaymentText,
+            postTimeMillis = 1L,
+            sourceApplicationLabel = "Gmail"
+        )
+        assertEquals(null, TBankNotificationParser.parse(mailInput))
+        assertEquals(null, TBankNotificationParser.createManualReviewCandidate(mailInput))
+    }
+
+    @Test
+    fun bankAppsAreAcceptedByKnownBrandsOrExplicitBankLabelWithoutAllowlistingThreeVendors() {
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("ru.sberbankmobile", "СберБанк"))
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("com.idamob.tinkoff.android", "Т-Банк"))
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("ru.vtb24.mobilebanking.android", "ВТБ"))
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("ru.alfabank.mobile.android", "Альфа-Банк"))
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("com.unknown.vendor.bankapp", "Банк Северный"))
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("com.vendor.wrapper", "Почта Банк"))
+        assertFalse(BankNotificationApplicationRegistry.isBankApplication("com.mail.app", "Почта"))
+        assertFalse(BankNotificationApplicationRegistry.isBankApplication("ru.ozon.app", "Ozon"))
+        assertTrue(BankNotificationApplicationRegistry.isBankApplication("ru.ozon.bank", "Ozon Банк"))
+    }
+
+    @Test
     fun additionalRussianBankPackagesAreRecognizedForBoundedCaptureDiagnostics() {
         assertTrue(isLikelyBankNotificationSource("ru.homecredit.mycredit", null))
         assertTrue(isLikelyBankNotificationSource("ru.letobank.Prometheus", null))
@@ -339,27 +383,30 @@ class BankNotificationSourceAdaptersTest {
     @Test
     fun expandedRussianBankAndPaymentAppIdentifiersAreIncludedInCaptureAudit() {
         listOf(
-            "ru.zhuck.webapp",                    // Точка
+            "ru.zhuck.webapp",                    // Точка Банк
             "ru.akbars.mobile",                   // Ак Барс
             "com.idamobile.android.crediteuropa", // Кредит Европа Банк
             "cz.bsc.rc",                          // Ренессанс Банк
             "ru.bspb",                            // Банк Санкт-Петербург
             "com.bankffin.portfolio",             // Цифра банк
-            "ru.mcbankrus.MCBankRus",             // МС Банк Рус
-            "ru.yoo.money",                       // ЮMoney
-            "ru.mw",                              // QIWI
-            "ru.lewis.dbo",                       // МТС Деньги
-            "ru.cupis.wallet"                     // ЦУПИС
+            "ru.mcbankrus.MCBankRus"              // МС Банк Рус
         ).forEach { packageName ->
             assertTrue(
                 "Источник должен попадать в диагностический журнал: $packageName",
                 isLikelyBankNotificationSource(packageName, null)
             )
             assertSame(
-                "Дополнительная диагностика не должна менять общий парсер",
+                "Все распознанные банковские приложения используют общий парсер",
                 GenericBankNotificationSourceAdapter,
                 BankNotificationSourceAdapterRegistry.resolve(packageName)
             )
+        }
+        listOf("ru.yoo.money", "ru.mw", "ru.lewis.dbo", "ru.cupis.wallet").forEach { packageName ->
+            assertFalse(
+                "Платёжный кошелёк не является банковским приложением: $packageName",
+                isLikelyBankNotificationSource(packageName, null)
+            )
+            assertEquals(null, BankNotificationSourceAdapterRegistry.resolve(packageName))
         }
     }
 
@@ -391,6 +438,7 @@ class BankNotificationSourceAdaptersTest {
             GenericBankNotificationSourceAdapter,
             BankNotificationSourceAdapterRegistry.resolve("ru.example.anybank")
         )
+        assertEquals(null, BankNotificationSourceAdapterRegistry.resolve("com.google.android.gm", "Gmail"))
     }
 
     @Test
