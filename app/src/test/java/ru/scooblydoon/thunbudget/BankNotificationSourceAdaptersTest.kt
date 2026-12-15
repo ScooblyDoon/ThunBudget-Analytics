@@ -316,10 +316,13 @@ class BankNotificationSourceAdaptersTest {
             "ru.mail.mailapp" to "Почта",
             "com.android.chrome" to "Chrome",
             "com.yandex.market" to "Яндекс Маркет",
-            "com.wildberries.ru" to "Wildberries",
+            "com.wildberries.ru" to "Wildberries (маркетплейс)",
             "ru.ozon.app" to "Ozon",
             "ru.ozon.app.android" to "Ozon",
-            "ru.mts.android" to "МТС"
+            "ru.mts.android" to "МТС",
+            "ru.mw" to "QIWI Wallet",
+            "ru.yoo.money" to "ЮMoney",
+            "ru.elplat.elplat2" to "Элплат"
         )
         nonBankApps.forEach { (packageName, label) ->
             assertFalse(
@@ -363,6 +366,7 @@ class BankNotificationSourceAdaptersTest {
             "com.bifit.atbbank"
             "com.bifit.mobile.citizen.MCBank"
             "com.bifit.mobile.citizen.belsocbank"
+            "com.bifit.mobile.citizen.cfb"
             "com.bifit.mobile.citizen.efbank"
             "com.bifit.mobile.citizen.icbru"
             "com.bifit.mobile.citizen.invb"
@@ -387,6 +391,7 @@ class BankNotificationSourceAdaptersTest {
             "com.bssys.stroylesretail"
             "com.bssys.uralfdretail"
             "com.bssys.vbrrretail"
+            "com.citibank.mobile.ru"
             "com.compassplus.mobicash.customer"
             "com.credituralbank.CUBmobilenew"
             "com.energobank.digital"
@@ -395,11 +400,13 @@ class BankNotificationSourceAdaptersTest {
             "com.idamob.tinkoff.android"
             "com.idamobile.android.LockoBank"
             "com.inbank.mobilebank"
+            "com.intervale.packages"
             "com.intervale.sbp.atlas"
             "com.isimplelab.ibank.chelind"
             "com.isimplelab.ibank.kubankredit"
             "com.isimplelab.ibank.solidarnost"
             "com.isimplelab.ibank.toyota"
+            "com.isimplelab.ionic.gorbank.prod"
             "com.isimplelab.ionic.kazan.fl"
             "com.isimplelab.ionic.round.prod"
             "com.isimplelab.ionic.slavia.prod"
@@ -424,6 +431,7 @@ class BankNotificationSourceAdaptersTest {
             "ru.albank.online.aebit"
             "ru.alfabank.mobile.android"
             "ru.artsofte.russiafl"
+            "ru.avangard.packages"
             "ru.avangard.sbp_client"
             "ru.bank_hlynov.xbank"
             "ru.bankuralsib.mb.android"
@@ -433,6 +441,7 @@ class BankNotificationSourceAdaptersTest {
             "ru.centrinvest.mobilebanking2018"
             "ru.chelyabinvestbank.investpay"
             "ru.emb.android"
+            "ru.faktura.jtbank.person"
             "ru.finambank.app"
             "ru.ftc.faktura.absolutbank"
             "ru.ftc.faktura.agropromkredit"
@@ -481,6 +490,7 @@ class BankNotificationSourceAdaptersTest {
             "ru.ftc.faktura.venetsbank"
             "ru.ftc.faktura.vesta"
             "ru.ftc.faktura.vlbb"
+            "ru.ftc.faktura.zemskybank"
             "ru.gazprombank.android.mobilebank.app"
             "ru.gebank.ib"
             "ru.ibam.retailmobile"
@@ -515,6 +525,7 @@ class BankNotificationSourceAdaptersTest {
             "ru.uralsibbank"
             "ru.vtb24.mobilebanking.android"
             "ru.vtkbank.android"
+            "ru.wildberries.razz"
             "ru.zenit.android"
             "ru.zhuck.webapp"
         )
