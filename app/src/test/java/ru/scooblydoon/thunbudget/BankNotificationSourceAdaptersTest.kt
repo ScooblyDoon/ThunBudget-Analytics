@@ -353,6 +353,42 @@ class BankNotificationSourceAdaptersTest {
     }
 
     @Test
+    fun nspkParticipantDirectoryPackagesAndBankingPlatformsAreRecognizedWithoutLabels() {
+        val bankPackages = listOf(
+            "ru.mts.money",                         // МТС Банк
+            "ru.artsofte.russiafl",                 // АБ Россия
+            "ru.sngb.dbo.client.android",           // Сургутнефтегазбанк
+            "ru.nbd.android",                       // НБД Банк
+            "ru.sbi.android",                       // Эс-Би-Ай Банк
+            "ru.ucb.android",                       // ЮниКредит Банк
+            "ru.rosbank.android",                   // Росбанк
+            "com.openwaygroup.ic.panda.poidem",     // Банк Пойдём
+            "com.bifit.rncbbeta",                   // РНКБ
+            "com.bssys.vbrrretail",                 // ВБРР
+            "com.bssys.roscapretail",               // Банк ДОМ.РФ
+            "com.bifit.pmobile.isbank",             // Ишбанк
+            "ru.ftc.faktura.nskbl",                 // Левобережный
+            "ru.ftc.faktura.kremlevskiy",           // Кремлёвский
+            "ru.ftc.faktura.pskb",                  // ПСКБ
+            "com.bifit.mobile.citizen.icbru",       // ИК Банк
+            "com.isimplelab.ionic.kazan.fl",        // Банк Казани
+            "com.intervale.packages"                // Intervale banking clients
+        )
+
+        bankPackages.forEach { packageName ->
+            assertTrue(
+                "Известное банковское приложение должно распознаваться без app label: $packageName",
+                BankNotificationApplicationRegistry.isBankApplication(packageName, null)
+            )
+            assertSame(
+                "Для банка должен использоваться общий парсер: $packageName",
+                GenericBankNotificationSourceAdapter,
+                BankNotificationSourceAdapterRegistry.resolve(packageName)
+            )
+        }
+    }
+
+    @Test
     fun additionalRussianBankPackagesAreRecognizedForBoundedCaptureDiagnostics() {
         assertTrue(isLikelyBankNotificationSource("ru.homecredit.mycredit", null))
         assertTrue(isLikelyBankNotificationSource("ru.letobank.Prometheus", null))
