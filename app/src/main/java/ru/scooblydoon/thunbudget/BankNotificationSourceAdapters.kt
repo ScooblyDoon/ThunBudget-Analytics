@@ -222,7 +222,7 @@ internal object BankNotificationApplicationRegistry {
         "ru.wildberries.razz",
         "ru.zenit.android",
         "ru.zhuck.webapp",
-    )
+    ).map { it.lowercase(Locale.ROOT) }.toSet()
 
     private val knownLabelMarkers = listOf(
         "сбер", "sber", "тинькофф", "tinkoff", "т-банк", "т банк", "t-bank", "t bank",
