@@ -315,7 +315,10 @@ class BankNotificationSourceAdaptersTest {
             "com.microsoft.office.outlook" to "Outlook",
             "ru.mail.mailapp" to "Почта",
             "com.android.chrome" to "Chrome",
+            "com.yandex.market" to "Яндекс Маркет",
+            "com.wildberries.ru" to "Wildberries",
             "ru.ozon.app" to "Ozon",
+            "ru.ozon.app.android" to "Ozon",
             "ru.mts.android" to "МТС"
         )
         nonBankApps.forEach { (packageName, label) ->
@@ -372,7 +375,11 @@ class BankNotificationSourceAdaptersTest {
             "ru.ftc.faktura.pskb",                  // ПСКБ
             "com.bifit.mobile.citizen.icbru",       // ИК Банк
             "com.isimplelab.ionic.kazan.fl",        // Банк Казани
-            "com.intervale.packages"                // Intervale banking clients
+            "com.intervale.packages",               // Intervale banking clients
+            "ru.ilb.bbmobile",                      // Быстробанк
+            "com.bpc.crossplatform_trading.bpc_trading", // Севергазбанк
+            "com.mob.android",                      // Мособлбанк
+            "ru.krk.ubsmobile"                      // Крокус-Банк
         )
 
         bankPackages.forEach { packageName ->
