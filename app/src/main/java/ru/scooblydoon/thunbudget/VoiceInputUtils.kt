@@ -3,6 +3,44 @@ package ru.scooblydoon.thunbudget
 import java.time.LocalDate
 import java.util.Locale
 
+/**
+ * Repairs a small set of high-confidence Russian speech-to-text confusions
+ * before command parsing. Corrections are contextual to avoid changing
+ * ordinary assistant phrases such as greetings.
+ */
+internal fun normalizeVoiceRecognitionText(phrase: String): String {
+    var normalized = phrase.lowercase(Locale("ru", "RU"))
+        .replace('ё', 'е')
+        .replace(Regex("""[\u00A0\u202F\u2009]+"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+    // On-device recognition can transcribe "добавь расход" as "доброе расход".
+    normalized = normalized.replace(
+        Regex("""\b(?:доброе|добрый|добрая|добави|дабавь|дабавить)\s+(?=(?:расход|доход|трат[ауые]|поступлен|операци|сумм))"""),
+        "добавь "
+    )
+
+    // Common phonetic variants observed for the store name "Магнит".
+    normalized = normalized.replace(
+        Regex("""\bкли(?:м|н)?\s*магнит\b"""),
+        "магнит"
+    )
+    normalized = normalized.replace(
+        Regex("""\bмагни(?=\s*(?:$|на\s+продукт))"""),
+        "магнит"
+    )
+    return normalized
+}
+
+internal fun detectVoiceMerchantHint(alternatives: List<String>): String? {
+    val normalized = alternatives.map { normalizeVoiceRecognitionText(it).trim() }
+    val mentionsMagnet = normalized.any { candidate ->
+        candidate.replace(Regex("""^(?:магазин|в|на|из)\s+"""), "").trim() == "магнит"
+    }
+    return "Магнит".takeIf { mentionsMagnet }
+}
+
 internal fun parseVoiceDate(phrase: String, today: LocalDate): LocalDate? {
     val normalized = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
     if (Regex("""\b(сегодня|за сегодня)\b""").containsMatchIn(normalized)) return today
@@ -54,7 +92,7 @@ private fun editDistance(left: String, right: String): Int {
 }
 
 internal fun extractVoiceExpenseTitle(phrase: String, category: String): String {
-    var title = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
+    var title = normalizeVoiceRecognitionText(phrase)
     if (category.isNotBlank()) {
         title = title.replace(category.lowercase(Locale("ru", "RU")).replace('ё', 'е'), " ")
     }
@@ -67,10 +105,22 @@ internal fun extractVoiceExpenseTitle(phrase: String, category: String): String 
     return title.takeIf { it.length >= 2 }?.replaceFirstChar { it.titlecase(Locale("ru", "RU")) } ?: category
 }
 internal fun findVoiceCategory(phrase: String, categories: List<BudgetCategory>): BudgetCategory? {
-    val normalized = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
+    val normalized = normalizeVoiceRecognitionText(phrase)
     categories.sortedByDescending { it.name.length }.firstOrNull {
         normalized.contains(it.name.lowercase(Locale("ru", "RU")).replace('ё', 'е'))
     }?.let { return it }
+
+    // A named grocery chain can be a reliable category hint when the speech
+    // recognizer misses the words "продукты" or "магазин".
+    val mentionsGroceryStore = Regex(
+        """\b(?:магнит[а-я]*|пят[её]рочк[а-я]*|перекрестк[а-я]*|лента|дикси|окей|командор[а-я]*|ярче)\b"""
+    ).containsMatchIn(normalized)
+    if (mentionsGroceryStore) {
+        categories.firstOrNull {
+            val name = it.name.lowercase(Locale("ru", "RU")).replace('ё', 'е')
+            name.contains("продукт") || name.contains("еда") || name.contains("питани")
+        }?.let { return it }
+    }
 
     val ignored = setOf("добавь", "добавить", "расход", "потратил", "потратила", "купил",
         "купила", "оплатил", "оплатила", "рублей", "рубля", "рубль", "сегодня", "вчера", "позавчера")
