@@ -3693,7 +3693,11 @@ private fun ThunBudgetApp() {
         }
     }
 
-    fun handleAssistantPhrase(phrase: String) {
+    fun handleAssistantPhrase(
+        phrase: String,
+        recognitionConfidence: Float? = null,
+        recognitionAlternatives: List<VoiceRecognitionCandidate> = emptyList()
+    ) {
         val normalizedPhrase = normalizeVoiceRecognitionText(phrase)
 
         val aliasTeaching = AssistantRecognitionDictionary.parseTeachingCommand(phrase)
@@ -4106,7 +4110,13 @@ private fun ThunBudgetApp() {
                             category = command.category ?: return,
                             amount = amount,
                             date = command.date ?: today.toString(),
-                            sourcePhrase = phrase
+                            sourcePhrase = phrase,
+                            recognitionConfidence = recognitionConfidence,
+                            recognizedAmountAlternatives = recognitionAlternatives
+                                .mapNotNull { parseSpokenAmount(it.text) }
+                                .distinct()
+                                .filterNot { kotlin.math.abs(it - amount) < 0.0001 }
+                                .take(3)
                         )
                         voiceAmount = amount.toLong().takeIf { it.toDouble() == amount }?.toString() ?: amount.toString()
                         voiceEditCandidates = emptyList()
@@ -4120,6 +4130,11 @@ private fun ThunBudgetApp() {
                             amount = amount,
                             date = command.date ?: today.toString(),
                             sourcePhrase = phrase,
+                            recognitionConfidence = recognitionConfidence,
+                            recognizedAmountAlternatives = recognitionAlternatives
+                                .mapNotNull { parseSpokenAmount(it.text) }
+                                .distinct()
+                                .take(3),
                             isIncome = true
                         )
                         voiceAmount = amount.toLong().takeIf { it.toDouble() == amount }?.toString() ?: amount.toString()
@@ -4132,14 +4147,21 @@ private fun ThunBudgetApp() {
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
-    fun handleOfflineVoiceAlternatives(alternatives: List<String>) {
+    fun handleOfflineVoiceAlternatives(alternatives: List<VoiceRecognitionCandidate>) {
         isListening = false
         showAssistantDialog = false
-        val interpreted = alternatives
-            .sortedByDescending { voiceRecognitionScore(it, categories) }
-            .firstNotNullOfOrNull { phrase ->
+        val ranked = rankVoiceRecognitionCandidates(alternatives)
+        val recognizedAmounts = ranked
+            .mapNotNull { parseSpokenAmount(it.text) }
+            .distinct()
+            .take(3)
+
+        // Prefer the recognizer's own confidence/order, not transcript length:
+        // a longer hypothesis must not win merely because it contains more words.
+        val interpreted = ranked
+            .firstNotNullOfOrNull { candidate ->
                 AssistantLocalParser.parse(
-                    phrase,
+                    candidate.text,
                     categories.map { it.name },
                     today,
                     availablePeriods = flexiblePeriods,
@@ -4147,24 +4169,37 @@ private fun ThunBudgetApp() {
                         ?.let { savedId -> flexiblePeriods.firstOrNull { it.id == savedId }?.name }
                         ?: assistantMemory.lastPeriodName,
                     userCategoryAliases = assistantRecognitionRepository.loadCategoryAliases()
-                )?.let { phrase to it }
+                )?.let { candidate to it }
             }
         if (interpreted != null) {
-            handleAssistantPhrase(interpreted.first)
+            handleAssistantPhrase(
+                interpreted.first.text,
+                interpreted.first.confidence,
+                ranked
+            )
             return
         }
 
-        val parsed = alternatives
-            .mapNotNull { phrase -> parseVoiceExpense(phrase, categories)?.let { draft -> phrase to draft } }
-            .maxByOrNull { (phrase, _) -> voiceRecognitionScore(phrase, categories) }
-            ?.let { (phrase, draft) -> draft.copy(sourcePhrase = phrase) }
+        val parsed = ranked
+            .firstNotNullOfOrNull { candidate ->
+                parseVoiceExpense(candidate.text, categories)?.let { candidate to it }
+            }
+            ?.let { (candidate, draft) ->
+                draft.copy(
+                    sourcePhrase = candidate.text,
+                    recognitionConfidence = candidate.confidence,
+                    recognizedAmountAlternatives = recognizedAmounts
+                        .filterNot { kotlin.math.abs(it - draft.amount) < 0.0001 }
+                )
+            }
         if (parsed == null) {
-            val merchantHint = detectVoiceMerchantHint(alternatives)
-            val amountWasHeard = alternatives.any { parseSpokenAmount(it) != null }
+            val phrases = ranked.map { it.text }
+            val merchantHint = detectVoiceMerchantHint(phrases)
+            val amountWasHeard = phrases.any { parseSpokenAmount(it) != null }
             voiceMessage = if (merchantHint != null && !amountWasHeard) {
-                "Похоже, я услышал магазин «$merchantHint», но не расслышал сумму и тип операции. Повтори команду целиком: «Добавь расход 1 500 рублей в $merchantHint на продукты». Распознано: ${alternatives.joinToString(" / ")}"
+                "Похоже, я услышал магазин «$merchantHint», но не расслышал сумму и тип операции. Повтори команду целиком: «Добавь расход 1 500 рублей в $merchantHint на продукты». Распознано: ${phrases.joinToString(" / ")}"
             } else {
-                "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${alternatives.joinToString(" / ")}"
+                "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${phrases.joinToString(" / ")}"
             }
         } else {
             voiceDraft = parsed
@@ -4184,7 +4219,6 @@ private fun ThunBudgetApp() {
             }
         }
     }
-
     fun startOfflineVoiceRecognition() {
         val recognizer = offlineSpeechRecognizer
         if (recognizer == null) {
@@ -6156,6 +6190,34 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 } else if (draft.isCategoryAdd || draft.isCategoryEdit) {
                     Text("${draft.category}: ${draft.amount.toInt()}%",fontWeight=FontWeight.Bold)                } else {
                     Text("Распознано: ${draft.sourcePhrase}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                     draft.recognitionConfidence?.let { confidence ->
+                         if (confidence < 0.60f) {
+                             Text(
+                                 "Низкая уверенность распознавания (${(confidence * 100).toInt()}%). Особенно внимательно проверь сумму.",
+                                 style = MaterialTheme.typography.bodySmall,
+                                 color = MaterialTheme.colorScheme.error
+                             )
+                         }
+                     }
+                     val amountAlternatives = draft.recognizedAmountAlternatives.distinct()
+                     if (amountAlternatives.isNotEmpty()) {
+                         Text(
+                             "Другие варианты суммы от распознавателя:",
+                             style = MaterialTheme.typography.bodySmall,
+                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                         )
+                         amountAlternatives.forEach { alternativeAmount ->
+                             TextButton(
+                                 onClick = {
+                                     voiceAmount = alternativeAmount.toLong()
+                                         .takeIf { it.toDouble() == alternativeAmount }?.toString()
+                                         ?: alternativeAmount.toString()
+                                 }
+                             ) {
+                                 Text(money(alternativeAmount))
+                             }
+                         }
+                     }
                     if (draft.isEdit) {
                         val candidates = voiceEditCandidates
                         val selected = candidates.firstOrNull { it.id == voiceSelectedExpenseId }
@@ -9586,7 +9648,9 @@ private data class VoiceExpenseDraft(
     val isEdit: Boolean = false,
     val isCategoryRename: Boolean = false,
     val isIncomeEdit: Boolean = false,
-    val isDelete: Boolean = false
+    val isDelete: Boolean = false,
+    val recognitionConfidence: Float? = null,
+    val recognizedAmountAlternatives: List<Double> = emptyList()
 )
 
 internal fun createOfflineSpeechRecognizerIntent(): Intent =
@@ -9601,7 +9665,7 @@ internal fun createOfflineSpeechRecognizerIntent(): Intent =
 internal fun startOfflineSpeechRecognition(
     context: Context,
     recognizer: SpeechRecognizer,
-    onResult: (List<String>) -> Unit,
+    onResult: (List<VoiceRecognitionCandidate>) -> Unit,
     onError: (Int) -> Unit
 ) {
     val errorCallback = onError
@@ -9613,10 +9677,12 @@ internal fun startOfflineSpeechRecognition(
         override fun onEndOfSpeech() {}
         override fun onError(error: Int) { errorCallback(error) }
         override fun onResults(results: Bundle?) {
-            val alternatives = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                ?.map { it.trim() }
-                ?.filter { it.isNotBlank() }
+            val recognizedTexts = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.toList()
                 .orEmpty()
+            val confidenceScores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
+            val alternatives = buildVoiceRecognitionCandidates(recognizedTexts, confidenceScores)
             if (alternatives.isEmpty()) onError(SpeechRecognizer.ERROR_NO_MATCH) else onResult(alternatives)
         }
         override fun onPartialResults(partialResults: Bundle?) {}

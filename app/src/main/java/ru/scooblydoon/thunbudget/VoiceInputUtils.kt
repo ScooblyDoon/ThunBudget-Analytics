@@ -3,6 +3,40 @@ package ru.scooblydoon.thunbudget
 import java.time.LocalDate
 import java.util.Locale
 
+internal data class VoiceRecognitionCandidate(
+    val text: String,
+    val confidence: Float? = null,
+    val originalIndex: Int = 0
+)
+
+internal fun buildVoiceRecognitionCandidates(
+    recognizedTexts: List<String>,
+    confidenceScores: FloatArray?
+): List<VoiceRecognitionCandidate> =
+    recognizedTexts.mapIndexedNotNull { index, rawText ->
+        val text = rawText.trim()
+        if (text.isBlank()) return@mapIndexedNotNull null
+        val confidence = confidenceScores
+            ?.getOrNull(index)
+            ?.takeIf { it.isFinite() && it in 0f..1f }
+        VoiceRecognitionCandidate(text, confidence, index)
+    }
+
+internal fun rankVoiceRecognitionCandidates(
+    candidates: List<VoiceRecognitionCandidate>
+): List<VoiceRecognitionCandidate> {
+    // Android documents that RESULTS_RECOGNITION is already ordered with
+    // the most likely hypothesis first. Keep that order when a service omits
+    // confidence scores; only re-rank when usable scores are actually present.
+    if (candidates.none { it.confidence != null }) {
+        return candidates.sortedBy { it.originalIndex }
+    }
+    return candidates.sortedWith(
+        compareByDescending<VoiceRecognitionCandidate> { it.confidence ?: -1f }
+            .thenBy { it.originalIndex }
+    )
+}
+
 /**
  * Repairs a small set of high-confidence Russian speech-to-text confusions
  * before command parsing. Corrections are contextual to avoid changing
