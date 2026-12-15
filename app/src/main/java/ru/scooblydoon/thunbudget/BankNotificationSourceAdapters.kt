@@ -53,7 +53,11 @@ internal object BankNotificationApplicationRegistry {
         "com.bifit.rncbbeta",                   // РНКБ
         "com.bssys.vbrrretail",                 // ВБРР
         "com.bssys.roscapretail",               // Банк ДОМ.РФ
-        "com.bifit.pmobile.isbank"              // Ишбанк
+        "com.bifit.pmobile.isbank",             // Ишбанк
+        "ru.ilb.bbmobile",                      // Быстробанк
+        "com.bpc.crossplatform_trading.bpc_trading", // Севергазбанк
+        "com.mob.android",                      // Мособлбанк
+        "ru.krk.ubsmobile"                      // Крокус-Банк
     )
 
     // Banking-app platforms used by multiple Russian banks. These are package
