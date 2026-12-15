@@ -17,8 +17,7 @@ object AssistantLocalParser {
         memoryPeriodName: String? = null,
         userCategoryAliases: Map<String, String> = emptyMap()
     ): AssistantCommand? {
-        val normalized = phrase.lowercase(Locale("ru", "RU"))
-            .replace('ё', 'е')
+        val normalized = normalizeVoiceRecognitionText(phrase)
             .replace(Regex("""[!?.,;:]"""), " ")
             .replace(Regex("""\s+"""), " ")
             .trim()

@@ -21,6 +21,22 @@ class AssistantLocalParserTest {
         assertEquals("Пятерочке", command?.title)
     }
 
+    @Test fun recoversMisheardAddCommandAndMagnetMerchant() {
+        val command = AssistantLocalParser.parse(
+            "Доброе расход 1.500 руб Клим магнит",
+            categories,
+            today
+        )
+        assertEquals(AssistantIntent.ADD_EXPENSE, command?.intent)
+        assertEquals(1500.0, command?.amount ?: 0.0, 0.001)
+        assertEquals("Продукты", command?.category)
+        assertEquals("Магнит", command?.title)
+    }
+
+    @Test fun merchantNameWithoutAmountDoesNotCreateAnExpense() {
+        assertNull(AssistantLocalParser.parse("Клим магнит", categories, today))
+    }
+
     @Test fun parsesRemainingQuery() {
         val command = AssistantLocalParser.parse("Сколько у меня осталось денег до зарплаты?", categories, today)
         assertEquals(AssistantIntent.QUERY_REMAINING, command?.intent)

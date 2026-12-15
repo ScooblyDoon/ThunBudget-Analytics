@@ -16,6 +16,34 @@ class VoiceInputUtilsTest {
     @Test fun extractsExpenseTitleSeparatelyFromVoiceCategory() {
         assertEquals("Автобус", extractVoiceExpenseTitle("Введи расход автобус 100 рублей в транспорт", "Транспорт"))
     }
+
+    @Test fun repairsMisheardAddCommandBeforeParsing() {
+        assertEquals(
+            "добавь расход 1.500 руб магнит",
+            normalizeVoiceRecognitionText("Доброе расход 1.500 руб магнит")
+        )
+    }
+
+    @Test fun repairsCommonMagnetStoreTranscriptions() {
+        assertEquals("магнит", normalizeVoiceRecognitionText("Клим магнит"))
+        assertEquals("магнит", normalizeVoiceRecognitionText("Клин магнит"))
+        assertEquals("магнит", normalizeVoiceRecognitionText("магни"))
+        assertEquals("Магнит", detectVoiceMerchantHint(listOf("магнит", "климагнит", "Клин магнит", "магни")))
+    }
+
+    @Test fun keepsMerchantNameAndRemovesMisheardCommandFromExpenseTitle() {
+        assertEquals(
+            "Магнит",
+            extractVoiceExpenseTitle("Доброе расход 1.500 руб магнит", "Продукты")
+        )
+    }
+
+    @Test fun recognizesGroceryStoreAsProductCategoryHint() {
+        assertEquals(
+            "Продукты",
+            findVoiceCategory("Доброе расход 1.500 руб Клим магнит", categories)?.name
+        )
+    }
     @Test fun parsesDecimalAmountWithKopecks() {
         assertEquals(1250.50, (parseSpokenAmount("добавь расход 1 250 рублей 50 копеек") ?: 0.0), 0.001)
     }
