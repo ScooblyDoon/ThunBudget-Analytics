@@ -17,6 +17,48 @@ class VoiceInputUtilsTest {
         assertEquals("Автобус", extractVoiceExpenseTitle("Введи расход автобус 100 рублей в транспорт", "Транспорт"))
     }
 
+    @Test fun buildsRecognitionCandidatesWithAlignedConfidenceScores() {
+        val candidates = buildVoiceRecognitionCandidates(
+            listOf("  расход бензин 2550  ", "расход бензин 250", " "),
+            floatArrayOf(0.42f, 0.91f, 0.99f)
+        )
+        assertEquals(2, candidates.size)
+        assertEquals("расход бензин 2550", candidates[0].text)
+        assertEquals(0.42f, candidates[0].confidence)
+        assertEquals(1, candidates[1].originalIndex)
+        assertEquals(0.91f, candidates[1].confidence)
+    }
+
+    @Test fun ranksCandidatesByConfidenceWhenScoresAreAvailable() {
+        val ranked = rankVoiceRecognitionCandidates(
+            listOf(
+                VoiceRecognitionCandidate("2550", 0.42f, 0),
+                VoiceRecognitionCandidate("250", 0.91f, 1),
+                VoiceRecognitionCandidate("2500", 0.70f, 2)
+            )
+        )
+        assertEquals(listOf("250", "2500", "2550"), ranked.map { it.text })
+    }
+
+    @Test fun preservesRecognizerOrderWhenConfidenceScoresAreUnavailable() {
+        val ranked = rankVoiceRecognitionCandidates(
+            listOf(
+                VoiceRecognitionCandidate("2500", null, 2),
+                VoiceRecognitionCandidate("250", null, 0),
+                VoiceRecognitionCandidate("2550", null, 1)
+            )
+        )
+        assertEquals(listOf("250", "2550", "2500"), ranked.map { it.text })
+    }
+
+    @Test fun invalidConfidenceScoresAreTreatedAsUnavailable() {
+        val candidates = buildVoiceRecognitionCandidates(
+            listOf("a", "b", "c"),
+            floatArrayOf(-1f, Float.NaN, 1.2f)
+        )
+        assertEquals(listOf(null, null, null), candidates.map { it.confidence })
+    }
+
     @Test fun repairsMisheardAddCommandBeforeParsing() {
         assertEquals(
             "добавь расход 1.500 руб магнит",
