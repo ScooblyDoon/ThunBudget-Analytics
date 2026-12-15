@@ -253,8 +253,9 @@ private fun WidgetQuickEntryScreen(
         startOfflineSpeechRecognition(
             context = context,
             recognizer = speechRecognizer,
-            onResult = { alternatives ->
+            onResult = { recognitionCandidates ->
                 isListening = false
+                val alternatives = recognitionCandidates.map { it.text }
                 val interpretations = alternatives.map { phrase ->
                     phrase to QuickEntryCommandInterpreter.interpret(
                         phrase = phrase,
