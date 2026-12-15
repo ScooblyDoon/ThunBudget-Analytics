@@ -7100,9 +7100,9 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         if(spentAfter>cap) OverspendNotifier.notify(context, "Превышение бюджета", "Категория «$category»: превышение ${money(spentAfter-cap)} за выбранный период.")
     })
     selectedIncomeEntry?.let { selected ->
-        IncomeEntryEditDialog(selected, onDismiss={selectedIncomeEntry=null}, onSave={amount->
+        IncomeEntryEditDialog(selected, onDismiss={selectedIncomeEntry=null}, onSave={editedEntry ->
             launchIncomeWrite(
-                operation = { it.update(selected.copy(amount=amount)) },
+                operation = { it.update(editedEntry) },
                 onSuccess = { selectedIncomeEntry=null }
             )
         }, onDelete={
@@ -7711,27 +7711,133 @@ private fun parseVoiceExpense(spoken: String, categories: List<BudgetCategory>):
 }
 
 @Composable
-private fun IncomeEntryEditDialog(entry: IncomeEntry, onDismiss:()->Unit, onSave:(Double)->Unit, onDelete:()->Unit) {
+private fun IncomeEntryEditDialog(
+    entry: IncomeEntry,
+    onDismiss: () -> Unit,
+    onSave: (IncomeEntry) -> Unit,
+    onDelete: () -> Unit
+) {
+    var title by remember(entry.id) { mutableStateOf(entry.title) }
     var amount by remember(entry.id) { mutableStateOf(entry.amount.toString()) }
-    val parsed=amount.replace(',','.').toDoubleOrNull()
+    var dateDigits by remember(entry.id) { mutableStateOf(voiceDateDigits(entry.date)) }
+
+    val parsedAmount = amount.replace(',', '.').toDoubleOrNull()
+    val parsedDate = parseUserDate(dateDigits)
+    val canEditMetadata = canEditIncomeEntryMetadata(entry)
+    val periodStart = LocalDate.parse(entry.periodStart)
+    val periodEnd = LocalDate.parse(entry.periodEnd)
+    val dateWithinPeriod = parsedDate != null &&
+        !parsedDate.isBefore(periodStart) &&
+        !parsedDate.isAfter(periodEnd)
+    val valid = parsedAmount != null &&
+        parsedAmount.isFinite() &&
+        parsedAmount > 0.0 &&
+        (!canEditMetadata || (title.isNotBlank() && dateWithinPeriod))
+
     AppAlertDialog(
-                onDismissRequest=onDismiss,
-        title={Text("Изменить доход")},
-        text={
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text(entry.title, fontWeight=FontWeight.SemiBold)
-                Text("Дата: ${entry.date} · ${entry.periodStart} — ${entry.periodEnd}", style=MaterialTheme.typography.bodySmall)
-                if(entry.isLegacyAggregate) Text("Это перенесённая общая сумма старого периода, а не отдельное поступление.", style=MaterialTheme.typography.bodySmall)
-                if(entry.isAdditional) Text("Это разовое дополнительное поступление. Оно увеличивает бюджет периода, но не используется как база прогноза регулярного дохода.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if(entry.isCarryover) Text("Это перенос между отчётными периодами. Изменение или удаление суммы синхронно изменит запись «Перенос средств» в исходном периоде.", style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value=amount,onValueChange={amount=it},label={Text("Сумма, ₽")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),singleLine=true, colors = themedDialogOutlinedTextFieldColors())
+        onDismissRequest = onDismiss,
+        title = { Text("Изменить доход") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canEditMetadata) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it.take(100) },
+                        label = { Text("Название поступления") },
+                        singleLine = true,
+                        colors = themedDialogOutlinedTextFieldColors()
+                    )
+                } else {
+                    Text(entry.title, fontWeight = FontWeight.SemiBold)
+                }
+
+                Text(
+                    "Отчётный период: ${entry.periodStart} — ${entry.periodEnd}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                if (entry.isLegacyAggregate) {
+                    Text(
+                        "Это перенесённая общая сумма старого периода, а не отдельное поступление. Название и дата неизменяемы; можно исправить только сумму.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (entry.isAdditional) {
+                    Text(
+                        "Это разовое дополнительное поступление. Оно увеличивает бюджет периода, но не используется как база прогноза регулярного дохода.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (entry.isCarryover) {
+                    Text(
+                        "Это перенос между отчётными периодами. Сумма синхронно изменит связанную расходную запись; название и дата защищены.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    label = { Text("Сумма, ₽") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    colors = themedDialogOutlinedTextFieldColors()
+                )
+
+                if (canEditMetadata) {
+                    OutlinedTextField(
+                        value = dateDigits,
+                        onValueChange = { dateDigits = it.filter(Char::isDigit).take(8) },
+                        label = { Text("Дата поступления") },
+                        placeholder = { Text("ДД.ММ.ГГГГ") },
+                        visualTransformation = DateDigitsVisualTransformation,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        colors = themedDialogOutlinedTextFieldColors()
+                    )
+                    if (dateDigits.isNotEmpty() && parsedDate == null) {
+                        Text(
+                            "Введите корректную дату в формате ДД.ММ.ГГГГ.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else if (parsedDate != null && !dateWithinPeriod) {
+                        Text(
+                            "Дата должна находиться внутри исходного отчётного периода.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                } else {
+                    Text(
+                        "Дата поступления: ${entry.date}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         },
-        confirmButton={Button(enabled=parsed!=null && parsed.isFinite() && parsed>0.0,onClick={onSave(parsed!!)}) { Text("Сохранить") }},
-        dismissButton={Row {
-            TextButton(onClick=onDelete) { Text("Удалить") }
-            TextButton(onClick=onDismiss) { Text("Отмена") }
-        }}
+        confirmButton = {
+            Button(
+                enabled = valid,
+                onClick = {
+                    val safeAmount = parsedAmount ?: return@Button
+                    val safeDate = if (canEditMetadata) parsedDate?.toString() ?: return@Button else entry.date
+                    runCatching {
+                        applyIncomeEntryEdits(entry, title, safeAmount, safeDate)
+                    }.onSuccess(onSave)
+                }
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDelete) { Text("Удалить") }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
+        }
     )
 }
 
