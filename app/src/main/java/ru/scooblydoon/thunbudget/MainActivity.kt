@@ -2799,7 +2799,9 @@ private fun ThunBudgetApp() {
                     // A local-rule refresh failure must not roll back a successful ledger write.
                     runCatching {
                         withContext(Dispatchers.IO) {
-                            MerchantCategoryRuleStore(context).refreshFromExpenseHistory(snapshot.expenses)
+                            MerchantCategoryRuleRefreshCoordinator.withLock {
+                                MerchantCategoryRuleStore(context).refreshFromExpenseHistory(snapshot.expenses)
+                            }
                         }
                     }
                     // This common path covers manual edits, bank imports, recurring

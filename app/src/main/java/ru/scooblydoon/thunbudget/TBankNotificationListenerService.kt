@@ -3,7 +3,6 @@ package ru.scooblydoon.thunbudget
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -109,17 +108,10 @@ private data class IncomingNotificationSnapshot(
  */
 class TBankNotificationListenerService : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val historyRulesMutex = Mutex()
+    private val historyRulesRefreshGate = NotificationHistoryRuleRefreshGate()
     private val groupedQueueMutex = Mutex()
 
-    @Volatile
-    private var historyRulesLoaded = false
-
-    @Volatile
-    private var lastHistoryRefreshElapsedMillis = 0L
-
     companion object {
-        private const val HISTORY_REFRESH_INTERVAL_MILLIS = 60_000L
         private const val ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS = 48L * 60L * 60L * 1_000L
 
         @Volatile
@@ -174,33 +166,37 @@ class TBankNotificationListenerService : NotificationListenerService() {
      * cutover automatically and never reads a stale inactive ledger.
      */
     private suspend fun refreshHistoricalCategoryRulesBestEffort() {
-        val now = SystemClock.elapsedRealtime()
-        if (
-            historyRulesLoaded &&
-            now - lastHistoryRefreshElapsedMillis < HISTORY_REFRESH_INTERVAL_MILLIS
-        ) return
+        if (!historyRulesRefreshGate.tryBeginRefresh()) return
+        var refreshedSuccessfully = false
         try {
-            historyRulesMutex.withLock {
-                val lockedNow = SystemClock.elapsedRealtime()
-                if (
-                    historyRulesLoaded &&
-                    lockedNow - lastHistoryRefreshElapsedMillis < HISTORY_REFRESH_INTERVAL_MILLIS
-                ) return
+            // One initial hydration per listener service instance. Subsequent
+            // expense writes refresh the derived rules from the exact committed
+            // snapshot in MainActivity.saveExpenseCollection(), so notification
+            // callbacks must not poll and reload the entire financial ledger.
+            MerchantCategoryRuleRefreshCoordinator.withLock {
                 val snapshot = BudgetScreenDataSourceFactory.create(applicationContext).load()
                 MerchantCategoryRuleStore(applicationContext)
                     .refreshFromExpenseHistory(snapshot.expenses)
-                historyRulesLoaded = true
-                lastHistoryRefreshElapsedMillis = SystemClock.elapsedRealtime()
             }
+            refreshedSuccessfully = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
             // A not-yet-ready financial backend must not block notification capture.
-            // The next notification retries; any previously saved manual rules remain active.
+            // The gate remains retryable; a later notification can retry after the backend is ready.
+        } finally {
+            historyRulesRefreshGate.finishRefresh(refreshedSuccessfully)
         }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        // Reject non-bank apps before reading any notification text or extras.
+        if (!BankNotificationApplicationRegistry.isBankApplication(
+                sbn.packageName,
+                applicationLabel(sbn.packageName)
+            )
+        ) return
+
         val active = if (!sbn.groupKey.isNullOrBlank()) {
             runCatching { activeNotifications.orEmpty().toList() }.getOrDefault(emptyList())
         } else {
@@ -215,8 +211,14 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val cutoff = now - ACTIVE_NOTIFICATION_REPLAY_WINDOW_MILLIS
         val active = runCatching { activeNotifications.orEmpty().toList() }.getOrNull()
             ?: return false
-        val recent = active.filter { it.postTime >= cutoff }
-        val snapshots = recent.map { sbn -> captureNotificationSnapshot(sbn, active) }
+        val recent = active.filter { sbn ->
+            sbn.postTime >= cutoff &&
+                BankNotificationApplicationRegistry.isBankApplication(
+                    sbn.packageName,
+                    applicationLabel(sbn.packageName)
+                )
+        }
+        val snapshots = recent.map { sbn -> captureNotificationSnapshot(sbn, recent) }
 
         serviceScope.launch {
             try {
@@ -354,11 +356,18 @@ class TBankNotificationListenerService : NotificationListenerService() {
         val deliveryKey = snapshot.deliveryKey
         val parserTitle = snapshot.parserTitle
         val activeGroupSiblings = snapshot.activeGroupSiblings
+        // Defense in depth for active-notification replay and internal callers.
+        // No non-bank source is parsed, audited, or persisted.
+        if (!BankNotificationApplicationRegistry.isBankApplication(
+                packageName,
+                snapshot.sourceApplicationLabel
+            )
+        ) return
+
         val sourceText = payload.redactedSourceText()
         val looksFinancial = BankNotificationFinancialCandidateDetector
             .isPotentialFinancialMessage(sourceText)
-        val shouldAudit = isLikelyBankNotificationSource(packageName, snapshot.sourceApplicationLabel) ||
-            looksFinancial
+        val shouldAudit = true
         var parsedEvent: TBankNotificationParser.ParsedEvent? = null
 
         try {
@@ -371,11 +380,11 @@ class TBankNotificationListenerService : NotificationListenerService() {
                 )
             }
 
-            // Track observed app packages locally so the user can choose sources.
-            // Default mode accepts all apps; selected-only mode applies an explicit allowlist.
+            // Only bank apps are ever shown in the source picker. In all-bank mode
+            // every recognized banking app is enabled; selected mode narrows that set.
             val sourceSettings = BankNotificationSourceSettingsStore(applicationContext)
-            sourceSettings.recordSeenSource(packageName, postedAt)
-            if (!sourceSettings.isSourceEnabled(packageName)) {
+            sourceSettings.recordSeenSource(packageName, postedAt, snapshot.sourceApplicationLabel)
+            if (!sourceSettings.isSourceEnabled(packageName, snapshot.sourceApplicationLabel)) {
                 NotificationListenerDiagnosticsStore.onIgnored(applicationContext)
                 if (looksFinancial) {
                     appendCaptureLog(
@@ -411,19 +420,18 @@ class TBankNotificationListenerService : NotificationListenerService() {
             val availableCategoryNames = merchantRules.availableCategoryNames(builtInCategories)
             TBankNotificationParser.installMerchantCatalog(OfflineMerchantCatalog.load(applicationContext))
 
-            parsedEvent = TBankNotificationParser.parse(
-                TBankNotificationParser.Input(
-                    packageName = packageName,
-                    title = parserTitle,
-                    text = payload.text,
-                    bigText = payload.bigText,
-                    postTimeMillis = snapshot.eventTimestampMillis,
-                    notificationKey = deliveryKey,
-                    availableCategories = availableCategoryNames,
-                    userCategoryRules = learnedRules,
-                    sourceApplicationLabel = snapshot.sourceApplicationLabel
-                )
+            val parserInput = TBankNotificationParser.Input(
+                packageName = packageName,
+                title = parserTitle,
+                text = payload.text,
+                bigText = payload.bigText,
+                postTimeMillis = snapshot.eventTimestampMillis,
+                notificationKey = deliveryKey,
+                availableCategories = availableCategoryNames,
+                userCategoryRules = learnedRules,
+                sourceApplicationLabel = snapshot.sourceApplicationLabel
             )
+            parsedEvent = TBankNotificationParser.parse(parserInput)
 
             val parsed = parsedEvent
             if (parsed == null ||
@@ -439,6 +447,35 @@ class TBankNotificationListenerService : NotificationListenerService() {
                             "Парсер не определил операцию, а предварительный детектор не распознал финансовый шаблон. " +
                                 snapshot.diagnosticFieldSummary
                         )
+                    }
+                    return
+                }
+
+                val manualReviewCandidate =
+                    TBankNotificationParser.createManualReviewCandidate(parserInput)
+                if (manualReviewCandidate != null) {
+                    parsedEvent = manualReviewCandidate
+                    val redactedPayload = NotificationPayloadRedactor.redact(sourceText)
+                    when (queueRepository.enqueue(manualReviewCandidate, packageName, redactedPayload)) {
+                        NotificationQueueEnqueueResult.INSERTED -> {
+                            NotificationListenerDiagnosticsStore.onQueued(applicationContext)
+                            appendCaptureLog(
+                                snapshot,
+                                NotificationCaptureOutcome.UNRECOGNIZED,
+                                manualReviewCandidate,
+                                "Операция сохранена в общую очередь. Перед добавлением нужно вручную указать тип, направление и сумму."
+                            )
+                        }
+                        NotificationQueueEnqueueResult.ALREADY_QUEUED,
+                        NotificationQueueEnqueueResult.ALREADY_REVIEWED -> {
+                            NotificationListenerDiagnosticsStore.onDuplicate(applicationContext)
+                            appendCaptureLog(
+                                snapshot,
+                                NotificationCaptureOutcome.DUPLICATE,
+                                manualReviewCandidate,
+                                "Нераспознанная операция уже находится в очереди или была обработана."
+                            )
+                        }
                     }
                     return
                 }

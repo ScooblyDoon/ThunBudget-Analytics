@@ -27,24 +27,29 @@ class BankNotificationSourceSettingsStoreIntegrationTest {
             preferences.edit().remove(modeKey).remove(seenKey).remove(selectedKey).commit()
             val store = BankNotificationSourceSettingsStore(context)
 
-            assertEquals(BankNotificationSourceMode.ALL_APPLICATIONS, store.mode())
-            assertTrue(store.isSourceEnabled("ru.sberbankmobile"))
+            assertEquals(BankNotificationSourceMode.ALL_BANK_APPLICATIONS, store.mode())
+            assertTrue(store.isSourceEnabled("ru.sberbankmobile", "СберБанк"))
+            assertFalse(store.isSourceEnabled("com.google.android.gm", "Gmail"))
 
-            store.recordSeenSource("ru.sberbankmobile", 100L)
-            store.recordSeenSource("com.other.bank", 200L)
+            store.recordSeenSource("ru.sberbankmobile", 100L, "СберБанк")
+            store.recordSeenSource("com.other.bank", 200L, "Банк Северный")
+            store.recordSeenSource("com.google.android.gm", 300L, "Gmail")
             assertEquals(
                 listOf("com.other.bank", "ru.sberbankmobile"),
                 store.seenSources().map { it.packageName }
             )
 
             store.setMode(BankNotificationSourceMode.SELECTED_APPLICATIONS)
-            assertFalse(store.isSourceEnabled("ru.sberbankmobile"))
+            assertFalse(store.isSourceEnabled("ru.sberbankmobile", "СберБанк"))
             store.setSelected("ru.sberbankmobile", true)
-            assertTrue(store.isSourceEnabled("ru.sberbankmobile"))
-            assertFalse(store.isSourceEnabled("com.other.bank"))
+            assertTrue(store.isSourceEnabled("ru.sberbankmobile", "СберБанк"))
+            assertFalse(store.isSourceEnabled("com.google.android.gm", "Gmail"))
 
-            store.setMode(BankNotificationSourceMode.ALL_APPLICATIONS)
-            assertTrue(store.isSourceEnabled("com.other.bank"))
+            store.setMode(BankNotificationSourceMode.ALL_BANK_APPLICATIONS)
+            assertTrue(store.isSourceEnabled("com.other.bank", "Банк Северный"))
+            assertFalse(store.isSourceEnabled("com.google.android.gm", "Gmail"))
+            preferences.edit().putString(modeKey, "ALL_APPLICATIONS").commit()
+            assertEquals(BankNotificationSourceMode.ALL_BANK_APPLICATIONS, store.mode())
         } finally {
             restore(preferences, modeKey, originalMode)
             restore(preferences, seenKey, originalSeen)

@@ -19,7 +19,11 @@ class NotificationQueuePerformanceBaselineTest {
 
     private class MemoryStore(initialValue: String) : NotificationQueueStore {
         var value: String = initialValue
-        override fun read(): String = value
+        var readCount: Int = 0
+        override fun read(): String {
+            readCount++
+            return value
+        }
         override fun write(value: String): Boolean {
             this.value = value
             return true
@@ -73,11 +77,46 @@ class NotificationQueuePerformanceBaselineTest {
                 assertEquals(rowCount + 1, queue.loadAll().size)
             }
 
+            val warmReadSamples = mutableListOf<Long>()
+            repeat(5) {
+                val started = SystemClock.elapsedRealtimeNanos()
+                assertEquals(rowCount, warmQueue.loadAll().size)
+                warmReadSamples += SystemClock.elapsedRealtimeNanos() - started
+            }
+            assertEquals("Warm loads should use the process-local snapshot", 1, warmStore.readCount)
+
+            val warmEnqueueStore = MemoryStore(fixture)
+            val warmEnqueueQueue = NotificationReviewQueueRepository(warmEnqueueStore) {
+                "warm-enqueue-$rowCount"
+            }
+            assertEquals(rowCount, warmEnqueueQueue.loadAll().size)
+            val warmEnqueueSamples = mutableListOf<Long>()
+            repeat(3) { sample ->
+                val event = TBankNotificationParser.parse(
+                    TBankNotificationParser.Input(
+                        packageName = packageName,
+                        title = "Т-Банк",
+                        text = "Покупка Магнит ${101 + sample} ₽",
+                        postTimeMillis = 1_795_200_000_000L + sample,
+                        notificationKey = "queue-performance-warm-$rowCount-$sample"
+                    )
+                )!!
+                val started = SystemClock.elapsedRealtimeNanos()
+                assertEquals(
+                    NotificationQueueEnqueueResult.INSERTED,
+                    warmEnqueueQueue.enqueue(event, packageName, "Покупка Магнит ${101 + sample} ₽")
+                )
+                warmEnqueueSamples += SystemClock.elapsedRealtimeNanos() - started
+            }
+            assertEquals("Warm enqueues should not re-read SharedPreferences", 1, warmEnqueueStore.readCount)
+
             Log.i(
                 TAG,
                 "rows=$rowCount " +
-                    "queueLoadMedianMs=${medianMillis(loadSamples)} " +
-                    "queueEnqueueMedianMs=${medianMillis(enqueueSamples)}"
+                    "queueColdLoadMedianMs=${medianMillis(loadSamples)} " +
+                    "queueColdEnqueueMedianMs=${medianMillis(enqueueSamples)} " +
+                    "queueWarmLoadMedianMs=${medianMillis(warmReadSamples)} " +
+                    "queueWarmEnqueueMedianMs=${medianMillis(warmEnqueueSamples)}"
             )
         }
         assertTrue("Queue benchmark completed", sizes.last() == 5_000)

@@ -189,6 +189,57 @@ class NotificationCaptureAuditRepositoryTest {
         )
     }
 
+
+    @Test
+    fun detectorRecognizesParserSupportedRubleSuffixesAndDirectionLabels() {
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Приход + 5 188.50 RUR Пополнение"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Расход 120,50 р Транспорт"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "− 500 RUR Альфа-Банк\nОстаток 4 200 RUR"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "− 25 р Магнит\nОстаток 35 р"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "PRIXOD 8 507.00 RUR KAPTA *2362"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "RACXOD 300.00 RUB KAPTA *2362 ATM4 OCTATOK 3 043.61 RUB"
+            )
+        )
+    }
+
+    @Test
+    fun detectorExcludesNonFinalNoticesBeforeUnrecognizedQueueing() {
+        val nonFinalMessages = listOf(
+            "Перевод 500.00 RUB клиенту отклонен. Операция отклонена",
+            "Подтвердите перевод 500 ₽. Код подтверждения 1234",
+            "Будет выполнен платеж 100 ₽ завтра",
+            "Оплата не прошла: 1 200 ₽, недостаточно средств"
+        )
+        nonFinalMessages.forEach { message ->
+            assertFalse(
+                "Не должно попасть в очередь финансовых кандидатов: $message",
+                BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(message)
+            )
+        }
+    }
+
     private fun event(
         timestamp: Long,
         key: String,
@@ -211,4 +262,20 @@ class NotificationCaptureAuditRepositoryTest {
     companion object {
         private var itCounter = 0
     }
+
+    @Test
+    fun detectorRecognizesRussianBankRefundAndSbpTransferWithSeparateFee() {
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Возврат по СБП 21.20р Счет*3902 от АО НСПК_В2С Баланс 21.20р"
+            )
+        )
+        assertTrue(
+            BankNotificationFinancialCandidateDetector.isPotentialFinancialMessage(
+                "Быстрый перевод (СБП). Переведено 20 000.00 RUR, комиссия 350.00 RUR Получатель: Владислав Игоревич А"
+            )
+        )
+    }
+
+
 }

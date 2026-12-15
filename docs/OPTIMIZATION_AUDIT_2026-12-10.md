@@ -174,6 +174,43 @@ The enqueue path now avoids scanning the full queue for Sber-only semantic dupli
 **Next validation**
 Run the full CI workflow, verify the existing Sber duplicate/review/edit tests, and compare the same 100-to-5,000-row queue benchmark. Any observed improvement is still an emulator result; the Pixel 8 and installed bank-notification acceptance checks remain outstanding.
 
+### OPT-004C — Reuse one process-local queue snapshot between notification callbacks and UI refreshes
+
+**Evidence**
+- `NotificationReviewQueueRepositoryProvider` supplies the same repository instance to `TBankNotificationListenerService` and `MainActivity`.
+- Before this change, each `loadAll()` decoded every Base64 row, repaired Sber redeliveries, and sorted the full history again, even when the process had not changed the queue.
+- Stable duplicate detection also scanned the entire loaded list for every incoming notification.
+
+**Change made**
+- Cache the sorted decoded snapshot in the shared repository instance.
+- Build a stable-identity index from that snapshot, preserving the previous oldest-first duplicate selection behavior.
+- Refresh the in-memory snapshot and index only after a successful durable `NotificationQueueStore.write`.
+- On persistence failure, keep the last committed snapshot; failed edits/import transitions are never exposed as saved.
+- If an initial Sber coalescing repair cannot be persisted, do not cache the unrepaired snapshot, so a later read retries the repair.
+- Process restart naturally discards the cache and reloads the durable SharedPreferences value.
+
+**Safety boundary**
+- No pending row is dropped, no resolved row is pruned, and no notification identity or review status is changed.
+- SharedPreferences remains the durable source of truth. This is a process-local read/index optimization, not a replacement for a future Room-backed queue if long-term storage volume requires it.
+- Android instrumentation now measures cold loads/enqueues separately from warm repeated loads/enqueues.
+
+**CI run #1556 after the process-local cache and stable-identity index**
+- All Unit tests passed; Room schema and compilation checks passed; 70 Android instrumentation tests passed (0 failures, 0 skipped); the signed Release APK and signature verification passed.
+- AOSP Android 15 emulator benchmark medians:
+
+| Rows | Cold load | Cold enqueue | Warm load | Warm enqueue |
+|---:|---:|---:|---:|---:|
+| 100 | 7.06 ms | 15.34 ms | 0.00 ms | 5.74 ms |
+| 500 | 21.40 ms | 40.32 ms | 0.00 ms | 20.76 ms |
+| 1,000 | 36.22 ms | 69.01 ms | 0.00 ms | 35.59 ms |
+| 2,500 | 81.36 ms | 155.33 ms | 0.00 ms | 85.79 ms |
+| 5,000 | 150.24 ms | 293.13 ms | 0.00 ms | 157.59 ms |
+
+Warm reads round to 0.00 ms at the benchmark's two-decimal precision; they return the in-memory snapshot without a second SharedPreferences read. These remain emulator measurements, not Pixel 8 timings.
+
+**Next validation**
+Verify failed persistence, stable-identity duplicate replay, Sber redelivery coalescing, manual edits, and imported/rejected states remain unchanged. Then profile the queue on the Pixel 8 during Stage 1 acceptance.
+
 ### BANK-003 — Universal Russian bank notification parsing
 
 **Architecture finding**
@@ -191,7 +228,7 @@ The generic parser now recognizes common Russian and Romanized terms for purchas
 - A bare amount or ambiguous generic word such as \`Perevod\` is not enough to create an income or expense.
 - Refunds and reversals remain \`REVIEW\`; internal transfers remain separate from income/expense.
 - Amounts in non-RUB currencies are not converted or treated as RUB.
-- Current transaction date still prefers Android \`Notification.when\` and falls back to notification post time; a date embedded in arbitrary bank text is not yet a universal source of transaction time.
+- The parser now prefers an explicitly labelled operation date/time (`Дата операции`, `Transaction date`, `Date`, `Data`) in ISO or day-first date/time formats; Android `Notification.when` / notification post time remains the fallback for unlabeled or invalid values. The legacy Bank Orange `Auth:` template is a narrow exception for its trailing ISO timestamp. Unlabelled dates in arbitrary bank text are deliberately not inferred.
 - Android can redact OTP/authentication content from notification listeners, and an app may expose only shortened/custom notification text. No parser can recover text Android or the bank app does not expose.
 
 **CI run #1511 after the signed-top-up and own-account transfer fix** completed successfully:
@@ -212,7 +249,7 @@ The fix now accepts exactly one plus-prefixed amount only when the operation has
 Coverage was further extended for common incoming forms such as `Поступило`, `Зачислено`, and `Карта пополнена`, including transaction-amount selection when the notification contains a later available-balance token. Three synthetic regression tests were added; these changes require the next CI validation.
 
 **Next validation**
-Run full CI with the added generic-bank fixtures. CI validates synthetic parser behavior only. Physical notification availability and actual layouts still require final Pixel 8 acceptance, which remains scheduled after the other Stage 1 work (including voice input).
+Run full CI with the new date fixtures. CI validates synthetic parser behavior only. Physical notification availability and actual layouts still require final Pixel 8 acceptance; the banking-notification stage remains open until real Sber, T-Bank, Alpha, and other bank fixtures are checked on-device.
 
 ### OPT-004 — Notification review queue is a serialized whole-history store
 
@@ -229,17 +266,30 @@ Measure queue operations at 100, 500, 1,000, and 5,000 rows. Decide on a bounded
 
 **Priority:** P1 — important for notification reliability.
 
-### OPT-005 — Merchant learning refresh reads the financial history
+### OPT-005 — Merchant learning refresh is now event-driven
 
 **Evidence**
-- `TBankNotificationListenerService.refreshHistoricalCategoryRulesBestEffort()` loads the main financial snapshot and derives merchant rules from expense history.
-- A 60-second in-process refresh interval limits frequency, but notification processing calls this refresh method and it may run again after the interval.
+- The notification listener previously loaded the complete active financial snapshot and rebuilt historical merchant rules on connection and after the 60-second refresh interval.
+- The common `MainActivity.saveExpenseCollection()` write path already refreshes historical rules from the exact successfully committed expense snapshot. That path is shared by ordinary expense edits, notification imports, recurring-payment expense confirmations, and undoable expense-ledger writes.
+- Explicit user corrections are stored in the separate manual layer and continue to override history-derived rules.
 
-**Risk**
-A notification event can indirectly trigger a complete financial snapshot read and a rebuild of merchant rules. This may add background I/O during notification bursts.
+**Change made**
+- Keep one initial history hydration when the notification listener connects.
+- After a successful hydration, skip further per-notification and time-based full-ledger reads.
+- Serialize the listener's initial snapshot read and the app's post-write rule refresh through one process-local mutex, so an older listener snapshot cannot overwrite rules from a newer committed expense snapshot.
+- If the initial read or rule persistence fails, keep the gate retryable so the next notification can make another best-effort attempt.
+- Prevent overlapping notification callbacks from starting parallel initial history reads.
+- Add unit tests for successful one-time hydration, retry after failure, and overlapping callbacks.
 
-**Action**
-Measure refresh duration and number of rows scanned. Prefer a ledger revision/last-updated marker or an explicit post-write refresh signal rather than re-reading the entire history on a timer, if measurements justify the change. Manual corrections must always retain precedence.
+**Safety boundary**
+- No change to the merchant-learning threshold, sample-count rules, category selection, manual-rule precedence, financial ledgers, or Room schema.
+- Successful expense writes continue to refresh derived rules from the committed snapshot through the existing common UI write path.
+- A new listener service instance performs its own one-time hydration, which recovers rules after process/service restart.
+
+**Expected effect**
+- Remove repeated full-budget snapshot reads from steady-state notification capture.
+- Keep the latest app-owned expense corrections reflected because they are applied at the successful write boundary, not by polling.
+- Refresh remains local and offline.
 
 **Priority:** P1 — notification pipeline.
 
@@ -284,6 +334,60 @@ Do not build a second import flow. During the banking-notification stage, accept
 During the voice stage, test the actual recognizer availability and Russian-language behavior on the primary Pixel 8. Define the offline fallback for older API levels explicitly; do not silently substitute network recognition when offline privacy is a product requirement.
 
 **Priority:** P1 for the voice stage.
+
+
+### BANK-003 — Legacy Latin-labelled card-alert templates
+
+**Evidence**
+- Bank Orange's published SMS information memo documents explicit `Auth:` card-operation messages with the merchant, operation amount, masked card, cardholder, balance, and event date.
+- The same memo documents `Not enough money`, `Invalid PIN Code`, `Otmena pokupki`, and `Unlock amount` status styles.
+- This is a documented SMS structure (the memo contains 2014 examples), not proof that a current Android banking app emits the same text in push notifications.
+
+**Action**
+- Treat `Auth:` as a completed purchase only when the message also contains a masked-card marker and a balance field.
+- Extract the merchant before the amount and never mistake the cardholder, card digits, balance, or credit-limit amount for the merchant/transaction sum.
+- Reject insufficient-funds, invalid-PIN, and authorization-unlock notices as non-final; keep purchase cancellation in REVIEW rather than importing it as a new expense.
+- Keep this as synthetic regression coverage until a real, sanitized Android push fixture is available.
+
+**Source:** https://www.bankorange.ru/download/new/BankOrange_Pamyatka%20SMS.PDF
+
+### BANK-004 — Use only explicitly labelled bank transaction references for cross-delivery deduplication
+
+**Change made**
+- Extract `ID операции`, `ID транзакции`, `Номер операции`, `Transaction ID`, `Operation ID`, and `RRN` only when explicitly labelled and followed by a sufficiently long identifier.
+- A supplied structured bank reference remains authoritative over a reference found in the text.
+- The extracted reference is namespaced by the source application through the existing adapter and becomes the stable deduplication identity ahead of the Android delivery key.
+- Authorization codes, masked card tails, amounts, dates and unlabelled numeric strings are explicitly excluded.
+
+**Tests**
+- Russian and English operation-reference labels.
+- RRN extraction.
+- Structured input reference precedence.
+- Authorization code/card-tail rejection.
+- Same generic-bank transaction replayed with different Android delivery keys is queued once.
+- Existing same-merchant/same-amount transactions without stable IDs remain separate.
+
+
+
+**Cross-restart validation added after CI run #1559**
+- A new end-to-end repository test extracts a VTB operation ID from notification text, persists it, recreates the queue repository, and verifies a new Android delivery key is treated as the same pending transaction.
+- The same test marks that row imported, recreates the repository again, and verifies the stable bank ID prevents the same operation from being reintroduced after the ledger commit.
+- A second test verifies that identical raw reference values from VTB and Alfa remain separate because the source package is part of the deduplication namespace.
+
+
+
+**Crash/persistence recovery coverage added after CI run #1560**
+- Corrected the malformed-row test so it creates a fresh repository after corrupting the persisted payload; this now exercises actual decode/recovery rather than the old instance's in-memory cache.
+- Added a failure scenario where the finance ledger has already accepted an expense but persisting the queue's `IMPORTED` status fails.
+- The test verifies that the last durable `PENDING` row and its stable bank reference survive repository recreation, a redelivery is not inserted again, and the `IMPORTED` transition can be retried later and remains durable after another restart.
+- This validates the queue-side half of the two-phase import guard. The UI/ledger side still relies on the stable ledger ID derived from the queue row ID and remains part of Pixel 8 practical acceptance.
+
+**Evidence boundary**
+- This is a conservative label-based extraction rule, not a claim that every bank emits these labels. A bank-specific fixture is still required before adding any new reference format.
+- Public SMS-template rules distinguish actual account operations from card authorization notifications; authorization codes are therefore not promoted into transaction IDs or used as evidence that an operation completed. Sources: [MTS transaction and service SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-mts), [Rostelecom SMS rules](https://support.mts.ru/mts_omnichannel/pravila-soglasovaniya-shablonov-soobschenii/poryadok-soglasovaniya-shablonov-rostelekom).
+
+**Next validation**
+Run full CI and verify that stable bank references collapse only true re-deliveries while different references, different packages and same-amount/same-merchant operations remain separate.
 
 ### BANK-002 — Bank-source support must be verified by real notification fixtures
 

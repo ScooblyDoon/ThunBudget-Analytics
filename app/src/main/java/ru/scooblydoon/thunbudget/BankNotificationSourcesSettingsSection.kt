@@ -45,13 +45,13 @@ internal fun BankNotificationSourcesSettingsSection() {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             RadioButton(
-                selected = mode == BankNotificationSourceMode.ALL_APPLICATIONS,
+                selected = mode == BankNotificationSourceMode.ALL_BANK_APPLICATIONS,
                 onClick = {
-                    store.setMode(BankNotificationSourceMode.ALL_APPLICATIONS)
-                    mode = BankNotificationSourceMode.ALL_APPLICATIONS
+                    store.setMode(BankNotificationSourceMode.ALL_BANK_APPLICATIONS)
+                    mode = BankNotificationSourceMode.ALL_BANK_APPLICATIONS
                 }
             )
-            Text("Все приложения", fontWeight = FontWeight.Medium)
+            Text("Все банковские приложения", fontWeight = FontWeight.Medium)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             RadioButton(
@@ -61,7 +61,7 @@ internal fun BankNotificationSourcesSettingsSection() {
                     mode = BankNotificationSourceMode.SELECTED_APPLICATIONS
                 }
             )
-            Text("Только выбранные приложения", fontWeight = FontWeight.Medium)
+            Text("Только выбранные банковские приложения", fontWeight = FontWeight.Medium)
         }
 
         // One-tap, on-device report is intentionally separate from the removed
