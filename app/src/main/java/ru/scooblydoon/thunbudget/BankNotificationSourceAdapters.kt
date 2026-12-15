@@ -41,23 +41,171 @@ internal object BankNotificationApplicationRegistry {
     // Additional confirmed Android package IDs from the NSPK C2B member
     // directory. Several regional banks publish under a platform/vendor package
     // that does not contain "bank" and may have a short app label.
+    // Offline snapshot of the NSPK SBP C2B participant package registry.
+    // Source snapshot date: 2026-10-23. This is app-identity data only; it does not
+    // imply that every participant uses the same push format.
+    // Electronic wallet/payment-provider apps (YooMoney and Elplat) are excluded.
+    // Legacy package IDs are retained where a bank used an older Android app.
     private val knownPackageNames = setOf(
-        "ru.mts.money",                         // МТС Банк
-        "ru.artsofte.russiafl",                 // АБ Россия
-        "ru.sngb.dbo.client.android",           // Сургутнефтегазбанк
-        "ru.nbd.android",                       // НБД Банк
-        "ru.sbi.android",                       // Эс-Би-Ай Банк
-        "ru.ucb.android",                       // ЮниКредит Банк
-        "ru.rosbank.android",                   // Росбанк
-        "com.openwaygroup.ic.panda.poidem",     // Банк Пойдём
-        "com.bifit.rncbbeta",                   // РНКБ
-        "com.bssys.vbrrretail",                 // ВБРР
-        "com.bssys.roscapretail",               // Банк ДОМ.РФ
-        "com.bifit.pmobile.isbank",             // Ишбанк
-        "ru.ilb.bbmobile",                      // Быстробанк
+        "cb.ibank", // КБ УБРиР
+        "com.banksoyuz.artsofte", // Инго Банк
+        "com.bifit.atbbank", // Автоторгбанк
+        "com.bifit.mobile.citizen.MCBank", // БАНК МОСКВА-СИТИ
+        "com.bifit.mobile.citizen.belsocbank", // УКБ Белгородсоцбанк
+        "com.bifit.mobile.citizen.efbank", // АКБ ЕВРОФИНАНС МОСНАРБАНК
+        "com.bifit.mobile.citizen.icbru", // ИК Банк
+        "com.bifit.mobile.citizen.invb", // ЮГ-Инвестбанк
+        "com.bifit.mobile.citizen.kbnk", // КОШЕЛЕВ-БАНК
+        "com.bifit.mobile.citizen.mbb", // МБ Банк
+        "com.bifit.mobile.citizen.moskb", // КБ Москоммерцбанк
+        "com.bifit.mobile.citizen.nkbank", // НК Банк
+        "com.bifit.mobile.citizen.okbank", // Банк Объединенный капитал
+        "com.bifit.mobile.citizen.tenderbank", // АКБ ТЕНДЕР-БАНК
+        "com.bifit.mobile.citizen.thbank", // Тольяттихимбанк
+        "com.bifit.mobile.citizen.zarech", // Банк Заречье
+        "com.bifit.mobile.private.bbr", // ББР Банк
+        "com.bifit.nrb", // АКБ НРБанк
+        "com.bifit.pmobile.isbank", // ИШБАНК
+        "com.bifit.rncbbeta", // legacy/alternate РНКБ
+        "com.bifit.vfbank", // КБ ВНЕШФИНБАНК
         "com.bpc.crossplatform_trading.bpc_trading", // Севергазбанк
-        "com.mob.android",                      // Мособлбанк
-        "ru.krk.ubsmobile"                      // Крокус-Банк
+        "com.bssys.aversretail", // Банк Аверс
+        "com.bssys.gutaretail", // ГУТА-БАНК
+        "com.bssys.novikomretail", // Банк НОВИКОМ (НОВИКОМБАНК)
+        "com.bssys.roscapretail", // Банк ДОМ.РФ
+        "com.bssys.stroylesretail", // КБ СТРОЙЛЕСБАНК
+        "com.bssys.uralfdretail", // Урал ФД
+        "com.bssys.vbrrretail", // Банк ВБРР
+        "com.compassplus.mobicash.customer", // ЦентроКредит / Снежинский
+        "com.credituralbank.CUBmobilenew", // Кредит Урал Банк
+        "com.energobank.digital", // АКБ Энергобанк
+        "com.finservice.mobile", // Банк Финсервис
+        "com.hicebank.android", // Хайс Банк
+        "com.idamob.tinkoff.android", // Т-Банк
+        "com.idamobile.android.LockoBank", // КБ ЛОКО-Банк
+        "com.inbank.mobilebank", // Инбанк
+        "com.intervale.sbp.atlas", // АКБ Трансстройбанк / СОЦИУМ-БАНК / КБ СИНКО-БАНК
+        "com.isimplelab.ibank.chelind", // ЧЕЛИНДБАНК
+        "com.isimplelab.ibank.kubankredit", // КБ Кубань Кредит
+        "com.isimplelab.ibank.solidarnost", // КБ Солидарность
+        "com.isimplelab.ibank.toyota", // Тойота Банк
+        "com.isimplelab.ionic.kazan.fl", // КБЭР Банк Казани
+        "com.isimplelab.ionic.round.prod", // банк Раунд
+        "com.isimplelab.ionic.slavia.prod", // АКБ СЛАВИЯ
+        "com.isimplelab.ionic.standart", // КБ Новый век
+        "com.isimplelab.isimpleceo.uglemet", // Углеметбанк
+        "com.isimplelab.isimplemobile.payjet", // Уралфинанс
+        "com.ltech.unistream", // КБ ЮНИСТРИМ
+        "com.metkombank.mobile", // МЕТКОМБАНК
+        "com.mifors.izhcombank", // Датабанк
+        "com.mmonline.mobile", // ГЕНБАНК
+        "com.mob.android"
+        "com.openbank.rencredit", // legacy Открытие / Ренессанс
+        "com.openwaygroup.ic.panda.poidem", // КБ Пойдём!
+        "com.priobank.prio", // Прио-Внешторгбанк
+        "com.snb.online", // Северный Народный Банк
+        "com.tatsotsbank.dbomobile", // ТАТСОЦБАНК
+        "com.timerbank.retail", // Тимер Банк
+        "com.yandex.bank", // Яндекс
+        "cz.bsc.rc", // Ренессанс Банк (Ренессанс Кредит)
+        "logo.com.mbanking", // Банк ПСБ
+        "ru.akbars.mobile", // АК БАРС БАНК
+        "ru.albank.online.aebit", // АКБ Алмазэргиэнбанк
+        "ru.alfabank.mobile.android", // АЛЬФА-БАНК
+        "ru.artsofte.russiafl", // АБ РОССИЯ
+        "ru.avangard.sbp_client", // АКБ АВАНГАРД
+        "ru.bank_hlynov.xbank", // КБ Хлынов
+        "ru.bankuralsib.mb.android", // БАНК УРАЛСИБ
+        "ru.bcs.bcsbank", // БКС Банк
+        "ru.briginvest.sense", // АКБ ФОРА-БАНК
+        "ru.bspb", // Банк Санкт-Петербург (БСПБ)
+        "ru.centrinvest.mobilebanking2018", // КБ Центр-инвест
+        "ru.chelyabinvestbank.investpay", // ЧЕЛЯБИНВЕСТБАНК
+        "ru.emb.android", // Контур.Банк
+        "ru.finambank.app", // Банк ФИНАМ
+        "ru.ftc.faktura.absolutbank", // АКБ Абсолют Банк
+        "ru.ftc.faktura.agropromkredit", // КБ АГРОПРОМКРЕДИТ
+        "ru.ftc.faktura.agroros", // Банк Агророс
+        "ru.ftc.faktura.akcept", // Банк Акцепт
+        "ru.ftc.faktura.akibank", // АКИБАНК
+        "ru.ftc.faktura.alefbank", // АКБ Алеф-Банк
+        "ru.ftc.faktura.alexbank", // Банк АЛЕКСАНДРОВСКИЙ
+        "ru.ftc.faktura.baikalinvestbank", // РЕАЛИСТ БАНК
+        "ru.ftc.faktura.banksaratov", // Банк Саратов
+        "ru.ftc.faktura.bgfbank", // Банк БЖФ
+        "ru.ftc.faktura.derzhava", // АКБ Держава
+        "ru.ftc.faktura.dolinsk", // КБ Долинск
+        "ru.ftc.faktura.etbank", // КБ ЭНЕРГОТРАНСБАНК
+        "ru.ftc.faktura.expobank", // Экспобанк
+        "ru.ftc.faktura.finbank", // Первый Инвестиционный Банк
+        "ru.ftc.faktura.forshtadt", // АКБ Форштадт
+        "ru.ftc.faktura.gaztransbank", // Газтрансбанк
+        "ru.ftc.faktura.intesabank", // Банк Интеза
+        "ru.ftc.faktura.iturup", // Банк ИТУРУП
+        "ru.ftc.faktura.kbb", // Кузнецкбизнесбанк
+        "ru.ftc.faktura.kbhmb", // Хакасский муниципальный банк
+        "ru.ftc.faktura.kremlevskiy", // Банк Кремлевский
+        "ru.ftc.faktura.lanta", // АКБ Ланта-Банк
+        "ru.ftc.faktura.maritimebank", // МОРСКОЙ БАНК
+        "ru.ftc.faktura.mfkbank", // АКБ МЕЖДУНАРОДНЫЙ ФИНАНСОВЫЙ КЛУБ
+        "ru.ftc.faktura.moscombank", // МОСКОМБАНК
+        "ru.ftc.faktura.multibank", // КБ Модульбанк / СИБСОЦБАНК / НИКО-БАНК / Томскпромстройбанк / КБ АРЕСБАНК / МП Банк / АКБ Приморье
+        "ru.ftc.faktura.nipbank", // Нацинвестпромбанк
+        "ru.ftc.faktura.nokss", // НОКССБАНК
+        "ru.ftc.faktura.novobank", // УКБ Новобанк
+        "ru.ftc.faktura.ns", // НС Банк
+        "ru.ftc.faktura.nsbank", // Банк Национальный стандарт
+        "ru.ftc.faktura.nskbl", // Банк Левобережный
+        "ru.ftc.faktura.orbank", // БАНК ОРЕНБУРГ
+        "ru.ftc.faktura.primsoc", // СКБ Приморья Примсоцбанк
+        "ru.ftc.faktura.pskb", // Банк ПСКБ
+        "ru.ftc.faktura.razvitiestolica", // Банк Развитие-Столица
+        "ru.ftc.faktura.resokreditbank", // Банк РЕСО Кредит
+        "ru.ftc.faktura.rostfinance", // КБ РостФинанс
+        "ru.ftc.faktura.sdm", // СДМ-Банк
+        "ru.ftc.faktura.siab", // ФИНСТАР БАНК
+        "ru.ftc.faktura.solidbank", // АКБ Солид
+        "ru.ftc.faktura.tkbbank", // ТКБ БАНК
+        "ru.ftc.faktura.united", // АИКБ Енисейский объединенный банк
+        "ru.ftc.faktura.venetsbank", // Банк Венец
+        "ru.ftc.faktura.vesta", // Бланк банк
+        "ru.ftc.faktura.vlbb", // ВЛАДБИЗНЕСБАНК
+        "ru.gazprombank.android.mobilebank.app", // Газпромбанк
+        "ru.gebank.ib", // Газэнергобанк
+        "ru.ibam.retailmobile", // Банк МБА-МОСКВА
+        "ru.ilb.bbmobile"
+        "ru.ipb.ubsmobile", // Банк ИПБ
+        "ru.isfront.android.kt", // Кубаньторгбанк
+        "ru.krk.ubsmobile", // КБ Крокус-Банк
+        "ru.mcbankrus.MCBankRus", // МС Банк Рус
+        "ru.mkb.mobile", // МОСКОВСКИЙ КРЕДИТНЫЙ БАНК
+        "ru.modulbank.app", // legacy Модульбанк
+        "ru.mts.money", // МТС-Банк
+        "ru.nbd.android", // НБД-Банк
+        "ru.otpbank.mobile", // ОТП Банк (OTP Bank)
+        "ru.raiffeisennews", // Райффайзен Банк
+        "ru.rosbank.android", // legacy Росбанк
+        "ru.rosdorbank.physical", // РосДорБанк
+        "ru.rshb.dbo", // РСХБ
+        "ru.rshb.ownfinance", // дополнительное приложение РСХБ
+        "ru.rubank.ubsmobile", // Русьуниверсалбанк
+        "ru.rusnarbank.correqts.retail", // КБ РУСНАРБАНК
+        "ru.sberbankmobile", // Сбербанк
+        "ru.sbi.android", // Эс-Би-Ай Банк
+        "ru.simpls.brs2.mobbank", // Банк Русский Стандарт
+        "ru.skbbank.ib", // Банк Синара
+        "ru.sngb.dbo.client.android", // БАНК СНГБ
+        "ru.sovcomcard.halva.v1", // Совкомбанк
+        "ru.sovcomcard.halva.v2", // legacy Совкомбанк
+        "ru.tochka.bank", // legacy/alternate Точка
+        "ru.ucb.android", // legacy UniCredit
+        "ru.unicredit.android", // ЮниКредит Банк
+        "ru.uralprombank.mobilebanknew.googleplay", // УРАЛПРОМБАНК
+        "ru.uralsibbank", // legacy Уралсиб
+        "ru.vtb24.mobilebanking.android", // Банк ВТБ
+        "ru.vtkbank.android", // Норвик Банк
+        "ru.zenit.android", // Банк ЗЕНИТ
+        "ru.zhuck.webapp", // Банк Точка
     )
 
     // Banking-app platforms used by multiple Russian banks. These are package
