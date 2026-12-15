@@ -4115,6 +4115,7 @@ private fun ThunBudgetApp() {
                             recognizedAmountAlternatives = recognitionAlternatives
                                 .mapNotNull { parseSpokenAmount(it.text) }
                                 .distinct()
+                                .filterNot { kotlin.math.abs(it - amount) < 0.0001 }
                                 .take(3)
                         )
                         voiceAmount = amount.toLong().takeIf { it.toDouble() == amount }?.toString() ?: amount.toString()
@@ -4188,6 +4189,7 @@ private fun ThunBudgetApp() {
                     sourcePhrase = candidate.text,
                     recognitionConfidence = candidate.confidence,
                     recognizedAmountAlternatives = recognizedAmounts
+                        .filterNot { kotlin.math.abs(it - draft.amount) < 0.0001 }
                 )
             }
         if (parsed == null) {
@@ -6198,7 +6200,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                          }
                      }
                      val amountAlternatives = draft.recognizedAmountAlternatives.distinct()
-                     if (amountAlternatives.size > 1) {
+                     if (amountAlternatives.isNotEmpty()) {
                          Text(
                              "Другие варианты суммы от распознавателя:",
                              style = MaterialTheme.typography.bodySmall,
