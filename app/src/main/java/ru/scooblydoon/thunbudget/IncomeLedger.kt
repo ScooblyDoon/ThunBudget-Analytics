@@ -23,6 +23,41 @@ data class IncomeEntry(
     val isAdditional: Boolean = false
 )
 
+internal fun canEditIncomeEntryMetadata(entry: IncomeEntry): Boolean =
+    !entry.isLegacyAggregate && !entry.isCarryover
+
+/**
+ * Applies edits to one concrete income journal row.
+ * Legacy aggregate rows and linked carryovers keep their descriptive fields;
+ * only their amounts can be changed. The row stays attached to its original
+ * reporting period, so a new date must remain inside that period.
+ */
+internal fun applyIncomeEntryEdits(
+    entry: IncomeEntry,
+    title: String,
+    amount: Double,
+    date: String
+): IncomeEntry {
+    require(amount.isFinite() && amount > 0.0) { "Сумма дохода должна быть больше нуля." }
+    val canEditMetadata = canEditIncomeEntryMetadata(entry)
+    val updatedTitle = if (canEditMetadata) title.trim() else entry.title
+    val updatedDate = if (canEditMetadata) date else entry.date
+    require(updatedTitle.isNotBlank()) { "Название дохода не может быть пустым." }
+
+    val parsedDate = LocalDate.parse(updatedDate)
+    val start = LocalDate.parse(entry.periodStart)
+    val end = LocalDate.parse(entry.periodEnd)
+    require(!end.isBefore(start) && !parsedDate.isBefore(start) && !parsedDate.isAfter(end)) {
+        "Дата дохода должна находиться внутри исходного отчётного периода."
+    }
+
+    return entry.copy(
+        title = updatedTitle,
+        amount = amount,
+        date = parsedDate.toString()
+    )
+}
+
 /**
  * Replaces only the regular/base income for one reporting period.
  * Additional one-off receipts and explicitly linked carryover entries are
