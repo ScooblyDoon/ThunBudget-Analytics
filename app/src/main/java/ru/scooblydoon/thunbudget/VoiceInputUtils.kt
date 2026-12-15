@@ -3,15 +3,35 @@ package ru.scooblydoon.thunbudget
 import java.time.LocalDate
 import java.util.Locale
 
+internal data class VoiceRecognitionWordConfidence(
+    val text: String,
+    val confidenceLevel: Int
+)
+
+internal data class VoiceRecognitionSpanAlternative(
+    val startPosition: Int,
+    val endPosition: Int,
+    val alternatives: List<String>
+)
+
 internal data class VoiceRecognitionCandidate(
     val text: String,
     val confidence: Float? = null,
-    val originalIndex: Int = 0
+    val originalIndex: Int = 0,
+    val lowConfidenceAmountToken: Boolean = false
 )
+
+internal fun hasLowConfidenceAmountToken(
+    parts: List<VoiceRecognitionWordConfidence>
+): Boolean = parts.any { part ->
+    // Android 14 confidence levels: 1 = LOW, 2 = MEDIUM_LOW.
+    part.confidenceLevel in 1..2 && parseSpokenAmount(part.text) != null
+}
 
 internal fun buildVoiceRecognitionCandidates(
     recognizedTexts: List<String>,
-    confidenceScores: FloatArray?
+    confidenceScores: FloatArray?,
+    wordConfidenceParts: List<VoiceRecognitionWordConfidence> = emptyList()
 ): List<VoiceRecognitionCandidate> =
     recognizedTexts.mapIndexedNotNull { index, rawText ->
         val text = rawText.trim()
@@ -19,8 +39,60 @@ internal fun buildVoiceRecognitionCandidates(
         val confidence = confidenceScores
             ?.getOrNull(index)
             ?.takeIf { it.isFinite() && it in 0f..1f }
-        VoiceRecognitionCandidate(text, confidence, index)
+        VoiceRecognitionCandidate(
+            text = text,
+            confidence = confidence,
+            originalIndex = index,
+            lowConfidenceAmountToken = index == 0 && hasLowConfidenceAmountToken(wordConfidenceParts)
+        )
     }
+
+internal fun buildVoiceNumericAlternativeCandidates(
+    candidates: List<VoiceRecognitionCandidate>,
+    alternativesByResult: List<List<VoiceRecognitionSpanAlternative>>,
+    maxAdditionalCandidates: Int = 3
+): List<VoiceRecognitionCandidate> {
+    if (candidates.isEmpty() || maxAdditionalCandidates <= 0) return candidates
+
+    val seenTexts = candidates.mapTo(mutableSetOf()) { it.text }
+    val additional = mutableListOf<VoiceRecognitionCandidate>()
+    var nextOriginalIndex = (candidates.maxOfOrNull { it.originalIndex } ?: -1) + 1
+
+    for (candidate in candidates.sortedBy { it.originalIndex }) {
+        val originalAmount = parseSpokenAmount(candidate.text)
+        val spans = alternativesByResult.getOrNull(candidate.originalIndex).orEmpty()
+        for (span in spans.sortedBy { it.startPosition }) {
+            if (span.startPosition < 0 ||
+                span.endPosition <= span.startPosition ||
+                span.endPosition > candidate.text.length
+            ) continue
+
+            for (alternative in span.alternatives) {
+                if (alternative.isBlank()) continue
+                val alternativeText = candidate.text.replaceRange(
+                    span.startPosition,
+                    span.endPosition,
+                    alternative
+                )
+                val alternativeAmount = parseSpokenAmount(alternativeText)
+                if (alternativeAmount == null) continue
+                val amountChanged = originalAmount == null ||
+                    kotlin.math.abs(alternativeAmount - originalAmount) >= 0.0001
+                if (amountChanged && seenTexts.add(alternativeText)) {
+                    additional += candidate.copy(
+                        text = alternativeText,
+                        confidence = null,
+                        originalIndex = nextOriginalIndex++
+                    )
+                    if (additional.size >= maxAdditionalCandidates) {
+                        return candidates + additional
+                    }
+                }
+            }
+        }
+    }
+    return candidates + additional
+}
 
 internal fun rankVoiceRecognitionCandidates(
     candidates: List<VoiceRecognitionCandidate>
