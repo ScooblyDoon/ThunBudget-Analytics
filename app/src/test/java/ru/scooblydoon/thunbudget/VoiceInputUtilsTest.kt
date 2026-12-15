@@ -54,6 +54,20 @@ class VoiceInputUtilsTest {
     }
 
 
+    @Test fun parsesMixedNumericAndSpokenDecimalAmountAfterMultiplier() {
+        assertEquals(1500.50, parseSpokenAmount("1 тысяча 500,50 рублей") ?: 0.0, 0.001)
+    }
+
+    @Test fun removesSpokenAmountWordsButKeepsMerchantName() {
+        assertEquals(
+            "Магните",
+            extractVoiceExpenseTitle(
+                "Добавь расход одна тысяча пятьсот рублей в Магните на продукты",
+                "Продукты"
+            )
+        )
+    }
+
     @Test fun parsesAmountWrittenInWords() {
         assertEquals(2550.0, (parseSpokenAmount("две тысячи пятьсот пятьдесят рублей") ?: 0.0), 0.001)
     }
