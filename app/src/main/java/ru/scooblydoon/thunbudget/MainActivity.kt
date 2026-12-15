@@ -7261,7 +7261,36 @@ private fun parseSpokenAmountCore(normalized: String): Double? {
                 digitMatch.groupValues[2].startsWith("тысяч") || digitMatch.groupValues[2].startsWith("тыс") -> 1_000.0
                 else -> 1.0
             }
-            return number * scale
+            val baseAmount = number * scale
+            if (!baseAmount.isFinite()) return null
+
+            // A spoken amount may mix digits and Russian number words:
+            // "1 тысяча пятьсот", "1 тысяча 500", "1 миллион 200 тысяч".
+            // Continue parsing only when a multiplier was present and the next
+            // token is clearly another number, not a description or currency.
+            val hasMultiplier = digitMatch.groupValues[2].isNotBlank()
+            if (!hasMultiplier) return baseAmount
+
+            val remainder = canonical.substring(digitMatch.range.last + 1).trimStart()
+            val continuation = remainder.removePrefix("и ").trimStart()
+            val firstToken = continuation.split(Regex("""[\s,]+""")).firstOrNull()
+            val numberWords = setOf(
+                "ноль", "один", "одна", "одно", "одну", "одного", "одной",
+                "два", "две", "двух", "три", "четыре", "пять", "шесть",
+                "семь", "восемь", "девять", "десять", "одиннадцать",
+                "двенадцать", "тринадцать", "четырнадцать", "пятнадцать",
+                "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
+                "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят",
+                "семьдесят", "восемьдесят", "девяносто", "сто", "двести",
+                "триста", "четыреста", "пятьсот", "шестьсот", "семьсот",
+                "восемьсот", "девятьсот"
+            )
+            val hasNumericContinuation = firstToken?.firstOrNull()?.isDigit() == true ||
+                (firstToken != null && firstToken in numberWords)
+            val continuationAmount = if (hasNumericContinuation) {
+                parseSpokenAmountCore(continuation) ?: 0.0
+            } else 0.0
+            return (baseAmount + continuationAmount).takeIf { it.isFinite() }
         }
     }
 

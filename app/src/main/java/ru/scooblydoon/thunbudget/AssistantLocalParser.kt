@@ -373,15 +373,8 @@ object AssistantLocalParser {
         return pattern.containsMatchIn(normalizedPhrase)
     }
 
-    private fun extractExpenseTitle(phrase: String, category: String?): String {
-        var title = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
-        val categoryText = category?.lowercase(Locale("ru", "RU"))?.replace('ё', 'е')
-        if (!categoryText.isNullOrBlank()) title = title.replace(categoryText, " ")
-        title = title.replace(Regex("[0-9][0-9\\s.,]*"), " ")
-            .replace(Regex("\\b(введи|введите|добавь|добавить|запиши|записать|расход|трату|потратил|потратила|внеси|внести|купил|купила|оплатил|оплатила|на|в|по|рубль|рубля|рублей|руб|р)\\b"), " ")
-            .replace(Regex("\\s+"), " ").trim()
-        return title.takeIf { it.length >= 2 }?.replaceFirstChar { it.titlecase(Locale("ru", "RU")) } ?: category ?: "Расход"
-    }
+    private fun extractExpenseTitle(phrase: String, category: String?): String =
+        if (category.isNullOrBlank()) "Расход" else extractVoiceExpenseTitle(phrase, category)
     private fun command(
         intent: AssistantIntent,
         amount: Double? = null,
