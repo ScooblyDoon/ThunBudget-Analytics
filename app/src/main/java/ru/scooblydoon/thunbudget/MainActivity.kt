@@ -6289,7 +6289,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         val cap = overviewCategoryBudget(confirmedCategory)
                         val spent=updated.filter { it.category==confirmedCategory && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
                         voiceMessage = "Расход «$confirmedTitle» на ${money(amount)} в категории «$confirmedCategory» сохранён."
-                        if(spent>cap) OverspendNotifier.notify(context,"Превышение бюджета","Категория «${draft.category}»: превышение ${money(spent-cap)} за выбранный период.")
+                        if(spent>cap) OverspendNotifier.notify(context,"Превышение бюджета","Категория «$confirmedCategory»: превышение ${money(spent-cap)} за выбранный период.")
                     }
                 }
                 voiceDraft=null
