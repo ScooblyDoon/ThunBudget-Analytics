@@ -6409,10 +6409,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 }
             },
             confirmButton = {
-                Row {
-                    Button(onClick = {
-                        if (ttsReady) speechOutput.speak(assistantSpeechText(message), TextToSpeech.QUEUE_FLUSH, null, "thunbudget_assistant_manual")
-                    }, enabled = ttsReady) { Text("Повторить голосом") }
+                Column(horizontalAlignment = Alignment.End) {
                     if (offlineRussianDownloadAvailable &&
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     ) {
@@ -6429,7 +6426,12 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                             }
                         }) { Text("Загрузить офлайн-язык") }
                     }
-                    TextButton(onClick = { voiceMessage = null; assistantChartData = emptyList() }) { Text("Понятно") }
+                    Row {
+                        Button(onClick = {
+                            if (ttsReady) speechOutput.speak(assistantSpeechText(message), TextToSpeech.QUEUE_FLUSH, null, "thunbudget_assistant_manual")
+                        }, enabled = ttsReady) { Text("Повторить голосом") }
+                        TextButton(onClick = { voiceMessage = null; assistantChartData = emptyList() }) { Text("Понятно") }
+                    }
                 }
             }
         )
