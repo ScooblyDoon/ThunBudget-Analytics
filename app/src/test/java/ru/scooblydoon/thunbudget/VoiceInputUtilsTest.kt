@@ -36,6 +36,23 @@ class VoiceInputUtilsTest {
         assertEquals(54000.0, parseSpokenAmount("54 000 рублей") ?: 0.0, 0.001)
     }
 
+    @Test fun parsesMixedDigitAndWordAmountsAfterMultipliers() {
+        assertEquals(1500.0, parseSpokenAmount("1 тысяча пятьсот рублей") ?: 0.0, 0.001)
+        assertEquals(1500.0, parseSpokenAmount("1 тысяча 500 рублей") ?: 0.0, 0.001)
+        assertEquals(1500.0, parseSpokenAmount("1,5 тысячи рублей") ?: 0.0, 0.001)
+        assertEquals(1200000.0, parseSpokenAmount("1 миллион 200 тысяч рублей") ?: 0.0, 0.001)
+    }
+
+    @Test fun spokenAmountWordsAreNotUsedAsExpenseDescription() {
+        assertEquals(
+            "Продукты",
+            extractVoiceExpenseTitle(
+                "Добавь расход пятьдесят четыре тысячи рублей на продукты",
+                "Продукты"
+            )
+        )
+    }
+
     @Test fun parsesAmountWrittenInWords() {
         assertEquals(2550.0, (parseSpokenAmount("две тысячи пятьсот пятьдесят рублей") ?: 0.0), 0.001)
     }
