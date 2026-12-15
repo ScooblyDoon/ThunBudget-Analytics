@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.RecognitionSupportCallback
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.widget.Toast
@@ -2148,6 +2149,7 @@ private fun ThunBudgetApp() {
     var voiceSelectedExpenseId by remember { mutableStateOf<Long?>(null) }
     var voiceEditExpanded by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
+    var offlineRussianDownloadAvailable by remember { mutableStateOf(false) }
     val offlineSpeechRecognizer = remember(context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
             SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -4130,58 +4132,145 @@ private fun ThunBudgetApp() {
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    fun handleOfflineVoiceAlternatives(alternatives: List<String>) {
+        isListening = false
+        showAssistantDialog = false
+        val interpreted = alternatives
+            .sortedByDescending { voiceRecognitionScore(it, categories) }
+            .firstNotNullOfOrNull { phrase ->
+                AssistantLocalParser.parse(
+                    phrase,
+                    categories.map { it.name },
+                    today,
+                    availablePeriods = flexiblePeriods,
+                    memoryPeriodName = assistantMemory.lastPeriodId
+                        ?.let { savedId -> flexiblePeriods.firstOrNull { it.id == savedId }?.name }
+                        ?: assistantMemory.lastPeriodName,
+                    userCategoryAliases = assistantRecognitionRepository.loadCategoryAliases()
+                )?.let { phrase to it }
+            }
+        if (interpreted != null) {
+            handleAssistantPhrase(interpreted.first)
+            return
+        }
+
+        val parsed = alternatives
+            .mapNotNull { phrase -> parseVoiceExpense(phrase, categories)?.let { draft -> phrase to draft } }
+            .maxByOrNull { (phrase, _) -> voiceRecognitionScore(phrase, categories) }
+            ?.let { (phrase, draft) -> draft.copy(sourcePhrase = phrase) }
+        if (parsed == null) {
+            voiceMessage = "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${alternatives.joinToString(" / ")}"
+        } else {
+            voiceDraft = parsed
+            voiceAmount = parsed.amount.toLong().takeIf { it.toDouble() == parsed.amount }?.toString()
+                ?: parsed.amount.toString()
+            if (parsed.isEdit) {
+                voiceEditCandidates = expenses.filter { it.category == parsed.category }
+                    .sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
+                voiceSelectedExpenseId = voiceEditCandidates.firstOrNull()?.id
+                if (voiceEditCandidates.isEmpty()) {
+                    voiceDraft = null
+                    voiceMessage = "Не найдена сохранённая операция в категории «${parsed.category}». Укажи категорию, например: «Измени расход продукты на 1500 рублей»."
+                }
+            } else {
+                voiceEditCandidates = emptyList()
+                voiceSelectedExpenseId = null
+            }
+        }
+    }
+
+    fun startOfflineVoiceRecognition() {
+        val recognizer = offlineSpeechRecognizer
+        if (recognizer == null) {
+            isListening = false
+            voiceMessage = "На устройстве недоступен локальный движок распознавания речи. Интернет-распознавание не запускается."
+            return
+        }
+        isListening = true
+        startOfflineSpeechRecognition(
+            context,
+            recognizer,
+            onResult = ::handleOfflineVoiceAlternatives,
+            onError = { code ->
+                isListening = false
+                if (code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                    offlineRussianDownloadAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    voiceMessage = "Русская офлайн-модель пока не установлена. Проверь её доступность или запроси системную загрузку ниже. Сетевой режим не используется."
+                } else {
+                    voiceMessage = "Не удалось распознать речь (код $code). Проверь установленный офлайн-пакет русского языка или попробуй ещё раз."
+                }
+            }
+        )
+    }
+
+    fun checkOfflineRussianSupportThenStart() {
+        val recognizer = offlineSpeechRecognizer
+        if (recognizer == null) {
+            voiceMessage = "На устройстве нет системного локального распознавателя. Интернет-распознавание приложение не запускает."
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            // API 31–32 exposes an on-device recognizer, but not the language-support
+            // query/download API. A LANGUAGE_UNAVAILABLE error remains offline-only.
+            startOfflineVoiceRecognition()
+            return
+        }
+
+        try {
+            recognizer.checkRecognitionSupport(
+                createOfflineSpeechRecognizerIntent(),
+                context.mainExecutor,
+                object : RecognitionSupportCallback {
+                    override fun onSupportResult(recognitionSupport: android.speech.RecognitionSupport) {
+                        when (
+                            resolveOfflineRussianLanguageState(
+                                installed = recognitionSupport.installedOnDeviceLanguages,
+                                pending = recognitionSupport.pendingOnDeviceLanguages,
+                                supported = recognitionSupport.supportedOnDeviceLanguages
+                            )
+                        ) {
+                            OfflineRussianLanguageState.INSTALLED -> {
+                                offlineRussianDownloadAvailable = false
+                                startOfflineVoiceRecognition()
+                            }
+                            OfflineRussianLanguageState.DOWNLOAD_AVAILABLE -> {
+                                offlineRussianDownloadAvailable = true
+                                voiceMessage = "Русский язык поддерживается локально, но офлайн-пакет ещё не установлен. Нажми «Загрузить офлайн-язык», чтобы открыть системный запрос загрузки."
+                            }
+                            OfflineRussianLanguageState.PENDING -> {
+                                offlineRussianDownloadAvailable = false
+                                voiceMessage = "Системная загрузка русского офлайн-пакета уже запланирована. После её завершения снова нажми микрофон."
+                            }
+                            OfflineRussianLanguageState.UNSUPPORTED -> {
+                                offlineRussianDownloadAvailable = false
+                                voiceMessage = "Системный локальный движок не сообщает поддержку русского языка. Сетевой распознаватель не используется; можно воспользоваться ручным вводом."
+                            }
+                        }
+                    }
+
+                    override fun onError(error: Int) {
+                        // A failed capability query is not evidence that the offline
+                        // recognizer is remote: it was created explicitly via the
+                        // on-device factory. Try it once; its own result will surface
+                        // LANGUAGE_UNAVAILABLE if the Russian model is missing.
+                        offlineRussianDownloadAvailable = false
+                        startOfflineVoiceRecognition()
+                    }
+                }
+            )
+        } catch (_: RuntimeException) {
+            // If capability introspection is not implemented by the system service,
+            // keep using only the explicitly on-device recognizer.
+            offlineRussianDownloadAvailable = false
+            startOfflineVoiceRecognition()
+        }
+    }
+
     val voicePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) {
             voiceMessage = "Для голосового ввода необходимо разрешить доступ к микрофону."
-        } else if (offlineSpeechRecognizer == null) {
-            voiceMessage = "На этом устройстве не найден локальный движок распознавания русской речи. Установи офлайн-пакет распознавания речи в настройках Android или используй ручной ввод. Интернет-распознавание приложение не запускает."
         } else {
-            isListening = true
-            startOfflineSpeechRecognition(context, offlineSpeechRecognizer, onResult = { alternatives ->
-                isListening = false
-                showAssistantDialog = false
-                val interpreted = alternatives.sortedByDescending { voiceRecognitionScore(it, categories) }.firstNotNullOfOrNull { phrase ->
-                    AssistantLocalParser.parse(
-                        phrase,
-                        categories.map { it.name },
-                        today,
-                        availablePeriods = flexiblePeriods,
-                        memoryPeriodName = assistantMemory.lastPeriodId
-                            ?.let { savedId -> flexiblePeriods.firstOrNull { it.id == savedId }?.name }
-                            ?: assistantMemory.lastPeriodName,
-                        userCategoryAliases = assistantRecognitionRepository.loadCategoryAliases()
-                    )?.let { phrase to it }
-                }
-                if (interpreted != null) {
-                    handleAssistantPhrase(interpreted.first)
-                } else {
-                    val parsed = alternatives
-                        .mapNotNull { phrase -> parseVoiceExpense(phrase, categories)?.let { draft -> phrase to draft } }
-                        .maxByOrNull { (phrase, _) -> voiceRecognitionScore(phrase, categories) }
-                        ?.let { (phrase, draft) -> draft.copy(sourcePhrase = phrase) }
-                    if (parsed == null) {
-                        voiceMessage = "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${alternatives.joinToString(" / ")}"
-                    } else {
-                        voiceDraft = parsed
-                        voiceAmount = parsed.amount.toLong().takeIf { it.toDouble() == parsed.amount }?.toString()
-                            ?: parsed.amount.toString()
-                        if (parsed.isEdit) {
-                            voiceEditCandidates = expenses.filter { it.category == parsed.category }.sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
-                            voiceSelectedExpenseId = voiceEditCandidates.firstOrNull()?.id
-                            if (voiceEditCandidates.isEmpty()) {
-                                voiceDraft = null
-                                voiceMessage = "Не найдена сохранённая операция в категории «${parsed.category}». Укажи категорию, например: «Измени расход продукты на 1500 рублей»."
-                            }
-                        } else {
-                            voiceEditCandidates = emptyList()
-                            voiceSelectedExpenseId = null
-                        }
-                    }
-                }
-            }, onError = { code ->
-                isListening = false
-                voiceMessage = "Не удалось распознать речь (код $code). Попробуй ещё раз или проверь, установлен ли офлайн-пакет русского языка."
-            })
+            checkOfflineRussianSupportThenStart()
         }
     }
     var backupMessage by remember { mutableStateOf<String?>(null) }
@@ -6320,11 +6409,29 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                 }
             },
             confirmButton = {
-                Row {
-                    Button(onClick = {
-                        if (ttsReady) speechOutput.speak(assistantSpeechText(message), TextToSpeech.QUEUE_FLUSH, null, "thunbudget_assistant_manual")
-                    }, enabled = ttsReady) { Text("Повторить голосом") }
-                    TextButton(onClick = { voiceMessage = null; assistantChartData = emptyList() }) { Text("Понятно") }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (offlineRussianDownloadAvailable &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        TextButton(onClick = {
+                            runCatching {
+                                offlineSpeechRecognizer?.triggerModelDownload(
+                                    createOfflineSpeechRecognizerIntent()
+                                ) ?: error("Локальный распознаватель недоступен.")
+                            }.onSuccess {
+                                offlineRussianDownloadAvailable = false
+                                voiceMessage = "Системный запрос загрузки русского офлайн-пакета отправлен. Подтверди системный запрос, если он появится. После загрузки снова нажми микрофон."
+                            }.onFailure {
+                                voiceMessage = "Не удалось запросить загрузку офлайн-пакета: ${it.message ?: "ошибка системной службы"}"
+                            }
+                        }) { Text("Загрузить офлайн-язык") }
+                    }
+                    Row {
+                        Button(onClick = {
+                            if (ttsReady) speechOutput.speak(assistantSpeechText(message), TextToSpeech.QUEUE_FLUSH, null, "thunbudget_assistant_manual")
+                        }, enabled = ttsReady) { Text("Повторить голосом") }
+                        TextButton(onClick = { voiceMessage = null; assistantChartData = emptyList() }) { Text("Понятно") }
+                    }
                 }
             }
         )
@@ -9476,6 +9583,15 @@ private data class VoiceExpenseDraft(
     val isDelete: Boolean = false
 )
 
+internal fun createOfflineSpeechRecognizerIntent(): Intent =
+    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+    }
+
 internal fun startOfflineSpeechRecognition(
     context: Context,
     recognizer: SpeechRecognizer,
@@ -9500,14 +9616,7 @@ internal fun startOfflineSpeechRecognition(
         override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
     })
-    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
-        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-    }
-    recognizer.startListening(intent)
+    recognizer.startListening(createOfflineSpeechRecognizerIntent())
 
 
 }
