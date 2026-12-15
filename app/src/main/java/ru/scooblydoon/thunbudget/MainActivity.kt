@@ -6035,6 +6035,23 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
     ) {
     voiceDraft?.let { draft ->
         var voiceDate by remember(draft.date) { mutableStateOf(voiceDateDigits(draft.date)) }
+        var voiceTitle by remember(draft) { mutableStateOf(draft.title) }
+        var voiceCategory by remember(draft) { mutableStateOf(draft.category) }
+        var voiceCategoryExpanded by remember(draft) { mutableStateOf(false) }
+        val hasSelectedExpense = voiceEditCandidates.any { it.id == voiceSelectedExpenseId }
+        val voiceAmountValid = voiceAmount.replace(',', '.').toDoubleOrNull()
+            ?.let { it.isFinite() && it > 0.0 } == true
+        val voiceDateValid = parseUserDate(voiceDate) != null
+        val voiceTitleValid = voiceTitle.trim().isNotBlank()
+        val voiceCategoryValid = draft.isIncome || draft.isIncomeEdit ||
+            categories.any { it.name.equals(voiceCategory, ignoreCase = true) }
+        val canConfirmVoiceDraft = when {
+            draft.isCategoryRename || draft.isCategoryAdd || draft.isCategoryEdit -> true
+            draft.isDelete -> hasSelectedExpense
+            else -> voiceAmountValid && voiceDateValid &&
+                (!draft.isEdit || hasSelectedExpense) &&
+                voiceTitleValid && voiceCategoryValid
+        }
         AppAlertDialog(
                 onDismissRequest={voiceDraft=null},
             title={Text(when { draft.isCategoryRename -> "Проверь переименование категории"; draft.isCategoryAdd -> "Проверь новую категорию"; draft.isCategoryEdit -> "Проверь изменение категории"; draft.isIncomeEdit -> "Проверь изменение дохода"; draft.isDelete -> "Подтверди удаление операции"; draft.isEdit -> "Проверь изменение операции"; draft.isIncome -> "Проверь распознанный доход"; else -> "Проверь распознанный расход" })},
@@ -6057,12 +6074,65 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                 candidates.forEach { candidate ->
                                     DropdownMenuItem(
                                         text={Text("${candidate.title} · ${candidate.date} · ${money(candidate.amount)}")},
-                                        onClick={voiceSelectedExpenseId=candidate.id;voiceEditExpanded=false}
+                                        onClick={
+                                            voiceSelectedExpenseId = candidate.id
+                                            voiceEditExpanded = false
+                                            voiceAmount = candidate.amount.toLong()
+                                                .takeIf { it.toDouble() == candidate.amount }?.toString()
+                                                ?: candidate.amount.toString()
+                                            voiceDate = voiceDateDigits(candidate.date)
+                                            voiceTitle = candidate.title
+                                            voiceCategory = candidate.category
+                                        }
                                     )
                                 }
                             }
                         }
                         Text("Текущая сумма: ${selected?.let { money(it.amount) } ?: "не выбрана"}",style=MaterialTheme.typography.bodySmall)
+                    }
+                    if (!draft.isDelete &&
+                        !draft.isCategoryRename && !draft.isCategoryAdd &&
+                        !draft.isCategoryEdit && !draft.isIncomeEdit
+                    ) {
+                        OutlinedTextField(
+                            value = voiceTitle,
+                            onValueChange = { voiceTitle = it },
+                            label = { Text(if (draft.isIncome) "Название дохода" else "Название / организация") },
+                            singleLine = true,
+                            colors = themedDialogOutlinedTextFieldColors()
+                        )
+                        if (!draft.isIncome) {
+                            ExposedDropdownMenuBox(
+                                expanded = voiceCategoryExpanded,
+                                onExpandedChange = { voiceCategoryExpanded = it }
+                            ) {
+                                OutlinedTextField(
+                                    value = voiceCategory,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    modifier = Modifier.menuAnchor().fillMaxWidth(),
+                                    label = { Text("Категория") },
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(voiceCategoryExpanded)
+                                    },
+                                    colors = themedDialogOutlinedTextFieldColors()
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = voiceCategoryExpanded,
+                                    onDismissRequest = { voiceCategoryExpanded = false }
+                                ) {
+                                    categories.forEach { category ->
+                                        DropdownMenuItem(
+                                            text = { Text(category.name) },
+                                            onClick = {
+                                                voiceCategory = category.name
+                                                voiceCategoryExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (!draft.isDelete) OutlinedTextField(
                         value=voiceAmount,
@@ -6080,16 +6150,27 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),
                         singleLine=true
                     , colors = themedDialogOutlinedTextFieldColors())
-                    Text("Описание: ${draft.title}")
+                    if (draft.isIncomeEdit) {
+                        Text(
+                            "Редактируется сумма последней записи дохода текущего периода.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (!draft.isCategoryRename && !draft.isCategoryAdd &&
+                        !draft.isCategoryEdit && !draft.isDelete
+                    ) {
+                        Text(
+                            "Проверь и при необходимости исправь название, категорию, сумму и дату.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Text("Если распознавание пропустило слово «тысяч», исправь сумму здесь. Неверную сумму не сохраняй.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text("Проверь данные перед сохранением.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }},
             confirmButton={Button(
-                enabled = (draft.isCategoryRename || draft.isCategoryAdd || draft.isCategoryEdit ||
-                    (if (draft.isDelete) voiceEditCandidates.any { it.id == voiceSelectedExpenseId }
-                    else ((voiceAmount.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it > 0.0 } == true) && (!draft.isEdit || voiceEditCandidates.any { it.id == voiceSelectedExpenseId }))) &&
-                    (draft.isCategoryRename || draft.isCategoryAdd || draft.isCategoryEdit || draft.isDelete || parseUserDate(voiceDate) != null)),
+                enabled = canConfirmVoiceDraft,
                 onClick={
                 val confirmedAmount = voiceAmount.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                 val confirmedDate = parseUserDate(voiceDate)?.toString() ?: draft.date
@@ -6142,11 +6223,21 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         prepareLegacyUndoSnapshotIfNeeded()
                         val targetId = voiceSelectedExpenseId ?: return@Button
                         val target = expenses.firstOrNull { it.id == targetId } ?: return@Button
+                        val confirmedTitle = voiceTitle.trim()
+                        val confirmedCategory = voiceCategory
                         saveExpenseCollection(
-                            expenses.map { if (it.id == targetId) it.copy(amount = amount, date = confirmedDate) else it }
-                                .sortedByDescending { it.date }
+                            expenses.map {
+                                if (it.id == targetId) {
+                                    it.copy(
+                                        title = confirmedTitle,
+                                        category = confirmedCategory,
+                                        amount = amount,
+                                        date = confirmedDate
+                                    )
+                                } else it
+                            }.sortedByDescending { it.date }
                         )
-                        voiceMessage = "Операция «${target.title}» от ${target.date} изменена: ${money(target.amount)} → ${money(amount)}."
+                        voiceMessage = "Операция обновлена: «${target.title}» → «$confirmedTitle», категория «${target.category}» → «$confirmedCategory», сумма ${money(target.amount)} → ${money(amount)}, дата ${target.date} → $confirmedDate."
                     }
                     draft.isCategoryAdd -> {
                         if (categories.none { it.name.equals(draft.category,true) } &&
@@ -6178,7 +6269,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                         launchIncomeWrite(
                             operation = {
                                 it.add(
-                                    draft.title, amount, confirmedDate,
+                                    voiceTitle.trim().ifBlank { draft.title }, amount, confirmedDate,
                                     incomePeriod.start.toString(), incomePeriod.end.toString(),
                                     isAdditional = true
                                 )
@@ -6191,11 +6282,13 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     else -> {
                         val amount = confirmedAmount ?: return@Button
                         prepareLegacyUndoSnapshotIfNeeded()
-                        val updated=(listOf(Expense(System.currentTimeMillis(),draft.title,draft.category,amount,confirmedDate))+expenses).sortedByDescending { it.date }
+                        val confirmedTitle = voiceTitle.trim()
+                        val confirmedCategory = voiceCategory
+                        val updated=(listOf(Expense(System.currentTimeMillis(),confirmedTitle,confirmedCategory,amount,confirmedDate))+expenses).sortedByDescending { it.date }
                         saveExpenseCollection(updated)
-                        val cap = overviewCategoryBudget(draft.category)
-                        val spent=updated.filter { it.category==draft.category && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
-                        voiceMessage = "Расход ${money(amount)} в категории «${draft.category}» сохранён."
+                        val cap = overviewCategoryBudget(confirmedCategory)
+                        val spent=updated.filter { it.category==confirmedCategory && it.date>=periodStart && it.date<=periodEnd }.sumOf { it.amount }
+                        voiceMessage = "Расход «$confirmedTitle» на ${money(amount)} в категории «$confirmedCategory» сохранён."
                         if(spent>cap) OverspendNotifier.notify(context,"Превышение бюджета","Категория «${draft.category}»: превышение ${money(spent-cap)} за выбранный период.")
                     }
                 }
