@@ -3694,7 +3694,7 @@ private fun ThunBudgetApp() {
     }
 
     fun handleAssistantPhrase(phrase: String) {
-        val normalizedPhrase = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
+        val normalizedPhrase = normalizeVoiceRecognitionText(phrase)
 
         val aliasTeaching = AssistantRecognitionDictionary.parseTeachingCommand(phrase)
         if (aliasTeaching != null) {
@@ -4159,7 +4159,13 @@ private fun ThunBudgetApp() {
             .maxByOrNull { (phrase, _) -> voiceRecognitionScore(phrase, categories) }
             ?.let { (phrase, draft) -> draft.copy(sourcePhrase = phrase) }
         if (parsed == null) {
-            voiceMessage = "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${alternatives.joinToString(" / ")}"
+            val merchantHint = detectVoiceMerchantHint(alternatives)
+            val amountWasHeard = alternatives.any { parseSpokenAmount(it) != null }
+            voiceMessage = if (merchantHint != null && !amountWasHeard) {
+                "Похоже, я услышал магазин «$merchantHint», но не расслышал сумму и тип операции. Повтори команду целиком: «Добавь расход 1 500 рублей в $merchantHint на продукты». Распознано: ${alternatives.joinToString(" / ")}"
+            } else {
+                "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${alternatives.joinToString(" / ")}"
+            }
         } else {
             voiceDraft = parsed
             voiceAmount = parsed.amount.toLong().takeIf { it.toDouble() == parsed.amount }?.toString()
@@ -7556,7 +7562,7 @@ internal fun parseSpokenAmount(normalized: String): Double? {
 }
 
 private fun voiceRecognitionScore(phrase: String, categories: List<BudgetCategory>): Int {
-    val normalized = phrase.lowercase(Locale("ru", "RU")).replace('ё', 'е')
+    val normalized = normalizeVoiceRecognitionText(phrase)
     var score = normalized.length.coerceAtMost(120)
     if (Regex("""\b(тысяч[а-я]*|тыс\.?|миллион[а-я]*|млн\.?|миллиард[а-я]*|млрд\.?)\b""").containsMatchIn(normalized)) score += 100
     if (Regex("""\d[ \u00A0]\d{3}""").containsMatchIn(normalized)) score += 80
@@ -7567,7 +7573,7 @@ private fun voiceRecognitionScore(phrase: String, categories: List<BudgetCategor
 }
 
 private fun parseVoiceExpense(spoken: String, categories: List<BudgetCategory>): VoiceExpenseDraft? {
-    val normalized = spoken.lowercase(Locale("ru", "RU")).replace('ё', 'е').trim()
+    val normalized = normalizeVoiceRecognitionText(spoken)
     val date = parseVoiceDate(normalized, LocalDate.now()) ?: LocalDate.now()
 
     val renameMatch = Regex("""(?:переименуй|переименовать|назови|назвать)\s+категори(?:ю|и)\s+(.+?)\s+(?:в|на)\s+(.+)$""").find(normalized)
