@@ -3696,7 +3696,8 @@ private fun ThunBudgetApp() {
     fun handleAssistantPhrase(
         phrase: String,
         recognitionConfidence: Float? = null,
-        recognitionAlternatives: List<VoiceRecognitionCandidate> = emptyList()
+        recognitionAlternatives: List<VoiceRecognitionCandidate> = emptyList(),
+        lowConfidenceAmountToken: Boolean = false
     ) {
         val normalizedPhrase = normalizeVoiceRecognitionText(phrase)
 
@@ -4112,6 +4113,7 @@ private fun ThunBudgetApp() {
                             date = command.date ?: today.toString(),
                             sourcePhrase = phrase,
                             recognitionConfidence = recognitionConfidence,
+                            lowConfidenceAmountToken = lowConfidenceAmountToken,
                             recognizedAmountAlternatives = recognitionAlternatives
                                 .mapNotNull { parseSpokenAmount(it.text) }
                                 .distinct()
@@ -4131,6 +4133,7 @@ private fun ThunBudgetApp() {
                             date = command.date ?: today.toString(),
                             sourcePhrase = phrase,
                             recognitionConfidence = recognitionConfidence,
+                            lowConfidenceAmountToken = lowConfidenceAmountToken,
                             recognizedAmountAlternatives = recognitionAlternatives
                                 .mapNotNull { parseSpokenAmount(it.text) }
                                 .distinct()
@@ -4175,7 +4178,8 @@ private fun ThunBudgetApp() {
             handleAssistantPhrase(
                 interpreted.first.text,
                 interpreted.first.confidence,
-                ranked
+                ranked,
+                interpreted.first.lowConfidenceAmountToken
             )
             return
         }
@@ -4188,6 +4192,7 @@ private fun ThunBudgetApp() {
                 draft.copy(
                     sourcePhrase = candidate.text,
                     recognitionConfidence = candidate.confidence,
+                    lowConfidenceAmountToken = candidate.lowConfidenceAmountToken,
                     recognizedAmountAlternatives = recognizedAmounts
                         .filterNot { kotlin.math.abs(it - draft.amount) < 0.0001 }
                 )
@@ -6198,6 +6203,13 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                                  color = MaterialTheme.colorScheme.error
                              )
                          }
+                     }
+                     if (draft.lowConfidenceAmountToken) {
+                         Text(
+                             "Низкая уверенность в распознавании числового фрагмента. Проверь сумму вручную.",
+                             style = MaterialTheme.typography.bodySmall,
+                             color = MaterialTheme.colorScheme.error
+                         )
                      }
                      val amountAlternatives = draft.recognizedAmountAlternatives.distinct()
                      if (amountAlternatives.isNotEmpty()) {
@@ -9650,6 +9662,7 @@ private data class VoiceExpenseDraft(
     val isIncomeEdit: Boolean = false,
     val isDelete: Boolean = false,
     val recognitionConfidence: Float? = null,
+    val lowConfidenceAmountToken: Boolean = false,
     val recognizedAmountAlternatives: List<Double> = emptyList()
 )
 
@@ -9660,6 +9673,9 @@ internal fun createOfflineSpeechRecognizerIntent(): Intent =
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
         putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            putExtra(RecognizerIntent.EXTRA_REQUEST_WORD_CONFIDENCE, true)
+        }
     }
 
 internal fun startOfflineSpeechRecognition(
@@ -9676,14 +9692,48 @@ internal fun startOfflineSpeechRecognition(
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onError(error: Int) { errorCallback(error) }
+        @Suppress("NewApi")
         override fun onResults(results: Bundle?) {
             val recognizedTexts = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.toList()
                 .orEmpty()
             val confidenceScores = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
-            val alternatives = buildVoiceRecognitionCandidates(recognizedTexts, confidenceScores)
-            if (alternatives.isEmpty()) onError(SpeechRecognizer.ERROR_NO_MATCH) else onResult(alternatives)
+            val wordConfidenceParts = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            ) {
+                results?.getParcelableArrayList(
+                    SpeechRecognizer.RECOGNITION_PARTS,
+                    android.speech.RecognitionPart::class.java
+                )?.map { part ->
+                    VoiceRecognitionWordConfidence(part.rawText, part.confidenceLevel)
+                }.orEmpty()
+            } else {
+                emptyList()
+            }
+            var candidates = buildVoiceRecognitionCandidates(
+                recognizedTexts,
+                confidenceScores,
+                wordConfidenceParts
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val spanAlternatives = results?.getParcelableArrayList(
+                    SpeechRecognizer.RESULTS_ALTERNATIVES,
+                    android.speech.AlternativeSpans::class.java
+                )?.mapIndexed { resultIndex, alternativeSet ->
+                    val originalText = recognizedTexts.getOrNull(resultIndex).orEmpty()
+                    val leadingWhitespace = originalText.takeWhile { it.isWhitespace() }.length
+                    alternativeSet.spans.map { span ->
+                        VoiceRecognitionSpanAlternative(
+                            startPosition = span.startPosition - leadingWhitespace,
+                            endPosition = span.endPosition - leadingWhitespace,
+                            alternatives = span.alternatives
+                        )
+                    }
+                }.orEmpty()
+                candidates = buildVoiceNumericAlternativeCandidates(candidates, spanAlternatives)
+            }
+            if (candidates.isEmpty()) onError(SpeechRecognizer.ERROR_NO_MATCH) else onResult(candidates)
         }
         override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}

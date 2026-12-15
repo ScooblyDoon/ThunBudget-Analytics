@@ -1,7 +1,9 @@
 package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -57,6 +59,81 @@ class VoiceInputUtilsTest {
             floatArrayOf(-1f, Float.NaN, 1.2f)
         )
         assertEquals(listOf(null, null, null), candidates.map { it.confidence })
+    }
+
+    @Test fun flagsLowConfidenceNumericWordButNotLowConfidenceMerchant() {
+        assertTrue(
+            hasLowConfidenceAmountToken(
+                listOf(VoiceRecognitionWordConfidence("2550", 1))
+            )
+        )
+        assertTrue(
+            hasLowConfidenceAmountToken(
+                listOf(VoiceRecognitionWordConfidence("тысячи", 2))
+            )
+        )
+        assertFalse(
+            hasLowConfidenceAmountToken(
+                listOf(VoiceRecognitionWordConfidence("Магнит", 1))
+            )
+        )
+        assertFalse(
+            hasLowConfidenceAmountToken(
+                listOf(VoiceRecognitionWordConfidence("2550", 3))
+            )
+        )
+        assertFalse(
+            hasLowConfidenceAmountToken(
+                listOf(VoiceRecognitionWordConfidence("2550", 0))
+            )
+        )
+    }
+
+    @Test fun attachesWordConfidenceWarningOnlyToTopRecognitionCandidate() {
+        val candidates = buildVoiceRecognitionCandidates(
+            listOf("расход бензин 2550", "расход бензин 250"),
+            floatArrayOf(0.9f, 0.8f),
+            listOf(VoiceRecognitionWordConfidence("2550", 1))
+        )
+        assertTrue(candidates[0].lowConfidenceAmountToken)
+        assertFalse(candidates[1].lowConfidenceAmountToken)
+    }
+
+    @Test fun buildsFullTextCandidatesFromNumericAlternativeSpans() {
+        val original = VoiceRecognitionCandidate(
+            text = "расход бензин 2550",
+            confidence = 0.94f,
+            originalIndex = 0
+        )
+        val candidates = buildVoiceNumericAlternativeCandidates(
+            candidates = listOf(original),
+            alternativesByResult = listOf(
+                listOf(
+                    VoiceRecognitionSpanAlternative(14, 18, listOf("250", "2500", "бензин"))
+                )
+            )
+        )
+        assertEquals(
+            listOf("расход бензин 2550", "расход бензин 250", "расход бензин 2500"),
+            candidates.map { it.text }
+        )
+        assertEquals(null, candidates[1].confidence)
+        assertEquals(1, candidates[1].originalIndex)
+    }
+
+    @Test fun ignoresInvalidOrNonNumericAlternativeSpans() {
+        val original = VoiceRecognitionCandidate("расход бензин 2550", 0.94f, 0)
+        val candidates = buildVoiceNumericAlternativeCandidates(
+            candidates = listOf(original),
+            alternativesByResult = listOf(
+                listOf(
+                    VoiceRecognitionSpanAlternative(-1, 4, listOf("250")),
+                    VoiceRecognitionSpanAlternative(14, 99, listOf("250")),
+                    VoiceRecognitionSpanAlternative(14, 18, listOf("бензин", "2550"))
+                )
+            )
+        )
+        assertEquals(listOf("расход бензин 2550"), candidates.map { it.text })
     }
 
     @Test fun repairsMisheardAddCommandBeforeParsing() {
