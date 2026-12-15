@@ -74,6 +74,28 @@ class AssistantLocalParserTest {
         assertEquals("last_expense", command?.target)
     }
 
+    @Test fun parsesVoiceUpdateLastExpenseWithSpokenThousandAmount() {
+        val command = AssistantLocalParser.parse(
+            "Измени последний расход на одну тысячу пятьсот рублей",
+            categories,
+            today
+        )
+        assertEquals(AssistantIntent.UPDATE_EXPENSE, command?.intent)
+        assertEquals(1500.0, command?.amount ?: 0.0, 0.001)
+        assertEquals("last_expense", command?.target)
+    }
+
+    @Test fun parsesVoiceUpdateLastExpenseWithDecimalThousandAmount() {
+        val command = AssistantLocalParser.parse(
+            "Поменяй последний расход на 1,5 тысячи рублей",
+            categories,
+            today
+        )
+        assertEquals(AssistantIntent.UPDATE_EXPENSE, command?.intent)
+        assertEquals(1500.0, command?.amount ?: 0.0, 0.001)
+        assertEquals("last_expense", command?.target)
+    }
+
     @Test fun parsesVoiceDeleteLastExpense() {
         val command = AssistantLocalParser.parse("Удали последнюю операцию", categories, today)
         assertEquals(AssistantIntent.DELETE_EXPENSE, command?.intent)
