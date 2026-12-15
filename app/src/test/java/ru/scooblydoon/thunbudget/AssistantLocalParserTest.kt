@@ -30,6 +30,18 @@ class AssistantLocalParserTest {
         assertEquals("2026-11-18", command?.date)
     }
 
+    @Test fun parsesLargeSpokenAmountAndKeepsMerchantOutOfAmountText() {
+        val command = AssistantLocalParser.parse(
+            "Добавь расход пятьдесят четыре тысячи рублей в Пятёрочке на продукты",
+            categories,
+            today
+        )
+        assertEquals(AssistantIntent.ADD_EXPENSE, command?.intent)
+        assertEquals(54000.0, command?.amount)
+        assertEquals("Продукты", command?.category)
+        assertEquals("Пятерочке", command?.title)
+    }
+
     @Test fun parsesOverspendingQuery() {
         val command = AssistantLocalParser.parse("Покажи, где я превысил бюджет", categories, today)
         assertEquals(AssistantIntent.QUERY_OVERSPENDING, command?.intent)
