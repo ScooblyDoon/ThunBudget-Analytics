@@ -38,6 +38,36 @@ internal object BankNotificationApplicationRegistry {
         "novikom", "lockobank", "centroinvest", "primsoc", "tavrichesky", "banksoyuz"
     )
 
+    // Additional confirmed Android package IDs from the NSPK C2B member
+    // directory. Several regional banks publish under a platform/vendor package
+    // that does not contain "bank" and may have a short app label.
+    private val knownPackageNames = setOf(
+        "ru.mts.money",                         // МТС Банк
+        "ru.artsofte.russiafl",                 // АБ Россия
+        "ru.sngb.dbo.client.android",           // Сургутнефтегазбанк
+        "ru.nbd.android",                       // НБД Банк
+        "ru.sbi.android",                       // Эс-Би-Ай Банк
+        "ru.ucb.android",                       // ЮниКредит Банк
+        "ru.rosbank.android",                   // Росбанк
+        "com.openwaygroup.ic.panda.poidem",     // Банк Пойдём
+        "com.bifit.rncbbeta",                   // РНКБ
+        "com.bssys.vbrrretail",                 // ВБРР
+        "com.bssys.roscapretail",               // Банк ДОМ.РФ
+        "com.bifit.pmobile.isbank"              // Ишбанк
+    )
+
+    // Banking-app platforms used by multiple Russian banks. These are package
+    // namespaces, not message-text heuristics; ordinary mail/retail apps do not
+    // share them. Their presence is corroborated by the NSPK participant directory.
+    private val knownBankingPlatformPrefixes = listOf(
+        "ru.ftc.faktura.",
+        "com.bifit.",
+        "com.bssys.",
+        "com.isimplelab.ibank.",
+        "com.isimplelab.ionic.",
+        "com.intervale.packages"
+    )
+
     private val knownLabelMarkers = listOf(
         "сбер", "sber", "тинькофф", "tinkoff", "т-банк", "т банк", "t-bank", "t bank",
         "втб", "vtb", "альфа", "alfa", "газпромбанк", "gazprombank", "райффайзен",
@@ -59,6 +89,8 @@ internal object BankNotificationApplicationRegistry {
     fun isBankApplication(packageName: String, applicationLabel: String? = null): Boolean {
         val normalizedPackage = normalize(packageName)
         if (normalizedPackage.isBlank()) return false
+        if (normalizedPackage in knownPackageNames) return true
+        if (knownBankingPlatformPrefixes.any(normalizedPackage::startsWith)) return true
         if (knownPackageMarkers.any(normalizedPackage::contains)) return true
         // Covers packages such as com.vendor.unknownbank and
         // com.vendor.mobilebanking, but not ordinary mail/retail app IDs.
