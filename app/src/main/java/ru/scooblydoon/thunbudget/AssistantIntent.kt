@@ -26,6 +26,7 @@ enum class AssistantIntent(val wireValue: String, val isMutation: Boolean = fals
     QUERY_FLEXIBLE_PERIOD_COMPARE("query_flexible_period_compare"),
     FORECAST("forecast"),
     UPDATE_EXPENSE("update_expense", true),
+    UPDATE_INCOME("update_income", true),
     DELETE_EXPENSE("delete_expense", true),
     UNKNOWN("unknown");
 
@@ -94,7 +95,8 @@ object AssistantCommandValidator {
         val amountRequired = input.intent in setOf(
             AssistantIntent.ADD_EXPENSE,
             AssistantIntent.ADD_INCOME,
-            AssistantIntent.UPDATE_EXPENSE
+            AssistantIntent.UPDATE_EXPENSE,
+            AssistantIntent.UPDATE_INCOME
         )
         if (amountRequired) {
             val amount = input.amount
@@ -115,6 +117,9 @@ object AssistantCommandValidator {
             if (input.target !in setOf("last_expense", "latest_expense")) {
                 return AssistantCommandValidation.NeedsClarification("Нужно уточнить, какую именно операцию изменить или удалить.")
             }
+        }
+        if (input.intent == AssistantIntent.UPDATE_INCOME && input.target != "current_period_income") {
+            return AssistantCommandValidation.NeedsClarification("Нужно уточнить, какую запись дохода изменить.")
         }
 
         val normalizedPeriodName = input.periodName?.trim()?.let { requested ->

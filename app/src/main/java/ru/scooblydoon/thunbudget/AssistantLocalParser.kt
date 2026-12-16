@@ -243,6 +243,21 @@ object AssistantLocalParser {
             )
         }
 
+        val updatesIncome = listOf(
+            "измени доход", "изменить доход", "поменяй доход", "поменять доход",
+            "исправь доход", "отредактируй доход", "измени поступление", "изменить поступление"
+        ).any { normalized.contains(it) }
+        if (updatesIncome) {
+            val replacementAmount = parseSpokenAmount(phrase)
+            return command(
+                AssistantIntent.UPDATE_INCOME,
+                amount = replacementAmount,
+                target = "current_period_income",
+                confidence = if (replacementAmount != null) 0.9 else 0.72,
+                missingFields = if (replacementAmount == null) listOf("новая сумма дохода") else emptyList()
+            )
+        }
+
         if (listOf("измени последний расход", "изменить последний расход", "поменяй последний расход", "исправь последний расход", "измени последнюю операцию").any { normalized.contains(it) }) {
             val replacementAmount = parseSpokenAmount(phrase)
             return command(

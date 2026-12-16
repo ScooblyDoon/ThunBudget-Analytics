@@ -2148,6 +2148,9 @@ private fun ThunBudgetApp() {
     var voiceEditCandidates by remember { mutableStateOf<List<Expense>>(emptyList()) }
     var voiceSelectedExpenseId by remember { mutableStateOf<Long?>(null) }
     var voiceEditExpanded by remember { mutableStateOf(false) }
+    var voiceIncomeEditCandidates by remember { mutableStateOf<List<IncomeEntry>>(emptyList()) }
+    var voiceSelectedIncomeEntryId by remember { mutableStateOf<String?>(null) }
+    var voiceIncomeEditExpanded by remember { mutableStateOf(false) }
     var isListening by remember { mutableStateOf(false) }
     var offlineRussianDownloadAvailable by remember { mutableStateOf(false) }
     val offlineSpeechRecognizer = remember(context) {
@@ -3693,6 +3696,27 @@ private fun ThunBudgetApp() {
         }
     }
 
+    fun prepareVoiceIncomeEditDraft(draft: VoiceExpenseDraft): VoiceExpenseDraft {
+        val candidates = VoiceIncomeEditRules.candidates(
+            entries = incomeEntries,
+            periodStart = periodStart,
+            periodEnd = periodEnd
+        )
+        voiceIncomeEditCandidates = candidates
+        voiceIncomeEditExpanded = false
+        val selected = candidates.firstOrNull()
+        voiceSelectedIncomeEntryId = selected?.id
+        return if (selected == null) {
+            draft.copy(isIncomeEntryEdit = false)
+        } else {
+            draft.copy(
+                title = selected.title,
+                date = selected.date,
+                isIncomeEntryEdit = true
+            )
+        }
+    }
+
     fun handleAssistantPhrase(
         phrase: String,
         recognitionConfidence: Float? = null,
@@ -4104,6 +4128,29 @@ private fun ThunBudgetApp() {
                                 ?: (command.amount ?: target.amount).toString()
                         }
                     }
+                    AssistantIntent.UPDATE_INCOME -> {
+                        val amount = command.amount ?: return
+                        val draft = VoiceExpenseDraft(
+                            title = "Доход",
+                            category = "Доход",
+                            amount = amount,
+                            date = command.date ?: today.toString(),
+                            sourcePhrase = phrase,
+                            recognitionConfidence = recognitionConfidence,
+                            lowConfidenceAmountToken = lowConfidenceAmountToken,
+                            recognizedAmountAlternatives = recognitionAlternatives
+                                .mapNotNull { parseSpokenAmount(it.text) }
+                                .distinct()
+                                .filterNot { kotlin.math.abs(it - amount) < 0.0001 }
+                                .take(3),
+                            isIncomeEdit = true
+                        )
+                        voiceDraft = prepareVoiceIncomeEditDraft(draft)
+                        voiceAmount = amount.toLong().takeIf { it.toDouble() == amount }?.toString()
+                            ?: amount.toString()
+                        voiceEditCandidates = emptyList()
+                        voiceSelectedExpenseId = null
+                    }
                     AssistantIntent.ADD_EXPENSE -> {
                         val amount = command.amount ?: return
                         voiceDraft = VoiceExpenseDraft(
@@ -4206,6 +4253,12 @@ private fun ThunBudgetApp() {
             } else {
                 "Не удалось разобрать команду. Скажи сумму и назначение: «Добавь расход 1 500 рублей на продукты» или «Добавь доход 54 тысячи рублей». Распознано: ${phrases.joinToString(" / ")}"
             }
+        } else if (parsed.isIncomeEdit) {
+            voiceDraft = prepareVoiceIncomeEditDraft(parsed)
+            voiceAmount = parsed.amount.toLong().takeIf { it.toDouble() == parsed.amount }?.toString()
+                ?: parsed.amount.toString()
+            voiceEditCandidates = emptyList()
+            voiceSelectedExpenseId = null
         } else {
             voiceDraft = parsed
             voiceAmount = parsed.amount.toLong().takeIf { it.toDouble() == parsed.amount }?.toString()
@@ -6173,9 +6226,16 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
         var voiceCategory by remember(draft) { mutableStateOf(draft.category) }
         var voiceCategoryExpanded by remember(draft) { mutableStateOf(false) }
         val hasSelectedExpense = voiceEditCandidates.any { it.id == voiceSelectedExpenseId }
+        val selectedVoiceIncomeEntry = voiceIncomeEditCandidates.firstOrNull {
+            it.id == voiceSelectedIncomeEntryId
+        }
+        val hasSelectedIncomeEntry = selectedVoiceIncomeEntry != null
         val voiceAmountValid = voiceAmount.replace(',', '.').toDoubleOrNull()
             ?.let { it.isFinite() && it > 0.0 } == true
         val voiceDateValid = parseUserDate(voiceDate) != null
+        val voiceIncomeDateValid = selectedVoiceIncomeEntry?.let {
+            VoiceIncomeEditRules.isDateWithinPeriod(it, voiceDate)
+        } == true
         val voiceTitleValid = voiceTitle.trim().isNotBlank()
         val voiceCategoryValid = draft.isIncome || draft.isIncomeEdit ||
             categories.any { it.name.equals(voiceCategory, ignoreCase = true) }
@@ -6184,6 +6244,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
             draft.isDelete -> hasSelectedExpense
             else -> voiceAmountValid && voiceDateValid &&
                 (!draft.isEdit || hasSelectedExpense) &&
+                (!draft.isIncomeEntryEdit || (hasSelectedIncomeEntry && voiceIncomeDateValid)) &&
                 voiceTitleValid && voiceCategoryValid
         }
         AppAlertDialog(
@@ -6230,6 +6291,62 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                              }
                          }
                      }
+                    if (draft.isIncomeEntryEdit) {
+                        val selectedIncome = voiceIncomeEditCandidates.firstOrNull {
+                            it.id == voiceSelectedIncomeEntryId
+                        }
+                        ExposedDropdownMenuBox(
+                            expanded = voiceIncomeEditExpanded,
+                            onExpandedChange = { voiceIncomeEditExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = selectedIncome?.let {
+                                    "${it.title} · ${it.date} · ${money(it.amount)}"
+                                } ?: "Запись не выбрана",
+                                onValueChange = {},
+                                readOnly = true,
+                                modifier = Modifier.menuAnchor().fillMaxWidth(),
+                                label = { Text("Какую запись дохода изменить") },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(voiceIncomeEditExpanded)
+                                },
+                                colors = themedDialogOutlinedTextFieldColors()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = voiceIncomeEditExpanded,
+                                onDismissRequest = { voiceIncomeEditExpanded = false }
+                            ) {
+                                voiceIncomeEditCandidates.forEach { candidate ->
+                                    val kind = when {
+                                        candidate.isAdditional -> " · разовое поступление"
+                                        candidate.isLegacyAggregate -> " · сводная запись"
+                                        else -> ""
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text("${candidate.title} · ${candidate.date} · ${money(candidate.amount)}$kind")
+                                        },
+                                        onClick = {
+                                            voiceSelectedIncomeEntryId = candidate.id
+                                            voiceIncomeEditExpanded = false
+                                            voiceTitle = candidate.title
+                                            voiceAmount = candidate.amount.toLong()
+                                                .takeIf { it.toDouble() == candidate.amount }?.toString()
+                                                ?: candidate.amount.toString()
+                                            voiceDate = voiceDateDigits(candidate.date)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        selectedIncome?.let { entry ->
+                            Text(
+                                "Дата должна оставаться внутри периода ${entry.periodStart} — ${entry.periodEnd}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     if (draft.isEdit) {
                         val candidates = voiceEditCandidates
                         val selected = candidates.firstOrNull { it.id == voiceSelectedExpenseId }
@@ -6261,16 +6378,19 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     }
                     if (!draft.isDelete &&
                         !draft.isCategoryRename && !draft.isCategoryAdd &&
-                        !draft.isCategoryEdit && !draft.isIncomeEdit
+                        !draft.isCategoryEdit &&
+                        (!draft.isIncomeEdit || draft.isIncomeEntryEdit)
                     ) {
                         OutlinedTextField(
                             value = voiceTitle,
                             onValueChange = { voiceTitle = it },
-                            label = { Text(if (draft.isIncome) "Название дохода" else "Название / организация") },
+                            label = {
+                                Text(if (draft.isIncome || draft.isIncomeEdit) "Название дохода" else "Название / организация")
+                            },
                             singleLine = true,
                             colors = themedDialogOutlinedTextFieldColors()
                         )
-                        if (!draft.isIncome) {
+                        if (!draft.isIncome && !draft.isIncomeEdit) {
                             ExposedDropdownMenuBox(
                                 expanded = voiceCategoryExpanded,
                                 onExpandedChange = { voiceCategoryExpanded = it }
@@ -6321,7 +6441,11 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     , colors = themedDialogOutlinedTextFieldColors())
                     if (draft.isIncomeEdit) {
                         Text(
-                            "Редактируется сумма последней записи дохода текущего периода.",
+                            if (draft.isIncomeEntryEdit) {
+                                "Можно изменить название, сумму и дату выбранной записи."
+                            } else {
+                                "Отдельных записей дохода для выбора нет. Будет изменена сумма основного дохода за период."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -6360,6 +6484,30 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                             )
                         } else {
                             voiceMessage = "Новое название пустое или такая категория уже существует."
+                        }
+                    }
+                    draft.isIncomeEntryEdit -> {
+                        val amount = confirmedAmount ?: return@Button
+                        val target = incomeEntries.firstOrNull { it.id == voiceSelectedIncomeEntryId }
+                            ?: run {
+                                voiceMessage = "Выбранная запись дохода больше не найдена. Повтори команду."
+                                return@Button
+                            }
+                        val updatedEntry = VoiceIncomeEditRules.updateEntry(
+                            entry = target,
+                            title = voiceTitle,
+                            amount = amount,
+                            dateDigits = voiceDate
+                        )
+                        if (updatedEntry == null) {
+                            voiceMessage = "Не удалось изменить доход. Проверь название, сумму и дату внутри отчётного периода."
+                        } else {
+                            launchIncomeWrite(
+                                operation = { it.update(updatedEntry) },
+                                onSuccess = {
+                                    voiceMessage = "Доход «${target.title}» обновлён: «${updatedEntry.title}», ${money(updatedEntry.amount)}, дата ${updatedEntry.date}."
+                                }
+                            )
                         }
                     }
                     draft.isIncomeEdit -> {
@@ -6462,7 +6610,7 @@ if (overviewCategorySortMode == OverviewCategorySortMode.MANUAL) overviewCategor
                     }
                 }
                 voiceDraft=null
-            }) { Text(when { draft.isDelete -> "Удалить операцию"; draft.isCategoryRename -> "Переименовать категорию"; draft.isCategoryAdd -> "Добавить категорию"; draft.isCategoryEdit -> "Изменить долю"; draft.isIncomeEdit -> "Изменить доход"; draft.isEdit -> "Сохранить изменения"; draft.isIncome -> "Сохранить доход"; else -> "Сохранить расход" }) }},
+            }) { Text(when { draft.isDelete -> "Удалить операцию"; draft.isCategoryRename -> "Переименовать категорию"; draft.isCategoryAdd -> "Добавить категорию"; draft.isCategoryEdit -> "Изменить долю"; draft.isIncomeEntryEdit -> "Сохранить доход"; draft.isIncomeEdit -> "Изменить доход"; draft.isEdit -> "Сохранить изменения"; draft.isIncome -> "Сохранить доход"; else -> "Сохранить расход" }) }},
             dismissButton={TextButton(onClick={voiceDraft=null}) { Text("Отмена") }}
         )
     }
@@ -9660,6 +9808,7 @@ private data class VoiceExpenseDraft(
     val isEdit: Boolean = false,
     val isCategoryRename: Boolean = false,
     val isIncomeEdit: Boolean = false,
+    val isIncomeEntryEdit: Boolean = false,
     val isDelete: Boolean = false,
     val recognitionConfidence: Float? = null,
     val lowConfidenceAmountToken: Boolean = false,
