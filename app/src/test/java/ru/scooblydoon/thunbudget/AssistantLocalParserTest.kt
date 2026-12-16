@@ -2,6 +2,7 @@ package ru.scooblydoon.thunbudget
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -88,6 +89,34 @@ class AssistantLocalParserTest {
         assertEquals(AssistantIntent.UPDATE_EXPENSE, command?.intent)
         assertEquals(1500.0, command?.amount)
         assertEquals("last_expense", command?.target)
+    }
+
+    @Test fun parsesVoiceUpdateIncomeAndRequiresExplicitReplacementAmount() {
+        val command = AssistantLocalParser.parse(
+            "Измени доход на 105 тысяч рублей",
+            categories,
+            today
+        )
+        assertEquals(AssistantIntent.UPDATE_INCOME, command?.intent)
+        assertEquals(105000.0, command?.amount ?: 0.0, 0.001)
+        assertEquals("current_period_income", command?.target)
+
+        val missingAmount = AssistantLocalParser.parse("Измени доход", categories, today)
+        assertEquals(AssistantIntent.UPDATE_INCOME, missingAmount?.intent)
+        assertEquals(listOf("новая сумма дохода"), missingAmount?.missingFields)
+    }
+
+    @Test fun validatorRejectsIncomeUpdateWithoutExplicitTarget() {
+        val result = AssistantCommandValidator.validate(
+            AssistantCommand(
+                intent = AssistantIntent.UPDATE_INCOME,
+                amount = 105000.0,
+                confidence = 0.9
+            ),
+            categories,
+            today
+        )
+        assertTrue(result is AssistantCommandValidation.NeedsClarification)
     }
 
     @Test fun parsesVoiceUpdateLastExpenseWithSpokenThousandAmount() {
